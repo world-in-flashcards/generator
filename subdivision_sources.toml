@@ -1,0 +1,165 @@
+# Which dataset supplies a country's first-level subdivisions.
+#
+# Every entry that differed from ISO 3166-2's top tier was adjudicated one country at a
+# time on 2026-09-02; the justification for each is in reports/adjudication.md. Differing
+# from ISO is not the same as being wrong: ISO lags reorganisations, counts dependencies
+# this tool renders as their own countries, and sometimes defines a tier too coarse to
+# teach - Ireland's ISO top tier is 4 provinces where the 26 counties are what a learner
+# is asked for.
+#
+#   * `ne`   Natural Earth - one public-domain file, ISO 3166-2 codes, level 1 only
+#   * `gb`   geoBoundaries - open per-country licences, ISO 3166-2 codes, level 1 only
+#   * `gb2`  geoBoundaries' ADM2 file taken as the first level, where ISO 3166-2's tier is its second
+#            (Palestine's governorates); codes the file writes wrong mended in `boundaries.GB_CODE_REPAIRS`
+#   * `gadm` GADM 4.1 - non-commercial, no redistribution, and the only source with a
+#            second-level identity scheme (GID_2), so level 2 requires it
+#   * `ovt`  Overture Maps divisions - ODbL/CC0, ISO 3166-2 codes, level 1, read from the local
+#            mirror `src.overture` pulls; the current set where every other source is stale
+#   * `cod`  OCHA COD-AB - CC BY-IGO, P-codes given deck codes in `boundaries.CODAB_CODES`
+#   * `wb`   World Bank Official Boundaries version 3 - CC BY 4.0, SALB-style codes given deck codes in
+#            `boundaries.WORLDBANK_CODES`
+#
+# Verify a country before changing it:
+#   uv run geo-deck <ISO3> --level 1 --validate-only
+
+default = "gadm"
+
+# Stale in EVERY dataset: no source holds the current set, so a card would teach a
+# division that no longer exists. Refused at every level rather than rendered wrongly.
+# All verified against current sources on 2026-09-02; evidence in reports/adjudication.md.
+# A tier that is not administrative is not disqualifying on its own: Uganda's regions and
+# Slovenia's statistical regions are kept because they are what maps show and no
+# alternative exists. These are here because no source has the current set at all.
+#
+# The two Sovereign Base Areas are here for a different reason: they are not stale,
+# they simply have no tier below level 0. Natural Earth splits them into two
+# dependencies, GADM keeps one territory (XAD) whose two ADM1 rows are those same two
+# areas, so expanding either code returned both halves - Akrotiri drawn as a
+# subdivision of Dhekelia. The subdivisions already exist, as the level-0 cards.
+#
+# Azerbaijan is a third kind again, and the only entry disqualified by a single row.
+# Natural Earth was its source: 74 rayons and cities, and an audit against GADM's 79
+# rayons found exactly one wrong - AZ-LAN carries Lachin's polygon (bounds identical to
+# GADM's Lachin to two decimals) under Lankaran's name and Lankaran's ISO code, and no
+# Lachin exists anywhere in the layer. The other seven name disagreements are benign:
+# transliteration, an enclave city, Stepanakert/Khankendi, and two places where Natural
+# Earth is the more current of the two. There is no general rule that removes only the
+# bad row - same-name-and-disjoint also describes Washington DC and Washington State -
+# and no alternative source: GADM has 10 pre-2021 economic regions, which Azerbaijan
+# does not treat as administrative divisions, and geoBoundaries carries no ISO 3166-2
+# codes for AZ at all, so its rows cannot be addressed. 73 good cards are the price of
+# not teaching that Lachin is Lankaran. Revisit if Natural Earth fixes the row.
+no_subdivisions = [
+  "XAD",    # Akrotiri and Dhekelia, one card since 2026-09-14; GADM's two ADM1 rows are its two areas, not a subdivision tier worth a card each
+  # The eight Antarctic claims, level-0 cards since 2026-10-03 (boundaries.ANTARCTIC_CLAIMS): codes
+  # minted here, which no dataset knows, so no first level exists to read - and without this line a
+  # crosswalk or a --level 1 expansion would ask GADM for a gadm41_XQA.gpkg that cannot exist.
+  "XQA", "XQB", "XQC", "XQF", "XQM", "XQP", "XQU", "XQZ",
+  "XQN",    # Marie Byrd Land, the unclaimed land, since 2026-10-04 (boundaries.ANTARCTIC_UNCLAIMED): the same
+  "XRK",    # Rockall, an islet, since 2026-10-04 (boundaries.OVERTURE_LAND_UNITS): a minted code, and no first level
+  # The de facto states, since 2026-10-07 (boundaries.NE_BREAKAWAY_UNITS): minted codes, and no first level
+  # of their own in any dataset - their ground is the recognised state's first level (MDA.36_1, GEO.1_1).
+  "XAB", "XSH", "XSO", "XTR",
+  "XNI",    # Null Island, the easter-egg card, since 2026-11-19 (boundaries.NE_GEOGRAPHY_UNITS): a minted code, and no first level
+]
+
+[country]
+AUT = "gadm"  # GADM matches ISO on the 9 states exactly as well as the configured source 
+BRA = "gadm"  # GADM matches ISO on the 27 states exactly as well as the configured source
+CAN = "gadm"  # GADM matches ISO on the 13 provinces and territories exactly as well as th
+CHE = "gadm"  # GADM matches ISO on the 26 cantons exactly as well as the configured sourc
+CHN = "ne"    # GADM's 37 counts Hong Kong and Macau as provinces, and both are separate I
+CYP = "gb"    # GADM has 5 districts, ISO and gB have 6 - Kyrenia is missing from GADM
+DEU = "gadm"  # GADM matches ISO on the 16 states exactly as well as the configured source
+ESP = "ovt"   # Overture 19: GADM joins Ceuta and Melilla as one unit; ISO and Overture keep them apart
+AZE = "ovt"   # 2026-09-14: salvaged from no_subdivisions - Overture's districts and cities; the Nakhchivan AR's own districts dropped (boundaries.OVERTURE_NOT_UNITS), Baku's two pieces joined as AZ-BA, Agdere provisional
+DZA = "ovt"   # 2026-09-14: salvaged - Overture's 69 wilayas (November 2025); the eleven new ones on Algeria's official numbers, provisional until ISO; El Aricha carved out of Tlemcen
+ETH = "ovt"   # 2026-09-14: salvaged - Overture's 14 (Central and South Ethiopia, 2023, on invented provisional codes ET-CE/ET-SE)
+EST = "gb"    # GADM 16 against 15 counties; gB and NE agree on 15
+FIN = "ovt"   # 2026-09-14: NE draws Kymenlaakso/Paijat-Hame before Iitti moved (2021); Overture and gB agree on the current border (src/agreement.py). Same 18 codes; Aland is its own country here
+FRA = "gadm"  # ISO's 26 counts overseas collectivities this tool renders as their own cou
+GBR = "gb"    # checked; sources agree
+GRC = "ne"    # GADM's 8 decentralised administrations were superseded; NE's 14 is the 13 
+IND = "gb"    # GADM's 41 predates the 2019 Jammu and Kashmir reorganisation; gB and NE bo
+ISR = "gb"    # GADM 7 against 6 districts
+ITA = "gadm"  # checked; sources agree
+JPN = "gadm"  # GADM matches ISO on the 47 prefectures exactly as well as the configured s
+KEN = "gb"    # 2026-09-14: GADM's 47 counties carry GADM codes, and Natural Earth still has the 8 pre-2013 provinces, so no join to Wikidata; gB has the same 47 counties on ISO codes (agreement: gb~gadm 0.89, gb~ovt 0.94) - a rename, KEN.n_1 -> KE-nn, verified by the combined crosswalk
+KIR = "ovt"   # 2026-11-11, ruled by Jens Nordmark (@nordmarj): gB files Banaba and Tarawa under the Phoenix Islands and leaves out Nikumaroro, Malden, Caroline and Flint; Overture's 3 island groups under the same ISO codes hold all eight probed atolls in the right group
+LUX = "gb"    # GADM's 3 districts were abolished in 2015; gB's 12 cantons are the live ti
+KOR = "ovt"   # 2026-09-15: Jeonnam-Gwangju Special Metropolitan City (2026-07-01) merged South Jeolla and Gwangju, and Daegu took in Gunwi (2023); only Overture draws them; merged unit keyed provisionally KR-JG
+GRL = "gb"    # 2026-09-15: GADM's 5 predate Qaasuitsup's 2018 split into Avannaata and Qeqertalik; gB has the 6 on ISO codes (the national park as GL-UO, provisional); Overture leaves Pituffik uncoded
+LBN = "ovt"   # 2026-09-15: GADM's 8 predate Keserwan-Jbeil (2017, split from Mount Lebanon); Overture draws 9, the new one keyed provisionally LB-KJ
+GNQ = "ovt"   # 2026-09-15: GADM's 7 predate Djibloho (GQ-DJ, 2017); Overture draws 8, all on ISO codes
+GMB = "gb"    # 2026-09-15: GADM's Banjul takes in Kanifing (0.83 of it lies in West Coast); gB draws the register's 6 with Banjul as the city
+MLI = "cod"   # 2026-09-15: salvaged from no_subdivisions - OCHA COD-AB's 20 regions (2023 reorganisation, v03 valid 2025-09-04); every other dataset holds 9-11. Codes in boundaries.CODAB_CODES, nine provisional
+MDG = "ovt"   # 2026-09-16: GADM's 6 are the provinces wound up in 2009; Overture and COD-AB both draw the current 24 regions and agree unit for unit, and Overture alone carries a Wikidata item and a capital for each. All 24 uncoded: numbered from COD's P-codes in boundaries.OVERTURE_ASSIGNED_CODES, every one provisional
+BFA = "cod"   # 2026-09-15: COD-AB's 17 regions (2025, v03 valid 2025-08-01); GADM/gB/Overture hold the 13 before Sirba, Soum, Tapoa and Sourou; four provisional codes
+CAF = "cod"   # 2026-09-15: COD-AB's 20 prefectures (v02 valid 2024-05-30) with Mambéré, Ouham-Fafa and Lim-Pendé; every other dataset holds 17
+BDI = "cod"   # 2026-09-15: COD-AB's 5 provinces (the 2025 reform, v02 valid 2026-07-07); every other dataset holds the 18 before it; all five provisional
+STP = "cod"   # 2026-09-15: COD-AB's 6 districts and Príncipe (v01 valid 2026-06-01), the register's own tier; GADM and gB hold 2
+LVA = "ovt"   # 2026-09-15: GADM's 5 planning regions are not administrative; gB draws Rezekne and Preili municipalities as one polygon coded LV-073 and still has Varaklani (merged into Madona 2025-07-01); Overture draws both and the merger, the other 40 units `same` as gB (reports/connections.json)
+MAR = "gb"    # GADM 15 and NE 16 predate the 2015 reform to 12 regions, which gB has
+MDV = "ovt"   # 2026-10-19, ruled by Jens Nordmark (@nordmarj): gB drew six atolls as their sea areas (2,800-7,521 km2, at most 0.4% land) and eight as islets leaving out the seat; Overture's 21 units under the same ISO codes, each its region's whole area cut to Overture's base land (assets/notes/subdivision_overture_land.tsv)
+MEX = "gadm"  # GADM matches ISO on the 32 states exactly as well as the configured source
+MHL = "ovt"   # 2026-10-19, ruled by Jens Nordmark (@nordmarj): the 24 atolls and municipalities are the addressable tier (ISO's 2 island chains are not); gB drew MH-KIL at Bikini without Kili and MH-ALK, MH-JAB, MH-LAE as sea polygons; Overture's 24 units under the same ISO codes, each its region's whole area cut to Overture's base land (assets/notes/subdivision_overture_land.tsv)
+MLT = "ovt"   # 2026-11-16, ruled by Jens Nordmark (@nordmarj): GADM's 5 regions are not an addressable tier; Malta has 68 local councils, and gB draws 67 - Mġarr (MT-31) inside Mellieħa (MT-30) - and puts Santa Luċija's ground under Tarxien and Mdina's under Mtarfa; Overture's 68 under the register's codes, Xagħra and Xgħajra on their own points (gB's swap, boundaries.GB_SWAPPED_GEOMETRY, not needed)
+NIC = "gb"    # GADM 18 against 17 - 15 departments and 2 autonomous regions
+NLD = "gb"    # ISO's 18 counts Aruba, Curacao and Sint Maarten, separate countries here; 
+NPL = "gb"    # GADM's 5 development regions were abolished in 2015; gB has the 7 province
+NZL = "gb"    # GADM 19 against 17; gB matches ISO's 16 regions plus the Chatham Islands a
+PAK = "gb"    # GADM 8 against 7; gB matches ISO's 4 provinces, ICT, AJK and Gilgit-Baltis
+PSE = "gb2"   # 2026-11-16, ruled by Jens Nordmark (@nordmarj): ISO 3166-2's only tier for PS is the 16 governorates, which no first-level file draws; geoBoundaries' ADM2 draws all 16 on the register's codes, three written wrong and mended (boundaries.GB_CODE_REPAIRS); GADM's West Bank and Gaza (PSE.2_1, PSE.1_1) kept beside them as a second tier on the level (boundaries.TIER_UNITS); East Jerusalem drawn as before
+PHL = "ovt"   # 2026-09-14: gB's 17 regions predate the Negros Island Region (2024); Overture has 18, NIR keyed provisionally as PH-18 (iso3166_2.PROVISIONAL)
+POL = "gadm"  # GADM matches ISO on the 16 voivodeships exactly as well as the configured 
+PRT = "gadm"  # checked; sources agree
+QAT = "gb"    # GADM 7 against 8 municipalities
+SWE = "gadm"  # GADM matches ISO on the 21 counties exactly as well as the configured sour
+TWN = "gb"    # GADM's 7 is an old provincial scheme; Taiwan has 22 administrative divisio
+UGA = "gb"    # gB's 4 regions have no role in administration - the districts do, and no d
+UKR = "gb"    # GADM 28 against 27 - 24 oblasts, Crimea, Kyiv and Sevastopol
+USA = "ne"    # ISO's 57 includes outlying areas that are separate ISO 3166-1 codes here; 
+YEM = "gb"    # GADM 21 omits Amanat Al Asimah as a separate governorate; gB has 22
+IDN = "ovt"   # Overture 38, every code in ISO; all three others hold 33-34, before the 2022 Papua split
+KAZ = "ovt"   # Overture 20, every code in ISO; the others predate the 2022 Abay, Jetisu and Ulytau regions
+MNE = "ovt"   # Overture 25, every code in ISO; the others predate Tuzi (2018) and Zeta (2022)
+MRT = "ovt"   # Overture 15, every code in ISO: Nouakchott as the three regions of 2014
+NAM = "ovt"   # Overture 14, every code in ISO; the datasets held 13, before Kavango split
+NOR = "ovt"   # Overture 15, the 2024 counties; 7 codes provisional, newer than ISO's data (a code a current source uses before ISO does is used provisionally, ruled 2026-09-14)
+PAN = "ovt"   # Overture 14, every code in ISO: Panama Oeste (2014) and Naso Tjer Di (2020) included
+SLE = "ovt"   # Overture 5, every code in ISO: the 2017 North West Province included
+SYC = "ovt"   # Overture 27, every code in ISO: the two Ile Perseverance districts included
+VNM = "ovt"   # Overture 34, the provinces after the July 2025 merger; GADM's 63 predate it
+ISL = "ovt"   # 2026-10-03, ruled by Jens Nordmark (@nordmarj): GADM's 8 regions predate Statistics Iceland's redefinition of 1 December 2020, which moved Hornafjörður from the Eastern to the Southern Region; Overture draws the current 8 on the register's IS-1..IS-8, each the same unit as one of GADM's on geometry (Eastern 0.693 / 0.993, Southern 0.993 / 0.792, the other six 0.93 or more both ways) - a rename, ISL.n_1 -> IS-n
+IRQ = "ovt"   # 2026-10-03, ruled by Jens Nordmark (@nordmarj): "overture seems more correct overall" - GADM's 18 hold Halabja inside Sulaymaniyah (split 2014; the 19th governorate by Law No. 7 of 2025) and draw Baghdad as the city alone; Overture draws the 19, the 18 on the register's codes, each the same unit as one of GADM's by geometry and by the crosswalk's key (IRQ.n_1 -> IQ-xx, a rename); Halabja keyed provisionally IQ-HA (boundaries.OVERTURE_ASSIGNED_CODES) and drawn with Bamo and the Sirwan strip moved from Sulaymaniyah (boundaries.OVERTURE_PIECES_MOVED, "option C")
+SSD = "ovt"   # 2026-10-03, ruled by Jens Nordmark (@nordmarj): GADM's 10 states hold Greater Pibor inside Jonglei and Ruweng inside Unity, both administrative areas of the 2020 peace agreement; Overture draws the 10 on the register's codes, each the best match of one GADM state both ways (Jonglei 0.659 / 0.953, Unity 0.805 / 0.940, Warrap 0.774 / 0.882, Western Bahr el Ghazal 0.994 / 0.817 with Overture's Kafia Kingi, Northern Bahr el Ghazal 0.876 / 0.912, the other five 0.94 or more both ways) - a rename, SSD.n_1 -> SS-xx - and the two areas apart, keyed provisionally SS-GP and SS-RW (boundaries.OVERTURE_ASSIGNED_CODES); Overture also draws the country's claims (Kafia Kingi), so the states are drawn clipped to the Natural Earth country card (assets/notes/subdivision_trim.tsv)
+PRK = "ovt"   # 2026-10-03, ruled by Jens Nordmark (@nordmarj): GADM's 14 predate Nampo (a special city carved from South Pyongan in 2010) and still draw Pyongyang with the counties transferred to North Hwanghae in 2010, the Sinuiju Special Administrative Region (2002, never put into effect) and the Mount Kumgang Tourist Region (abolished 2024); Overture draws the register's 13, KP-01..10, 13, 14, 15, on its own codes; twelve are each the best match of one GADM unit both ways and the crosswalk's key (Pyongyang 0.646 / 0.950, Rason 0.859 / 0.829, Kaesong 0.957 / 0.850, South Pyongan 0.891 / 0.972, North Hwanghae 0.970 / 0.887, Kangwon 0.979 / 0.906, the other six 0.94 or more both ways) - a rename, PRK.n_1 -> KP-nn - Nampo (KP-14) is new, and the two defunct units moved to assets/notes/defunct.tsv, still rendered from GADM (defunct_drawn_by)
+TLS = "ovt"   # 2026-10-03, ruled by Jens Nordmark (@nordmarj): GADM's 13 municipalities hold Atauro inside Dili; Atauro left Dili as the 14th municipality on 1 January 2022 (Law 14/2021); Overture draws the 14, the 13 on the register's codes, each the best match of one GADM municipality both ways and the crosswalk's key (Dili 0.554 / 0.914, the other twelve 0.97 or more both ways) - a rename, TLS.n_1 -> TL-xx; Atauro keyed provisionally TL-AT (boundaries.OVERTURE_ASSIGNED_CODES)
+GUF = "ovt"   # 2026-10-03, ruled by Jens Nordmark (@nordmarj): GADM's 2 arrondissements predate the decree of 26 October 2022, which detached Saint-Georges, Camopi, Ouanary and Régina from Cayenne as the arrondissement of Saint-Georges; Overture draws the 3, uncoded, keyed provisionally on INSEE's arrondissement numbers 9731-9733 as GF-1 Cayenne, GF-2 Saint-Laurent-du-Maroni, GF-3 Saint-Georges (boundaries.OVERTURE_ASSIGNED_CODES); GUF.2_1 -> GF-2 (unchanged, 0.994 / 0.986), GUF.1_1 -> GF-1 (Cayenne reduced: both GF-1 and GF-3 lie inside GADM's Cayenne and more of it is now GF-3, 0.600 against 0.391, so its row went by name, seat, INSEE code and Wikidata item, salvaged and the retired row deleted)
+AGO = "wb"    # 2026-10-20, ruled by Jens Nordmark (@nordmarj): Lei n.º 14/24 (5 September 2024) made 21 provinces of 18; only the World Bank's version 3 draws them (GADM and Natural Earth hold the pre-2011 lines, geoBoundaries, COD-AB and Overture the 18 of 2011-2024), its new units checked against the communes Lei n.º 8/25 lists for each (0.96 or more both ways); codes in boundaries.WORLDBANK_CODES - the register's 17, each the same unit as one of GADM's by geometry (Bengo, Luanda and Moxico the part keeping name and seat), and Cuando AO-CDO, Cubango AO-CGO, Icolo e Bengo AO-IBE, Moxico Leste AO-MLE provisional from Lei n.º 8/25's national codes; Cuando Cubango (AGO.5_1) moved to assets/notes/defunct.tsv, still rendered from GADM
+COG = "ovt"   # 2026-10-20, ruled by Jens Nordmark (@nordmarj): the laws of 8 October 2024 made 15 departments of 12 and gave Kintélé to Brazzaville; Overture draws the 12 with Kintélé in Brazzaville, on the register's codes, each the same unit as one of GADM's by geometry (a rename, COG.n_1 -> CG-xx; Pool, Plateaux, Cuvette and Likouala reduced but keeping name and seat); Djoué-Léfini CG-17, Nkéni-Alima CG-18 and Congo-Oubangui CG-19, provisional, cut out of Overture's Pool, Plateaux, Cuvette and Likouala by COD-AB's districts as the laws list them (boundaries.OVERTURE_UNITS_CUT)
+GIN = "gadm"  # 2026-10-20, ruled by Jens Nordmark (@nordmarj): the decrees of 20 August 2026 erected the prefectures of Siguiri and Beyla into regions; no dataset draws them, so GADM's eight stay and the two are carved out of Kankan and Nzérékoré as GADM's own Siguiri and Beyla prefectures, provisional GN-S and GN-Y (boundaries.GADM_CARVED; Kouankan left in Macenta as GADM files it until the decree's text is found)
+OMN = "ovt"   # 2026-10-20, ruled by Jens Nordmark (@nordmarj): GADM, COD-AB and Natural Earth draw the governorates' lines differently from Overture and the World Bank, which agree (10+1 of 11) and put each seat in its 2011 governorate - Al Kamil wal Wafi in Ash Sharqiyah South, Dima wa al Tayyin in Ash Sharqiyah North, where GADM has them in the North and in Muscat; Overture's 11 on the register's codes, each the same governorate as one of GADM's by name and best match (a rename, OMN.n_1 -> OM-xx)
+
+# Countries whose GADM *first* level is not the current set. `--level 2` is refused for
+# these: it takes its whole lineage from GADM, so a stale first level would place the
+# answer inside a region that no longer exists.
+[gadm]
+adm1_not_current = [
+  "AGO",
+  "COG",
+  "FIN",
+  "GBR",
+  "GIN",
+  "GRC",
+  "GUF",
+  "IND",
+  "IRQ",
+  "ISL",
+  "MDG",
+  "NPL",
+  "OMN",
+  "PRK",
+  "SSD",
+  "TLS",
+]

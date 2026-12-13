@@ -1,0 +1,44 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Sourced flag and emblem originals are committed in the private media repo, not here
+# (since 2026-11-24): `assets/media/` is a name for its `checked/` folder (src/datasets.py),
+# and not every picture may be redistributed, so none is ever committed to the generator.
+!assets/
+assets/media/
+
+# Input data: boundary datasets, and anything fetched from elsewhere.
+# GADM is free for non-commercial use but MUST NOT be redistributed - so this
+# directory never enters version control, and neither does anything derived from it
+# that would let it be reconstructed.
+data/
+
+# Per-machine settings: where the fetched datasets live (src/datasets.py).
+local.toml
+
+# The private brief: imports ../workshop/CLAUDE.md (the workshop repository).
+CLAUDE.local.md
+
+# Rebuildable cache: rendered PNGs. Deleting it costs time, never correctness.
+build/
+
+# The deliverable itself.
+out/
+
+# Survey and audit output. Not build/, which is the render cache and gets deleted
+# routinely - a durable artifact written there does not survive the next run.
+reports/
+
+# API keys. Never committed, never echoed: `openrouter.key` holds the OpenRouter credential the
+# research batches authenticate with, and the pattern covers any sibling so a second one cannot
+# arrive unignored. No legitimate `.key` file exists in this tree.
+*.key
+# The tables are the data repo, a sibling checkout (src/datasets.py); never a copy here.
+/assets/notes/

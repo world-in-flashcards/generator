@@ -1,0 +1,154 @@
+# World in Flashcards generator
+
+The command-line tool that builds the [World in Flashcards](https://github.com/world-in-flashcards/decks) Anki deck:
+every country, territory and first-level subdivision of the world, with its map, flags, emblems, capital, names in
+English and in the region's own languages, pronunciations and recordings.
+
+```
+codes in  ->  boundary lookup  ->  map render  ->  note assembly  ->  deck.apkg out
+```
+
+Region codes go in; one Anki `.apkg` and a `manifest.json` describing every note come out. The tool never contacts a
+running Anki: its whole interface is files on disk. Prebuilt decks are published as releases of
+[world-in-flashcards/decks](https://github.com/world-in-flashcards/decks).
+
+## Status
+
+The code is published as it is used, before it can run on its own. From a fresh clone you can read it, check a list of
+region codes and run the offline tests. **A map or a deck cannot be built from the public repositories alone yet**: the
+flags and emblems, and a command that downloads every file on the data repository's fetch list, are still to come. To use
+the cards, take a prebuilt deck from [decks](https://github.com/world-in-flashcards/decks).
+
+## The parts
+
+| repository | what it holds |
+|---|---|
+| `generator` (this one) | the command line: validation, the boundary store, the fills and checks of the note fields, deck assembly |
+| [`data`](https://github.com/world-in-flashcards/data) | the tables: every hand-entered and adjudicated value, with its sources and reasons (`#why`), and the rules they follow (`RULES.md`) |
+| [`map-renderer`](https://github.com/world-in-flashcards/map-renderer) | `wif_map`: the prepared store, the engine that draws each card's map, the SVG writer |
+| [`deck-writer`](https://github.com/world-in-flashcards/deck-writer) | `wif_deck`: the Region note type, its card templates, and the `.apkg` writer |
+
+The map renderer and the deck writer are installed from their version tags (`pyproject.toml`).
+
+## Setup
+
+Python 3.13 and [uv](https://docs.astral.sh/uv/). Check out the data repository beside this one, and make a folder
+for the fetched datasets:
+
+```
+world-in-flashcards/
+  generator/   this repository
+  data/        git clone https://github.com/world-in-flashcards/data
+  datasets/    the boundary datasets and every other fetched source (never committed)
+```
+
+In every path in this repository, `assets/notes/` names the data checkout and `data/` names the datasets folder
+(`src/datasets.py`). A `local.toml` here, never committed, says where they are:
+
+```toml
+[paths]
+tables = "../data"
+datasets = "../datasets"
+```
+
+Without it the tables are read from `../data` and the datasets from `data/` inside this checkout. `data.lock` pins the
+data commit each generator commit builds from; `uv run python -m src.datalock --status` checks the checkout against
+it. A build from a checkout off its pin, or with uncommitted changes, is stamped with the build time instead of the
+last commit's.
+
+A map run needs the boundary files named in the data repository's `fetch_list.tsv`, each with its address, size, hash and
+licence: about 69 GB, 64 GB of it one release of Overture Maps. Some have to be downloaded by hand.
+
+The flags and emblems are in no public repository: not every picture may be redistributed. A list of where to get each one
+is to come. The build refuses a picture without a row naming its source, licence and credit.
+
+## Running it
+
+```bash
+uv run geo-deck FIN NOR SWE --validate-only
+uv run geo-deck FIN NOR SWE --out out/nordics.apkg --deck "Geography::Nordics"
+uv run geo-deck FIN --level 1 --out out/finland.apkg
+uv run geo-deck --config config.toml --eez data/boundaries/World_EEZ_v12_20231025_LR.zip
+```
+
+`--validate-only` checks a code list and stops; `--maps-only` renders the maps and stops, building no deck; `--jobs N`
+renders N regions at once. `uv run geo-deck --help` lists the many report, fill and check modes, each a dry run unless
+given `--apply`. `config.toml` holds everything that is not a region code: output paths, the deck name, the picture
+layers, render overrides, and the per-country dataset choices (`subdivision_sources.toml`, `level0_sources.toml`).
+
+Marine Regions' EEZ file sits
+behind a form, so download it yourself (marineregions.org: Maritime Boundaries, World EEZ v12, low resolution) and pass
+`--eez`; a map run refuses to start without it.
+
+## Input
+
+| form | meaning |
+|---|---|
+| `FIN`, `fin` | ISO 3166-1 alpha-3: a country or territory |
+| `FI` | alpha-2, normalised to alpha-3 |
+| `FI-18` | ISO 3166-2: one first-level subdivision |
+| `FIN.1_1` | GADM `GID_1`: a first-level subdivision with no agreed ISO code |
+| `FIN` + `--level 1` | every first-level subdivision of Finland |
+
+The whole list is validated before anything renders, and every bad entry is reported at once. Nothing is ever keyed
+on a display name: names are ambiguous, contested and change.
+
+## Output
+
+- **`out/World_in_Flashcards.apkg`**: the `World in Flashcards` deck with its `::Regions` subdeck, one note per region
+  of the `Region (World in Flashcards)` note type. A card exists only where its field is filled: flag and emblem
+  recognition, locating the region on a map, tapping it on a question map, capital to region and region to capital.
+- **`out/manifest.json`**: every note's code, GUID, field values and media files, so the deck can be audited without
+  opening Anki.
+- **`out/capital_points.tsv`**: the deck's capital points, with `capital_points.README.txt`, under the ODbL as
+  OpenStreetMap-derived data.
+
+Three properties hold the deck together:
+
+1. **Stable identity.** The note type's and the decks' IDs are fixed constants, and each note's GUID is read from the
+   data repository's `entities.tsv`, never recomputed, so a new version imports over an old one as an update.
+2. **Reproducibility.** The same input and the same commits give a byte-identical deck.
+3. **Attribution travels with the card.** Every note's `source` field lists the map's datasets, each picture's and
+   recording's source, licence and credit, and the sources of its values.
+
+## Directories
+
+| path | holds | committed |
+|---|---|---|
+| `assets/notes/` | the tables: a name for the data checkout | in the data repository |
+| `assets/media/` | sourced flag and emblem originals, with `sources.tsv` | no |
+| `data/` | the fetched datasets: a name for the datasets folder | no |
+| `build/` | the render cache and the prepared store; deleting it costs time, never correctness | no |
+| `reports/` | report and measurement output | no |
+| `out/` | the deliverable | no |
+
+Rendered media is written flat into `build/media/`, named from the region code and a role suffix (`FIN-m.svg`,
+`US-WA-f2.png`, `DEU.2_1-e1.png`), so every basename is unique across the deck and parses back to its code.
+
+## Licensing
+
+**The code is MIT** (`LICENSE`). The data the deck is built from is not ours, and the deck inherits its terms:
+
+| source | terms |
+|---|---|
+| Natural Earth | public domain |
+| GADM 4.1 | GADM 4.1, https://gadm.org/; the data itself is not redistributed here |
+| geoBoundaries | per country, as each file's metadata states |
+| OCHA COD-AB | CC BY-IGO |
+| World Bank Official Boundaries | CC BY 4.0 |
+| Overture Maps | ODbL (from OpenStreetMap), credited on every map that uses it |
+| Marine Regions EEZ | CC BY 4.0 |
+| GeoNames | CC BY 4.0 |
+| Wikimedia Commons, Lingua Libre | per file, as each card's sources list it |
+| Flags of the World | its own terms, credited per picture and in the deck description |
+
+Nothing under `data/` is committed or redistributed: it is downloaded or supplied locally.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+Offline: no network and no download. Some tests read the real tables in the data checkout, since the defects they
+catch are data defects.

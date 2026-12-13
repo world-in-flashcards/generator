@@ -1,0 +1,4 @@
+# Masks are keyed on a source file's SHA-256, so a sourced SVG must keep its bytes exactly:
+# never convert its line endings.
+assets/media/*.svg -text
+assets/defunct/media/*.svg -text

@@ -1,0 +1,1016 @@
+# Which dataset draws a country card's own outline. Read by src/level0.py; written by
+# src/level0_derive.py (`uv run python -m src.level0_derive --write`) - edit the rule there, not here.
+#
+# Natural Earth draws every country card that has no row here, and for the large countries it is
+# the right choice: generalised for about 1:10,000,000, it is adequate at the scale their cards
+# render at. A row names the dataset that draws the card instead, where Natural Earth fails.
+#
+# Every figure is from the outline report (`uv run python -m src.outlines --all`, measured 2026-10-18), and
+# the choice follows the rulings of 2026-09-26 by Jens Nordmark (@nordmarj):
+#
+#   1. Only where Natural Earth fails a correctness test - extent (area more than 25% from the
+#      published figure), ground (more than 1 px of mean edge displacement from the other sources'
+#      consensus) or position (centroid more than 2 px off it, per landmass) - on the card's finest
+#      view: the detail panel's pixel where the card has one.
+#   2. Among the sources that pass all three, the one closest to the published area. Detail - the
+#      median vertex spacing against the pixel - only breaks a remaining tie, taken as two
+#      distances within half a unit of the published figure's last significant digit; then the
+#      coarsest source within a pixel wins, else the finest.
+#   3. The World Bank's admin 0 is a source like the others.
+#   4. Where no source passes ([flagged]) and where the sources split along a sovereignty line
+#      ([contested]), the card keeps Natural Earth and the section says why.
+#
+# And the cap, ruled 2026-09-27 by Jens Nordmark (@nordmarj): a passing source whose median vertex
+# spacing is more than 4 card pixels cannot be picked. It limits the replacement, never the
+# fallback - Natural Earth is kept whatever its spacing - and it moved Anguilla from Overture to GADM.
+#
+# A card Jens Nordmark (@nordmarj) has ruled on individually is under [ruled], with the ruling in its reason:
+# Turkmenistan keeps Natural Earth, its published area counting a lagoon every passing source
+# draws as land; the Caribbean Netherlands takes GADM, which the rule would not pick; Hong Kong,
+# where no source passes, takes the World Bank, the one source drawing its islands on a plausible coast.
+#
+# The published figure is Wikidata's P2046 (best rank), or, where every passing source is more
+# than 25% from it, the published figure they passed against (Wallis and Futuna only).
+#
+#   source         gadm | gb | cod | ovt | wb
+#   key            the code the source is joined on: GADM's file code (gadm41_<key>.gpkg, layer
+#                  ADM_ADM_0), geoBoundaries' and COD-AB's alpha-3, Overture's alpha-2 (country or
+#                  dependency land areas, unioned), the World Bank's ISO_A3 (every row unioned)
+#   area_km2       the chosen outline's geodesic area
+#   published_km2  the figure it was chosen against, and published_from where that comes from
+#   ground_px      mean edge displacement from the other sources' consensus, in pixels
+#   position_px    centroid offset from that consensus, in pixels
+#   spacing_m      median vertex spacing of the raw outline; pixel_m the card's finest pixel
+#
+# A named file that is not there is an error (config.py), never a silent all-Natural-Earth.
+
+default = "ne"
+
+[country.ABW]
+source = "gb"
+key = "ABW"
+area_km2 = 178.366
+published_km2 = 178.91638
+published_from = "Wikidata Q21203 P2046 (unqualified)"
+ground_px = 0.6
+position_px = 0.18
+spacing_m = 9.7
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (169.8 km2, 3.7 px of edge, 5.8 px off); passing (km2): gadm 181.9, gb 178.4, ovt 181.8, wb 180.2; geoBoundaries is closest to the published 178.9 km2; the least-detailed rule had taken GADM"
+
+[country.AIA]
+source = "gadm"
+key = "AIA"
+area_km2 = 79.8824
+published_km2 = 91.0
+published_from = "Wikidata Q25228 P2046 (unqualified)"
+ground_px = 0.46
+position_px = 0.6
+spacing_m = 646.0
+pixel_m = 222.1
+reason = "Natural Earth fails ground+position (87.42 km2, 2.6 px of edge, 4.8 px off); passing (km2): gadm 79.88, gb 74.63, ovt 82.13, wb 78.34; GADM is closest to the published 91 km2 of the sources within the 4 px vertex-spacing cap (Overture is closer at 82.13 km2 but draws 7.5 px between vertices); the least-detailed rule had taken geoBoundaries"
+
+[country.ALA]
+source = "wb"
+key = "ALA"
+area_km2 = 1546.34
+published_km2 = 1582.93
+published_from = "Wikidata Q5689 P2046 (unqualified, 2021-01-01)"
+ground_px = 0.34
+position_px = 0.89
+spacing_m = 414.7
+pixel_m = 377.1
+reason = "Natural Earth fails extent+ground+position (942.1 km2, 1.1 px of edge, 7.0 px off); passing (km2): gadm 1,506, ovt 1,389, wb 1,546; World Bank is closest to the published 1,583 km2; the least-detailed rule had taken GADM"
+
+[country.AND]
+source = "ovt"
+key = "AD"
+area_km2 = 468.064
+published_km2 = 468.0
+published_from = "Wikidata Q228 P2046 (unqualified)"
+ground_px = 0.84
+position_px = 0.46
+spacing_m = 32.8
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (452.2 km2, 4.0 px of edge, 7.9 px off); passing (km2): gb 470.2, ovt 468.1, wb 465.5; Overture is closest to the published 468.0 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.ARM]
+source = "cod"
+key = "ARM"
+area_km2 = 29727.9
+published_km2 = 29743.423
+published_from = "Wikidata Q399 P2046 (unqualified)"
+ground_px = 0.39
+position_px = 0.46
+spacing_m = 178.6
+pixel_m = 1139.2
+reason = "Natural Earth fails ground (29,588 km2, 1.1 px of edge, 0.8 px off); passing (km2): gadm 29,690, gb 29,274, cod 29,728, ovt 29,719, wb 29,716; COD-AB is closest to the published 29,743 km2; the least-detailed rule had taken geoBoundaries; the Artsvashen exclave (38.5 km2, 7 px across on the card), de jure Armenian and held by Azerbaijan since 1992, is drawn by geoBoundaries, Natural Earth and the World Bank (35-38.5 km2) and in part by GADM (20.4 km2), and omitted by OCHA COD-AB and Overture Maps, whose Azerbaijan holds it; whether Armenia's outline includes it was referred to the question of outlines that assert a sovereignty by the ruling of 2026-09-27 by Jens Nordmark (@nordmarj); ruled 2026-10-11 by Jens Nordmark (@nordmarj): Armenia keeps OCHA COD-AB, and the island rule of 2026-09-27 is not applied to it - the one island it would count is the Artsvashen exclave, held by Azerbaijan, and fill follows the ground (ruled 2026-10-08 by Jens Nordmark (@nordmarj)), the recognised border drawn on top - it would refuse COD-AB, which misses 1 island (38 km2, 7.1 px across, at 40.63, 45.50, drawn by GADM, geoBoundaries, Natural Earth, Overture and World Bank), and take Overture"
+
+[country.ATF]
+source = "gadm"
+key = "ATF"
+area_km2 = 7867.54
+published_km2 = 7829.0
+published_from = "Wikidata Q129003 P2046 (unqualified)"
+ground_px = 0.86
+position_px = 0.52
+spacing_m = 40.1
+pixel_m = 599.5
+reason = "Natural Earth fails ground (7,280 km2, 1.0 px of edge, 1.0 px off); passing (km2): gadm 7,868, ovt 7,652, wb 7,743; GADM is closest to the published 7,829 km2; the least-detailed rule had taken World Bank"
+
+[country.ATG]
+source = "gadm"
+key = "ATG"
+area_km2 = 435.81
+published_km2 = 440.29
+published_from = "Wikidata Q781 P2046 (unqualified)"
+ground_px = 0.47
+position_px = 0.3
+spacing_m = 30.8
+pixel_m = 368.4
+reason = "Natural Earth fails ground (451.8 km2, 1.1 px of edge, 2.0 px off); passing (km2): gadm 435.8, gb 421.4, ovt 457.3, wb 409.2; GADM is closest to the published 440.3 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.BDI]
+source = "gadm"
+key = "BDI"
+area_km2 = 26935.3
+published_km2 = 27834.0
+published_from = "Wikidata Q967 P2046 (unqualified)"
+ground_px = 0.36
+position_px = 0.6
+spacing_m = 37.1
+pixel_m = 998.7
+reason = "Natural Earth fails ground+position (27,041 km2, 1.6 px of edge, 2.1 px off); passing (km2): gadm 26,935, cod 26,739, ovt 26,756, wb 26,832; GADM is closest to the published 27,834 km2; the least-detailed rule had taken World Bank"
+
+[country.BHR]
+source = "wb"
+key = "BHR"
+area_km2 = 759.2
+published_km2 = 786.5
+published_from = "Wikidata Q398 P2046 (unqualified)"
+ground_px = 0.48
+position_px = 1.92
+spacing_m = 471.6
+pixel_m = 342.0
+reason = "Natural Earth fails position (688.1 km2, 0.7 px of edge, 3.5 px off); passing (km2): wb 759.2; World Bank is closest to the published 786.5 km2"
+
+[country.BLM]
+source = "gadm"
+key = "BLM"
+area_km2 = 20.9537
+published_km2 = 24.0
+published_from = "Wikidata Q25362 P2046 (unqualified)"
+ground_px = 0.48
+position_px = 0.26
+spacing_m = 36.4
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (24.42 km2, 2.1 px of edge, 2.9 px off); passing (km2): gadm 20.95, gb 19.58, ovt 20.3, wb 20.16; GADM is closest to the published 24 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.BMU]
+source = "wb"
+key = "BMU"
+area_km2 = 60.5814
+published_km2 = 53.0
+published_from = "Wikidata Q23635 P2046 (unqualified)"
+ground_px = 0.56
+position_px = 1.45
+spacing_m = 456.5
+pixel_m = 167.3
+reason = "Natural Earth fails position (62.3 km2, 0.9 px of edge, 4.8 px off); passing (km2): wb 60.58; World Bank is closest to the published 53 km2"
+
+[country.BRB]
+source = "gadm"
+key = "BRB"
+area_km2 = 434.64
+published_km2 = 439.0
+published_from = "Wikidata Q244 P2046 (unqualified)"
+ground_px = 0.6
+position_px = 0.65
+spacing_m = 30.7
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (444.2 km2, 3.2 px of edge, 6.5 px off); passing (km2): gadm 434.6, gb 432.6, ovt 432.9, wb 432.9; GADM is closest to the published 439.0 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.BRN]
+source = "wb"
+key = "BRN"
+area_km2 = 5700.84
+published_km2 = 5765.3135
+published_from = "Wikidata Q921 P2046 (unqualified)"
+ground_px = 0.79
+position_px = 1.54
+spacing_m = 463.1
+pixel_m = 597.3
+reason = "Natural Earth fails ground+position (5,717 km2, 2.3 px of edge, 5.5 px off); passing (km2): gb 6,059, ovt 5,873, wb 5,701; World Bank is closest to the published 5,765 km2"
+
+[country.BTN]
+source = "wb"
+key = "BTN"
+area_km2 = 38089.7
+published_km2 = 38394.0
+published_from = "Wikidata Q917 P2046 (unqualified)"
+ground_px = 0.51
+position_px = 1.51
+spacing_m = 509.0
+pixel_m = 1400.5
+reason = "Natural Earth fails ground+position (40,421 km2, 1.8 px of edge, 2.6 px off); passing (km2): gadm 38,763, cod 38,763, wb 38,090; World Bank is closest to the published 38,394 km2"
+
+[country.CCK]
+source = "wb"
+key = "CCK"
+area_km2 = 15.7888
+published_km2 = 14.0
+published_from = "Wikidata Q36004 P2046 (unqualified)"
+ground_px = 0.69
+position_px = 0.87
+spacing_m = 450.5
+pixel_m = 178.8
+reason = "Natural Earth fails ground+position (13.21 km2, 2.1 px of edge, 7.2 px off); passing (km2): wb 15.79; World Bank is closest to the published 14 km2"
+
+[country.COM]
+source = "gadm"
+key = "COM"
+area_km2 = 1673.15
+published_km2 = 2034.0
+published_from = "Wikidata Q970 P2046 (unqualified)"
+ground_px = 0.15
+position_px = 0.15
+spacing_m = 30.8
+pixel_m = 597.5
+reason = "Natural Earth fails ground+position (1,672 km2, 1.3 px of edge, 2.4 px off); passing (km2): gadm 1,673, gb 1,649, cod 1,653, ovt 1,652, wb 1,649; GADM is closest to the published 2,034 km2; the least-detailed rule had taken World Bank"
+
+[country.CUW]
+source = "gadm"
+key = "CUW"
+area_km2 = 437.712
+published_km2 = 444.0
+published_from = "Wikidata Q25279 P2046 (unqualified)"
+ground_px = 0.42
+position_px = 0.16
+spacing_m = 30.8
+pixel_m = 237.9
+reason = "Natural Earth fails ground (463.3 km2, 1.5 px of edge, 0.6 px off); passing (km2): gadm 437.7, gb 422.5, ovt 430.7, wb 434.0; GADM is closest to the published 444.0 km2"
+
+[country.CXR]
+source = "wb"
+key = "CXR"
+area_km2 = 136.285
+published_km2 = 135.0
+published_from = "Wikidata Q31063 P2046 (unqualified)"
+ground_px = 0.61
+position_px = 0.46
+spacing_m = 545.2
+pixel_m = 167.3
+reason = "Natural Earth fails extent+ground+position (98.72 km2, 9.0 px of edge, 17.3 px off); passing (km2): gadm 139.6, ovt 138.9, wb 136.3; World Bank is closest to the published 135.0 km2; the least-detailed rule had taken GADM"
+
+[country.DMA]
+source = "wb"
+key = "DMA"
+area_km2 = 750.446
+published_km2 = 751.09655
+published_from = "Wikidata Q784 P2046 (unqualified)"
+ground_px = 0.28
+position_px = 0.13
+spacing_m = 466.8
+pixel_m = 199.9
+reason = "Natural Earth fails ground+position (730.3 km2, 2.8 px of edge, 3.8 px off); passing (km2): gadm 754.2, gb 752.3, ovt 757.6, wb 750.4; World Bank is closest to the published 751.1 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.FRO]
+source = "ovt"
+key = "FO"
+area_km2 = 1392.68
+published_km2 = 1399.0
+published_from = "Wikidata Q4628 P2046 (unqualified)"
+ground_px = 0.29
+position_px = 0.48
+spacing_m = 1856.4
+pixel_m = 467.2
+reason = "Natural Earth fails ground+position (1,329 km2, 1.9 px of edge, 2.6 px off); passing (km2): gadm 1,440, gb 1,368, ovt 1,393, wb 1,408; Overture is closest to the published 1,399 km2; the least-detailed rule had taken GADM"
+
+[country.GGY]
+source = "gb"
+key = "GGY"
+area_km2 = 78.0347
+published_km2 = 78.0
+published_from = "Wikidata Q25230 P2046 (unqualified)"
+ground_px = 0.62
+position_px = 0.5
+spacing_m = 24.9
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (73.98 km2, 1.6 px of edge, 4.3 px off); passing (km2): gadm 88.45, gb 78.03, ovt 81.8, wb 75.67; geoBoundaries is closest to the published 78 km2; the least-detailed rule had taken GADM"
+
+[country.GIB]
+source = "gadm"
+key = "GIB"
+area_km2 = 7.20807
+published_km2 = 6.843
+published_from = "Wikidata Q1410 P2046 (unqualified)"
+ground_px = 0.54
+position_px = 0.68
+spacing_m = 25.8
+pixel_m = 167.3
+reason = "Natural Earth fails extent+ground+position (3.692 km2, 1.4 px of edge, 4.3 px off); passing (km2): gadm 7.208, gb 6.296, ovt 5.902, wb 6.284; GADM is closest to the published 6.843 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.GLP]
+source = "gb"
+key = "GLP"
+area_km2 = 1626.68
+published_km2 = 1628.0
+published_from = "Wikidata Q17012 P2046 (unqualified)"
+ground_px = 0.29
+position_px = 0.54
+spacing_m = 40.2
+pixel_m = 361.3
+reason = "Natural Earth fails ground+position (1,657 km2, 1.3 px of edge, 4.1 px off); passing (km2): gadm 1,650, gb 1,627, ovt 1,644, wb 1,615; geoBoundaries is closest to the published 1,628 km2"
+
+[country.GRD]
+source = "gb"
+key = "GRD"
+area_km2 = 350.143
+published_km2 = 348.5
+published_from = "Wikidata Q769 P2046 (unqualified)"
+ground_px = 0.22
+position_px = 0.15
+spacing_m = 39.6
+pixel_m = 251.2
+reason = "Natural Earth fails ground+position (347.3 km2, 1.1 px of edge, 2.4 px off); passing (km2): gadm 359.5, gb 350.1, cod 346.5, ovt 356.2, wb 352.3; geoBoundaries is closest to the published 348.5 km2"
+
+[country.GUM]
+source = "wb"
+key = "GUM"
+area_km2 = 543.011
+published_km2 = 544.0
+published_from = "Wikidata Q16635 P2046 (unqualified)"
+ground_px = 0.37
+position_px = 0.17
+spacing_m = 508.9
+pixel_m = 188.9
+reason = "Natural Earth fails ground+position (564.2 km2, 2.5 px of edge, 3.2 px off); passing (km2): gadm 549.8, gb 539.5, ovt 542.9, wb 543.0; Overture and World Bank tie on area (within 0.5 km2, half a unit of the published 544); detail breaks it: World Bank, the finest, none resolving to a pixel; the least-detailed rule had taken GADM"
+
+[country.HMD]
+source = "wb"
+key = "HMD"
+area_km2 = 368.913
+published_km2 = 368.0
+published_from = "Wikidata Q131198 P2046 (unqualified)"
+ground_px = 0.33
+position_px = 0.47
+spacing_m = 565.4
+pixel_m = 361.9
+reason = "Natural Earth fails ground+position (394.9 km2, 1.1 px of edge, 3.0 px off); passing (km2): gadm 363.0, wb 368.9; World Bank is closest to the published 368.0 km2; the least-detailed rule had taken GADM"
+
+[country.IMN]
+source = "wb"
+key = "IMN"
+area_km2 = 574.34
+published_km2 = 572.0
+published_from = "Wikidata Q9676 P2046 (unqualified)"
+ground_px = 0.32
+position_px = 0.07
+spacing_m = 482.4
+pixel_m = 173.8
+reason = "Natural Earth fails ground (574.8 km2, 1.4 px of edge, 1.5 px off); passing (km2): gadm 579.7, gb 568.9, ovt 573.9, wb 574.3; Overture and World Bank tie on area (within 0.5 km2, half a unit of the published 572); detail breaks it: World Bank, the finest, none resolving to a pixel; the least-detailed rule had taken GADM"
+
+[country.JEY]
+source = "wb"
+key = "JEY"
+area_km2 = 120.665
+published_km2 = 118.2
+published_from = "Wikidata Q785 P2046 (unqualified)"
+ground_px = 0.7
+position_px = 0.84
+spacing_m = 457.2
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (119.1 km2, 2.9 px of edge, 5.3 px off); passing (km2): wb 120.7; World Bank is closest to the published 118.2 km2"
+
+[country.KNA]
+source = "gadm"
+key = "KNA"
+area_km2 = 267.121
+published_km2 = 269.35876
+published_from = "Wikidata Q763 P2046 (unqualified)"
+ground_px = 0.53
+position_px = 0.35
+spacing_m = 30.8
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (264.1 km2, 2.5 px of edge, 5.7 px off); passing (km2): gadm 267.1, gb 262.7, ovt 265.2, wb 261.5; GADM is closest to the published 269.4 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.KWT]
+source = "gadm"
+key = "KWT"
+area_km2 = 17428.3
+published_km2 = 17818.0
+published_from = "Wikidata Q817 P2046 (unqualified)"
+ground_px = 0.34
+position_px = 0.23
+spacing_m = 30.8
+pixel_m = 766.1
+reason = "Natural Earth fails ground+position (17,474 km2, 1.3 px of edge, 3.0 px off); passing (km2): gadm 17,428, gb 17,214, cod 17,389, ovt 17,333, wb 17,215; GADM is closest to the published 17,818 km2; the least-detailed rule had taken World Bank"
+
+[country.LBN]
+source = "cod"
+key = "LBN"
+area_km2 = 10251.9
+published_km2 = 10452.0
+published_from = "Wikidata Q822 P2046 (unqualified)"
+ground_px = 0.34
+position_px = 0.46
+spacing_m = 27.2
+pixel_m = 759.3
+reason = "Natural Earth fails ground (10,004 km2, 1.1 px of edge, 1.5 px off); passing (km2): gadm 10,238, gb 10,176, cod 10,252, ovt 10,172, wb 10,219; COD-AB is closest to the published 10,452 km2; the least-detailed rule had taken World Bank"
+
+[country.LCA]
+source = "gadm"
+key = "LCA"
+area_km2 = 614.43
+published_km2 = 617.01287
+published_from = "Wikidata Q760 P2046 (unqualified)"
+ground_px = 0.7
+position_px = 0.65
+spacing_m = 30.8
+pixel_m = 186.2
+reason = "Natural Earth fails ground+position (605.1 km2, 1.7 px of edge, 3.2 px off); passing (km2): gadm 614.4, gb 609.8, ovt 606.7, wb 602.7; GADM is closest to the published 617.0 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.LIE]
+source = "gb"
+key = "LIE"
+area_km2 = 160.52
+published_km2 = 160.0
+published_from = "Wikidata Q347 P2046 (unqualified)"
+ground_px = 0.26
+position_px = 0.15
+spacing_m = 10.6
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (137.2 km2, 4.2 px of edge, 5.8 px off); passing (km2): gadm 159.5, gb 160.5, ovt 160.5, wb 160.5; GADM and geoBoundaries and Overture and World Bank tie on area (within 5 km2, half a unit of the published 160); detail breaks it: geoBoundaries, the coarser within a pixel"
+
+[country.LSO]
+source = "gadm"
+key = "LSO"
+area_km2 = 30545.3
+published_km2 = 30355.0
+published_from = "Wikidata Q1013 P2046 (unqualified)"
+ground_px = 0.03
+position_px = 0.04
+spacing_m = 40.4
+pixel_m = 991.2
+reason = "Natural Earth fails ground (30,107 km2, 1.1 px of edge, 1.8 px off); passing (km2): gadm 30,545, gb 30,549, ovt 30,561, wb 30,558; GADM is closest to the published 30,355 km2; the least-detailed rule had taken World Bank"
+
+[country.LUX]
+source = "gb"
+key = "LUX"
+area_km2 = 2593.0
+published_km2 = 2593.05
+published_from = "Wikidata Q32 P2046 (unqualified, 2024-07-09)"
+ground_px = 0.14
+position_px = 0.18
+spacing_m = 13.8
+pixel_m = 341.6
+reason = "Natural Earth fails ground+position (2,608 km2, 2.7 px of edge, 5.4 px off); passing (km2): gadm 2,582, gb 2,593, ovt 2,600, wb 2,596; geoBoundaries is closest to the published 2,593 km2; the least-detailed rule had taken GADM"
+
+[country.MAF]
+source = "cod"
+key = "MAF"
+area_km2 = 56.1677
+published_km2 = 53.2
+published_from = "Wikidata Q126125 P2046 (unqualified)"
+ground_px = 0.51
+position_px = 1.14
+spacing_m = 30.8
+pixel_m = 167.3
+reason = "Natural Earth fails extent+ground+position (68.28 km2, 3.4 px of edge, 4.8 px off); passing (km2): gadm 56.17, cod 56.17; GADM and COD-AB tie on area (within 0.05 km2, half a unit of the published 53.2); detail breaks it: COD-AB, the coarser within a pixel"
+
+[country.MCO]
+source = "gb"
+key = "MCO"
+area_km2 = 2.03023
+published_km2 = 2.08
+published_from = "Wikidata Q235 P2046 (unqualified)"
+ground_px = 0.48
+position_px = 0.36
+spacing_m = 10.4
+pixel_m = 167.3
+reason = "Natural Earth fails extent+ground+position (18.84 km2, 10.9 px of edge, 12.0 px off); passing (km2): gadm 2.355, gb 2.03, ovt 1.985, wb 1.928; geoBoundaries is closest to the published 2.08 km2; the least-detailed rule had taken GADM"
+
+[country.MDV]
+source = "gadm"
+key = "MDV"
+area_km2 = 299.684
+published_km2 = 298.0
+published_from = "Wikidata Q826 P2046 (unqualified)"
+ground_px = 0.04
+position_px = 1.96
+spacing_m = 30.7
+pixel_m = 3610.8
+reason = "Natural Earth fails extent+position (108.7 km2, 0.1 px of edge, 6.1 px off); passing (km2): gadm 299.7; GADM is closest to the published 298.0 km2"
+
+[country.MKD]
+source = "ovt"
+key = "MK"
+area_km2 = 25441.0
+published_km2 = 25713.0
+published_from = "Wikidata Q221 P2046 (unqualified)"
+ground_px = 0.56
+position_px = 0.92
+spacing_m = 25.4
+pixel_m = 896.5
+reason = "Natural Earth fails ground (25,385 km2, 1.0 px of edge, 1.7 px off); passing (km2): gadm 24,910, ovt 25,441, wb 25,436; Overture is closest to the published 25,713 km2; the least-detailed rule had taken World Bank"
+
+[country.MLT]
+source = "wb"
+key = "MLT"
+area_km2 = 315.739
+published_km2 = 316.0
+published_from = "Wikidata Q233 P2046 (unqualified)"
+ground_px = 0.63
+position_px = 1.14
+spacing_m = 425.0
+pixel_m = 167.3
+reason = "Natural Earth fails ground (325.7 km2, 1.8 px of edge, 1.7 px off); passing (km2): gadm 323.4, gb 320.8, ovt 312.2, wb 315.7; World Bank is closest to the published 316.0 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.MNE]
+source = "ovt"
+key = "ME"
+area_km2 = 13881.5
+published_km2 = 13883.0
+published_from = "Wikidata Q236 P2046 (unqualified)"
+ground_px = 0.61
+position_px = 1.32
+spacing_m = 22.5
+pixel_m = 795.3
+reason = "Natural Earth fails ground (13,727 km2, 1.3 px of edge, 1.3 px off); passing (km2): gb 13,886, ovt 13,882, wb 13,663; Overture is closest to the published 13,883 km2; the least-detailed rule had taken World Bank"
+
+[country.MSR]
+source = "gb"
+key = "MSR"
+area_km2 = 101.621
+published_km2 = 102.0
+published_from = "Wikidata Q13353 P2046 (unqualified)"
+ground_px = 0.58
+position_px = 0.37
+spacing_m = 37.0
+pixel_m = 167.3
+reason = "Natural Earth fails ground (99.6 km2, 1.7 px of edge, 1.7 px off); passing (km2): gadm 100.6, gb 101.6, ovt 105.8, wb 100.5; geoBoundaries is closest to the published 102.0 km2"
+
+[country.MTQ]
+source = "gadm"
+key = "MTQ"
+area_km2 = 1117.98
+published_km2 = 1128.0
+published_from = "Wikidata Q17054 P2046 (unqualified)"
+ground_px = 0.51
+position_px = 1.03
+spacing_m = 30.8
+pixel_m = 223.6
+reason = "Natural Earth fails ground (1,097 km2, 1.4 px of edge, 1.6 px off); passing (km2): gadm 1,118, gb 1,098, ovt 1,098, wb 1,094; GADM is closest to the published 1,128 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.MUS]
+source = "gadm"
+key = "MUS"
+area_km2 = 2027.41
+published_km2 = 2040.0
+published_from = "Wikidata Q1027 P2046 (unqualified)"
+ground_px = 0.53
+position_px = 0.3
+spacing_m = 30.8
+pixel_m = 251.7
+reason = "Natural Earth fails ground+position (2,014 km2, 1.7 px of edge, 2.3 px off); passing (km2): gadm 2,027, gb 1,998, ovt 2,002, wb 2,035; GADM is closest to the published 2,040 km2 of the sources that draw every island at least two others draw at 5 px or more (World Bank is closer at 2,035 km2 but misses 1 island (0.25 km2, 5.7 px across, at -19.72, 63.30, drawn by GADM and Overture)); the least-detailed rule had taken geoBoundaries"
+
+[country.MWI]
+source = "wb"
+key = "MWI"
+area_km2 = 118674.0
+published_km2 = 118484.0
+published_from = "Wikidata Q1020 P2046 (unqualified)"
+ground_px = 0.14
+position_px = 0.38
+spacing_m = 512.8
+pixel_m = 3589.2
+reason = "Natural Earth fails ground+position (119,398 km2, 1.4 px of edge, 4.5 px off); passing (km2): wb 118,674; World Bank is closest to the published 118,484 km2"
+
+[country.MYT]
+source = "gb"
+key = "MYT"
+area_km2 = 372.904
+published_km2 = 374.0
+published_from = "Wikidata Q17063 P2046 (unqualified)"
+ground_px = 0.63
+position_px = 0.65
+spacing_m = 49.1
+pixel_m = 168.0
+reason = "Natural Earth fails ground+position (394.9 km2, 3.3 px of edge, 5.2 px off); passing (km2): gadm 391.7, gb 372.9, ovt 375.1, wb 371.3; geoBoundaries and Overture tie on area (within 0.5 km2, half a unit of the published 374); detail breaks it: geoBoundaries, the coarser within a pixel"
+
+[country.NFK]
+source = "wb"
+key = "NFK"
+area_km2 = 37.6435
+published_km2 = 34.6
+published_from = "Wikidata Q31057 P2046 (unqualified)"
+ground_px = 0.54
+position_px = 0.61
+spacing_m = 446.9
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (41.15 km2, 1.9 px of edge, 2.1 px off); passing (km2): wb 37.64; World Bank is closest to the published 34.6 km2"
+
+[country.NIU]
+source = "gb"
+key = "NIU"
+area_km2 = 260.6
+published_km2 = 260.0
+published_from = "Wikidata Q34020 P2046 (unqualified)"
+ground_px = 0.71
+position_px = 0.43
+spacing_m = 41.7
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (220.6 km2, 6.3 px of edge, 7.2 px off); passing (km2): gadm 266.7, gb 260.6, ovt 257.3, wb 262.0; geoBoundaries and Overture and World Bank tie on area (within 5 km2, half a unit of the published 260); detail breaks it: geoBoundaries, the coarser within a pixel; the least-detailed rule had taken GADM"
+
+[country.NRU]
+source = "gb"
+key = "NRU"
+area_km2 = 21.6797
+published_km2 = 21.0
+published_from = "Wikidata Q697 P2046 (unqualified)"
+ground_px = 0.51
+position_px = 0.17
+spacing_m = 44.8
+pixel_m = 167.3
+reason = "Natural Earth fails extent+ground+position (28.77 km2, 3.4 px of edge, 5.2 px off); passing (km2): gadm 22.15, gb 21.68, ovt 20.44, wb 21.9; geoBoundaries and Overture and World Bank tie on area (within 0.5 km2, half a unit of the published 21); detail breaks it: geoBoundaries, the coarser within a pixel"
+
+[country.QAT]
+source = "wb"
+key = "QAT"
+area_km2 = 11534.5
+published_km2 = 11437.0
+published_from = "Wikidata Q846 P2046 (unqualified)"
+ground_px = 0.31
+position_px = 0.77
+spacing_m = 473.9
+pixel_m = 781.9
+reason = "Natural Earth fails ground+position (11,150 km2, 1.1 px of edge, 4.0 px off); passing (km2): gadm 11,583, gb 11,555, cod 11,636, ovt 11,598, wb 11,535; World Bank is closest to the published 11,437 km2"
+
+[country.REU]
+source = "gadm"
+key = "REU"
+area_km2 = 2512.65
+published_km2 = 2512.0
+published_from = "Wikidata Q17070 P2046 (unqualified)"
+ground_px = 0.34
+position_px = 0.22
+spacing_m = 30.8
+pixel_m = 269.6
+reason = "Natural Earth fails ground+position (2,582 km2, 4.3 px of edge, 6.7 px off); passing (km2): gadm 2,513, gb 2,494, ovt 2,506, wb 2,502; GADM is closest to the published 2,512 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.SGP]
+source = "wb"
+key = "SGP"
+area_km2 = 737.631
+published_km2 = 719.1
+published_from = "Wikidata Q334 P2046 (unqualified)"
+ground_px = 0.48
+position_px = 1.49
+spacing_m = 473.9
+pixel_m = 223.3
+reason = "Natural Earth fails extent+ground+position (510.5 km2, 2.8 px of edge, 3.6 px off); passing (km2): gb 724.3, wb 737.6; World Bank is closest to the published 719.1 km2 of the sources that draw every island at least two others draw at 5 px or more (geoBoundaries is closer at 724.3 km2 but misses 4 islands (1.1 km2, 7.7 px across, at 1.19, 103.72, drawn by GADM, Overture and World Bank; 1 km2, 7.0 px across, at 1.17, 103.74, drawn by GADM, Overture and World Bank; 0.73 km2, 5.5 px across, at 1.21, 103.80, drawn by GADM, Overture and World Bank; 0.44 km2, 5.9 px across, at 1.44, 103.86, drawn by GADM, Overture and World Bank)); the least-detailed rule had taken geoBoundaries"
+
+[country.SGS]
+source = "gadm"
+key = "SGS"
+area_km2 = 4096.7
+published_km2 = 4066.0
+published_from = "Wikidata Q35086 P2046 (unqualified)"
+ground_px = 0.94
+position_px = 0.75
+spacing_m = 46.2
+pixel_m = 611.6
+reason = "Natural Earth fails ground (3,921 km2, 1.0 px of edge, 1.7 px off); passing (km2): gadm 4,097; GADM is closest to the published 4,066 km2"
+
+[country.SMR]
+source = "wb"
+key = "SMR"
+area_km2 = 61.1881
+published_km2 = 61.2
+published_from = "Wikidata Q238 P2046 (unqualified)"
+ground_px = 0.12
+position_px = 0.05
+spacing_m = 482.4
+pixel_m = 167.3
+reason = "Natural Earth fails ground+position (60.32 km2, 5.4 px of edge, 10.1 px off); passing (km2): gb 61.12, ovt 61.31, wb 61.19; World Bank is closest to the published 61.2 km2; the least-detailed rule had taken geoBoundaries"
+
+[country.SPM]
+source = "wb"
+key = "SPM"
+area_km2 = 215.461
+published_km2 = 242.0
+published_from = "Wikidata Q34617 P2046 (unqualified)"
+ground_px = 0.79
+position_px = 1.73
+spacing_m = 507.3
+pixel_m = 182.8
+reason = "Natural Earth fails ground (242.7 km2, 1.6 px of edge, 0.9 px off); passing (km2): wb 215.5; World Bank is closest to the published 242.0 km2"
+
+[country.SWZ]
+source = "gb"
+key = "SWZ"
+area_km2 = 17363.1
+published_km2 = 17364.0
+published_from = "Wikidata Q1050 P2046 (unqualified)"
+ground_px = 0.03
+position_px = 0.04
+spacing_m = 71.0
+pixel_m = 741.6
+reason = "Natural Earth fails ground+position (17,112 km2, 1.8 px of edge, 2.4 px off); passing (km2): gadm 17,383, gb 17,363, cod 17,348, ovt 17,362, wb 17,362; geoBoundaries is closest to the published 17,364 km2; the least-detailed rule had taken GADM"
+
+[country.SXM]
+source = "ovt"
+key = "SX"
+area_km2 = 37.4438
+published_km2 = 34.0
+published_from = "Wikidata Q26273 P2046 (unqualified)"
+ground_px = 0.81
+position_px = 0.87
+spacing_m = 10.1
+pixel_m = 167.3
+reason = "Natural Earth fails extent+ground+position (23.36 km2, 3.4 px of edge, 5.0 px off); passing (km2): gadm 38.01, cod 36.99, ovt 37.44; COD-AB and Overture tie on area (within 0.5 km2, half a unit of the published 34); detail breaks it: Overture, the coarser within a pixel; the least-detailed rule had taken GADM"
+
+[country.TKL]
+source = "wb"
+key = "TKL"
+area_km2 = 11.0304
+published_km2 = 10.0
+published_from = "Wikidata Q36823 P2046 (unqualified)"
+ground_px = 0.21
+position_px = 1.68
+spacing_m = 459.7
+pixel_m = 615.6
+reason = "Natural Earth fails extent (4.235 km2, 0.4 px of edge, 1.7 px off); passing (km2): gb 9.81, wb 11.03; geoBoundaries and World Bank tie on area (within 5 km2, half a unit of the published 10); detail breaks it: World Bank, the coarser within a pixel"
+
+[country.VAT]
+source = "ovt"
+key = "VA"
+area_km2 = 0.491621
+published_km2 = 0.49
+published_from = "Wikidata Q237 P2046 (unqualified)"
+ground_px = 0.08
+position_px = 0.02
+spacing_m = 6.0
+pixel_m = 167.3
+reason = "Natural Earth fails extent (0.0122 km2, 1.0 px of edge, 0.3 px off); passing (km2): gadm 0.5267, gb 0.5121, ovt 0.4916, wb 0.4826; Overture is closest to the published 0.49 km2; the least-detailed rule had taken GADM"
+
+[country.VCT]
+source = "gb"
+key = "VCT"
+area_km2 = 387.376
+published_km2 = 389.0
+published_from = "Wikidata Q757 P2046 (unqualified)"
+ground_px = 0.19
+position_px = 0.1
+spacing_m = 33.5
+pixel_m = 370.5
+reason = "Natural Earth fails ground+position (367.7 km2, 1.0 px of edge, 2.1 px off); passing (km2): gadm 397.9, gb 387.4, cod 397.9, ovt 398.7, wb 386.6; geoBoundaries is closest to the published 389.0 km2"
+
+[country.VGB]
+source = "wb"
+key = "VGB"
+area_km2 = 150.737
+published_km2 = 151.0
+published_from = "Wikidata Q25305 P2046 (unqualified)"
+ground_px = 0.29
+position_px = 0.25
+spacing_m = 450.7
+pixel_m = 251.4
+reason = "Natural Earth fails ground+position (144.9 km2, 1.0 px of edge, 2.6 px off); passing (km2): gadm 169.4, gb 142.3, ovt 149.8, wb 150.7; World Bank is closest to the published 151.0 km2; the least-detailed rule had taken GADM"
+
+[country.VIR]
+source = "wb"
+key = "VIR"
+area_km2 = 348.303
+published_km2 = 346.36
+published_from = "Wikidata Q11703 P2046 (land)"
+ground_px = 0.29
+position_px = 0.29
+spacing_m = 428.1
+pixel_m = 332.0
+reason = "Natural Earth fails position (354.7 km2, 1.0 px of edge, 2.1 px off); passing (km2): gadm 362.2, ovt 351.7, wb 348.3; World Bank is closest to the published 346.4 km2; the least-detailed rule had taken GADM"
+
+[country.WLF]
+source = "wb"
+key = "WLF"
+area_km2 = 141.27
+published_km2 = 142.42
+published_from = "English Wikipedia infobox area_km2 [no ref in the infobox] wiki:en:33199@1371939191"
+ground_px = 0.06
+position_px = 0.1
+spacing_m = 473.8
+pixel_m = 921.7
+reason = "Natural Earth fails ground+position (139.3 km2, 1.6 px of edge, 4.3 px off); passing (km2): gadm 155.7, gb 139.7, ovt 145.1, wb 141.3; World Bank is closest to the published 142.4 km2; the passers are all more than 25% from Wikidata Q35555 P2046 (unqualified)'s 274 km2, so its other published figure is used"
+
+[country.WSM]
+source = "ovt"
+key = "WS"
+area_km2 = 2835.66
+published_km2 = 2842.0
+published_from = "Wikidata Q683 P2046 (unqualified)"
+ground_px = 0.22
+position_px = 0.09
+spacing_m = 2191.4
+pixel_m = 624.3
+reason = "Natural Earth fails ground (2,780 km2, 1.0 px of edge, 1.7 px off); passing (km2): gadm 2,853, gb 2,835, ovt 2,836, wb 2,828; Overture is closest to the published 2,842 km2; the least-detailed rule had taken World Bank"
+
+# ---------------------------------------------------------------------------------------------
+# Kept on Natural Earth because no source passes the three correctness tests. Each is also a
+# `research` row in assets/notes/research.tsv, for a later reading.
+
+[flagged.ATA]
+reason = "no source passes: its outline is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 by Jens Nordmark (@nordmarj) that the shelves are land, drawn lighter; the other datasets draw the grounded ice only (GADM, geoBoundaries, geoBoundaries' CGAZ) or part of the shelves (Overture Maps), so Natural Earth fails ground and position against them (13,932,969 km2 against the published 14,000,000; position 12.6 px off per landmass over 10 landmasses) (read 2026-10-13 and 2026-10-18); Natural Earth fails ground+position (13,932,969 km2, 4.3 px of edge, 12.6 px off); drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture"
+published_km2 = 14000000.0
+published_from = "Wikidata Q10372207 P2046 (unqualified)"
+areas_km2 = { ne = 13933000.0, gadm = 12365000.0, gb = 12163000.0, ovt = 13054000.0, cgaz = 12350000.0 }
+fails = { ne = ["ground", "position"], gadm = ["ground", "position"], gb = ["ground", "position"], ovt = ["ground", "position"] }
+
+[flagged.BJN]
+reason = "no source passes: only Natural Earth draws it, and it fails extent (+426% against the published 0.02 km2) (read 2026-09-26); Natural Earth fails extent (0.1053 km2; no other dataset to measure its ground or position against)"
+published_km2 = 0.02
+published_from = "Wikidata Q1257783 P2046 (unqualified)"
+areas_km2 = { ne = 0.10529 }
+fails = { ne = ["extent"] }
+
+[flagged.BVT]
+reason = "no source passes: no two sources put the island in the same place: Natural Earth ~2 km east of Overture Maps and the World Bank, and GADM holds both positions as two overlapping copies (read 2026-09-26); Natural Earth fails ground+position (55.21 km2, 9.1 px of edge, 16.5 px off); drawn also by GADM, Overture, World Bank"
+published_km2 = 49.0
+published_from = "Wikidata Q23408 P2046 (unqualified)"
+areas_km2 = { ne = 55.209, gadm = 77.573, ovt = 50.902, wb = 49.234 }
+fails = { ne = ["ground", "position"], gadm = ["ground", "position"], ovt = ["ground", "position"], wb = ["ground", "position"] }
+
+[flagged.CLP]
+reason = "no source passes: only Natural Earth and GADM draw it, 3-4 px apart, so neither has a consensus to pass (read 2026-09-26); Natural Earth fails ground+position (5.002 km2, 3.1 px of edge, 4.6 px off); drawn also by GADM"
+published_km2 = 6.0
+published_from = "Wikidata Q161258 P2046 (unqualified)"
+areas_km2 = { ne = 5.002, gadm = 10.097 }
+fails = { ne = ["ground", "position"], gadm = ["ground", "position"] }
+
+[flagged.DJI]
+reason = "no source passes: every source is 1.1-1.8 px of edge off the others; geoBoundaries is a copy of Natural Earth (read 2026-09-26); Natural Earth fails ground+position (21,848 km2, 1.1 px of edge, 2.2 px off); drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture, World Bank"
+published_km2 = 23200.0
+published_from = "Wikidata Q977 P2046 (unqualified)"
+areas_km2 = { ne = 21848.0, gadm = 22372.0, gb = 21848.0, ovt = 21665.0, cgaz = 21684.0, wb = 21689.0 }
+fails = { ne = ["ground", "position"], gadm = ["ground", "position"], gb = ["ground", "position"], ovt = ["ground", "position"], wb = ["ground"] }
+
+[flagged.MAC]
+reason = "no source passes: land against land plus the 2015 sea grant: Natural Earth and the World Bank draw about 30-37 km2 of land, Overture Maps 116 km2 with the maritime area (read 2026-09-26); Natural Earth fails ground+position (30.08 km2, 11.7 px of edge, 21.3 px off); drawn also by Overture, World Bank"
+published_km2 = 115.3
+published_from = "Wikidata Q14773 P2046 (unqualified)"
+areas_km2 = { ne = 30.076, ovt = 116.44, wb = 36.95 }
+fails = { ne = ["ground", "position"], ovt = ["ground", "position"], wb = ["ground", "position"] }
+
+[flagged.MHL]
+reason = "no source passes: 27 atolls, drawn 1.6-4.4 px apart; GADM, geoBoundaries and the World Bank also fail extent (read 2026-09-26); Natural Earth fails position (164.8 km2, 0.1 px of edge, 4.4 px off); drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture, World Bank"
+published_km2 = 181.43
+published_from = "Wikidata Q709 P2046 (unqualified)"
+areas_km2 = { ne = 164.82, gadm = 300.28, gb = 125.41, ovt = 166.38, cgaz = 127.95, wb = 241.15 }
+fails = { ne = ["position"], gadm = ["extent"], gb = ["extent", "position"], ovt = ["position"], wb = ["extent"] }
+
+[flagged.PFA]
+reason = "no source passes: only Natural Earth draws it, and it fails extent (-31% against the published 7.8 km2) (read 2026-09-26); Natural Earth fails extent (5.388 km2; no other dataset to measure its ground or position against)"
+published_km2 = 7.8
+published_from = "Wikidata Q274388 P2046 (unqualified)"
+areas_km2 = { ne = 5.3879 }
+fails = { ne = ["extent"] }
+
+[flagged.PGA]
+reason = "no source passes: only Natural Earth and GADM draw it, and there is no published area to settle between them (read 2026-09-26); Natural Earth fails ground (11.98 km2, 1.2 px of edge, 1.6 px off); drawn also by GADM"
+published_from = "no published area in Wikidata or the stored infobox"
+areas_km2 = { ne = 11.98, gadm = 1.8747 }
+fails = { ne = ["ground"], gadm = ["position"] }
+
+[flagged.TCA]
+reason = "no source passes: tidal flats: the sources draw 445 to 991 km2 against 417 or 948 published (read 2026-09-26); Natural Earth fails ground+position (445.2 km2, 1.8 px of edge, 9.7 px off); drawn also by GADM, geoBoundaries, Overture, World Bank"
+published_km2 = 417.0
+published_from = "Wikidata Q18221 P2046 (unqualified)"
+areas_km2 = { ne = 445.22, gadm = 991.45, gb = 683.11, ovt = 925.71, wb = 617.34 }
+fails = { ne = ["ground", "position"], gadm = ["ground", "position"], gb = ["extent", "position"], ovt = ["ground", "position"], wb = ["extent", "ground", "position"] }
+
+[flagged.USG]
+reason = "no source passes: only Natural Earth draws it, and it fails extent (-44% against the published figure) (read 2026-09-26); Natural Earth fails extent (65.35 km2; no other dataset to measure its ground or position against)"
+published_km2 = 117.6
+published_from = "Wikidata Q762570 P2046 (unqualified)"
+areas_km2 = { ne = 65.355 }
+fails = { ne = ["extent"] }
+
+[flagged.XQA]
+reason = "no source passes: its land is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 by Jens Nordmark (@nordmarj) that the shelves are land, drawn lighter; only Natural Earth draws it, and it fails extent (1,402,164 km2, +45% against the published 965,597 km2, which counts the land without its shelves) (read 2026-10-13); Natural Earth fails extent (1,402,164 km2; no other dataset to measure its ground or position against)"
+published_km2 = 965597.0
+published_from = "Wikidata Q646243 P2046 (unqualified)"
+areas_km2 = { ne = 1402200.0 }
+fails = { ne = ["extent"] }
+
+[flagged.XQP]
+reason = "no source passes: the card draws Overture Maps' island (159.9 km2) since 2026-10-11, Natural Earth misplacing it, and that is the only source measured; it fails extent only against Wikidata's 243 km2, which is wrong: the island is 154-156 km2 (English Wikipedia) (read 2026-10-13); Natural Earth fails extent (159.9 km2; no other dataset to measure its ground or position against)"
+published_km2 = 243.0
+published_from = "Wikidata Q202780 P2046 (unqualified)"
+areas_km2 = { ne = 159.86 }
+fails = { ne = ["extent"] }
+
+[flagged.XQZ]
+reason = "no source passes: its land is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 by Jens Nordmark (@nordmarj) that the shelves are land, drawn lighter; only Natural Earth draws it, and it fails extent (961,709 km2, +114% against the published 450,000 km2, which counts the land without its shelves) (read 2026-10-13); Natural Earth fails extent (961,709 km2; no other dataset to measure its ground or position against)"
+published_km2 = 450000.0
+published_from = "Wikidata Q203073 P2046 (unqualified)"
+areas_km2 = { ne = 961710.0 }
+fails = { ne = ["extent"] }
+
+# ---------------------------------------------------------------------------------------------
+# Ruled one card at a time by Jens Nordmark (@nordmarj): kept on Natural Earth although sources pass, where the
+# closest-area rule (2 above) chose a source that is wrong on the card for a reason the published
+# figure cannot see - or drawn from a source the rule would not pick, with the measured figures.
+
+[ruled.BES]
+source = "gadm"
+key = "BES"
+area_km2 = 323.694
+published_km2 = 322.0
+published_from = "Wikidata Q27561 P2046 (unqualified)"
+ground_px = 2.07
+position_px = 0.62
+spacing_m = 30.8
+pixel_m = 167.3
+reason = "ruled 2026-09-27 by Jens Nordmark (@nordmarj): the Caribbean Netherlands takes GADM. It draws all four islands - Bonaire, Klein Bonaire, Saba and Sint Eustatius - with 0.18 px between vertices and 323.7 km2 against the published 322, and fails only the ground test (2.07 px of edge), against a weak consensus: Natural Earth at 9.75 px between vertices, geoBoundaries at 243 km2 (which fails too), and Overture, which draws only Bonaire and Klein Bonaire and misses Saba and Sint Eustatius entirely - the one passing source, and 18.3 px between vertices, over the 4 px cap, so the rule alone would keep Natural Earth; Natural Earth fails ground (295.2 km2, 2.5 px of edge, 1.8 px off); passing (km2): ovt 274.9; drawn also by GADM, geoBoundaries, Overture, World Bank"
+
+[ruled.COG]
+source = "wb"
+key = "COG"
+area_km2 = 342701.0
+published_km2 = 342000.0
+published_from = "Wikidata Q971 P2046 (unqualified)"
+ground_px = 0.15
+position_px = 0.06
+spacing_m = 492.7
+pixel_m = 4322.8
+reason = "ruled 2026-10-27 by Jens Nordmark (@nordmarj): the Republic of the Congo takes the World Bank's outline. Natural Earth passes the three tests, but Overture Maps 2026-09-23.1, which draws the subdivision cards, redrew the Sangha and Kouilou borders onto the World Bank's line (CG-7 gave about 126 km2 near 16.50 E, 2.90 N to the Central African Republic's CF-SE, CG-9 about 81 km2 near 11.89 E, 3.48 S to Gabon's GA-5, a point check against the World Bank's version 3 agreeing on both), and Natural Earth's line, a few km off along the Sangha and the Ubangi, left slivers and double lines on every Congo card. The World Bank passes all three tests, 342,701 km2 against the published 342,000 - the passing source closest to it, the one the closest-area rule would pick were Natural Earth to fail - at 0.11 px between vertices, within the 4 px cap, and misses no island (measured 2026-10-27; the card has none); Natural Earth passes (344,889 km2, 0.4 px of edge, 0.4 px off); passing (km2): gadm 341,733, gb 343,275, cod 340,599, ovt 342,546, wb 342,701; drawn also by CGAZ (a vote only), COD-AB, GADM, geoBoundaries, Overture, World Bank"
+
+[ruled.HKG]
+source = "wb"
+key = "HKG"
+area_km2 = 1089.89
+published_km2 = 1105.69
+published_from = "Wikidata Q8646 P2046 (land, 2016-01-01)"
+ground_px = 1.07
+position_px = 1.18
+spacing_m = 439.4
+pixel_m = 251.2
+reason = "ruled 2026-09-27 by Jens Nordmark (@nordmarj): Hong Kong takes a source that draws its islands, and the World Bank draws the territory best. No source passes (all three fail ground, 1.1-1.6 px of edge apart), and Natural Earth, at 1,036 km2 against the published 1,105.69 km2 of land, lacks some 25 islands both other sources draw, Chek Lap Kok among them (20.7 km2, 35 px across on the card). Of the two that draw them, Overture is closer in area (1,104.8 km2) but its land polygon is a set of straight facets: 81% of its perimeter lies in segments longer than 4 card pixels (the longest 11.3 km), against 6% of the World Bank's (the longest 2.8 km), so Tolo Harbour is a sliver cut through the New Territories and Lantau a polygon - its 18 m median vertex spacing is dense noding along those facets. The World Bank draws a plausible coast, 1,089.9 km2 (-1.4%) at 1.75 px between vertices, within the 4 px cap; renders compared side by side on 2026-09-27; Natural Earth fails ground (1,036 km2, 1.2 px of edge, 0.7 px off); passing (km2): none; drawn also by Overture, World Bank"
+
+[ruled.TKM]
+reason = "ruled 2026-09-27 by Jens Nordmark (@nordmarj): Turkmenistan keeps Natural Earth. GADM, geoBoundaries and Overture Maps pass the three tests, and all three draw the Garabogazkol lagoon as land (Natural Earth 470,850 km2 against geoBoundaries 491,430); the published 491,210 km2 is land and water together, so the closest-area rule is misled by the lagoon and took geoBoundaries, and the card drew the lagoon red. Natural Earth is the source that leaves the lagoon out as water, which the internal-waters rule (2026-09-25: internal waters are tinted like the sea zone) then tints as Turkmenistan's; the World Bank leaves it out too, and the two are the ones that fail ground and position (Natural Earth 1.6 px of edge, 6.0 px off). Found on the rendered card on 2026-09-27; the subdivision card drawing the same lagoon as land (GADM's Balkan, TKM.3_1) is cut in subdivision_water.tsv under the same ruling. Drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture, World Bank"
+published_km2 = 491210.0
+published_from = "Wikidata Q874 P2046 (unqualified)"
+areas_km2 = { ne = 470850.0, gadm = 489600.0, gb = 491430.0, ovt = 488230.0, cgaz = 489250.0, wb = 469340.0 }
+fails = { ne = ["ground", "position"], wb = ["ground", "position"] }
+
+# ---------------------------------------------------------------------------------------------
+# Kept on Natural Earth: the sources split along the sovereignty line, not along accuracy,
+# so an outline here asserts a sovereignty, and that is a ruling, not a geometry test.
+
+[contested.CYP]
+reason = "contested: Natural Earth fails extent+ground+position (5,395 km2, 7.1 px of edge, 33.1 px off); the measured pick, wb, is not a recommendation"
+published_km2 = 9242.45
+published_from = "Wikidata Q229 P2046 (unqualified)"
+areas_km2 = { ne = 5395.02, gadm = 5719.82, gb = 8982.32, ovt = 9277.57, cgaz = 9058.5, wb = 8741.03 }
+
+[contested.KOS]
+reason = "contested: Natural Earth fails ground (10,913 km2, 1.5 px of edge, 1.3 px off); the measured pick, None, is not a recommendation"
+published_km2 = 10909.0
+published_from = "Wikidata Q1246 P2046 (unqualified)"
+areas_km2 = { ne = 10913.1, gadm = 10836.6, ovt = 10906.8, wb = 10907.8 }
+
+[contested.MAR]
+reason = "contested: Natural Earth fails extent+ground+position (591,745 km2, 12.6 px of edge, 82.2 px off); the measured pick, wb, is not a recommendation"
+published_km2 = 446550.0
+published_from = "Wikidata Q1028 P2046 (unqualified)"
+areas_km2 = { ne = 591745.0, gadm = 413477.0, gb = 682754.0, cod = 406246.0, ovt = 683104.0, cgaz = 413905.0, wb = 413771.0 }
+
+[contested.PSE]
+reason = "contested: Natural Earth fails ground (6,074 km2, 1.5 px of edge, 1.1 px off); the measured pick, wb, is not a recommendation"
+published_km2 = 8220.0
+published_from = "Wikidata Q219060 P2046 (unqualified)"
+areas_km2 = { ne = 6074.33, gadm = 6219.96, gb = 5909.35, cod = 6019.62, wb = 6173.33 }
+
+[contested.SDN]
+reason = "contested: Natural Earth fails ground+position (1,855,614 km2, 1.3 px of edge, 3.0 px off); the measured pick, gb, is not a recommendation"
+published_km2 = 1886068.0
+published_from = "Wikidata Q1049 P2046 (unqualified)"
+areas_km2 = { ne = 1855610.0, gadm = 1872130.0, gb = 1871540.0, cod = 1871540.0, ovt = 1829280.0, cgaz = 1847590.0, wb = 1844440.0 }
+
+[contested.SOM]
+reason = "contested: Natural Earth fails extent+ground+position (471,815 km2, 6.6 px of edge, 30.9 px off); the measured pick, ovt, is not a recommendation"
+published_km2 = 637657.0
+published_from = "Wikidata Q1045 P2046 (unqualified)"
+areas_km2 = { ne = 471815.0, gadm = 633532.0, gb = 633054.0, cod = 633006.0, ovt = 635560.0, cgaz = 633225.0, wb = 633029.0 }
+
+[contested.SPI]
+reason = "contested: Natural Earth fails extent (1,409 km2; no other dataset to measure its ground or position against); the measured pick, None, is not a recommendation"
+published_km2 = 16800.0
+published_from = "English Wikipedia infobox area_km2 [no ref in the infobox] wiki:en:4793454@1368890663"
+areas_km2 = { ne = 1408.91 }
+
+[contested.UKR]
+reason = "contested: Natural Earth fails ground+position (571,999 km2, 1.7 px of edge, 7.9 px off); the measured pick, wb, is not a recommendation"
+published_km2 = 603550.0
+published_from = "Wikidata Q212 P2046 (unqualified)"
+areas_km2 = { ne = 571999.0, gadm = 601363.0, gb = 640065.0, cod = 600217.0, ovt = 599079.0, cgaz = 597862.0, wb = 597990.0 }

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "repo-static",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "--no-sync", "python", "-m", "http.server", "47629", "--bind", "127.0.0.1"],
+      "port": 47629
+    }
+  ]
+}

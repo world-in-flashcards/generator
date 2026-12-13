@@ -1,0 +1,234 @@
+# The sourced Arabic IPA the vocalised-form rule of src/vocalised.py was measured against on 2026-10-20: every sourced Arabic placeIPA/capitalIPA half a source vowels, frozen with the vowelled form. Read by tests/test_vocalised.py.
+code	field	country	source	name	vowelled	script	whole	whole_script	cite	sourced
+ARE.1_1	placeIPA	ARE	pcgn	إمارة أبو ظبي	Abū Z̧aby	أبو ظبي			web:955840995e3b2d96	[ʔabuː ˈðˤɑbi]
+ARE.2_1	placeIPA	ARE	pcgn	إمارة عجمان	‘Ajmān	عجمان			web:955840995e3b2d96	[ʔɪ.maː.ra(t) ʕad͡ʒ.maːn]
+ARE.3_1	placeIPA	ARE	pcgn	إمارة دبي	Dubayy	دبي			web:955840995e3b2d96	/du.bajj/
+ARE.4_1	placeIPA	ARE	pcgn	إمارة الفجيرة	Al Fujayrah	الفجيرة			web:955840995e3b2d96	/al fud͡ʒajra/
+ARE.5_1	placeIPA	ARE	pcgn	إمارة رأس الخيمة	Ra’s al Khaymah	رأس الخيمة			web:955840995e3b2d96	[raʔs lˈxajma]
+ARE.6_1	placeIPA	ARE	pcgn	إمارة الشارقة	Ash Shāriqah	الشارقة			web:955840995e3b2d96	/aʃ.ʃaː.ri.qa/
+ARE.7_1	placeIPA	ARE	pcgn	إمارة أم القيوين	Umm al Qaywayn	أم القيوين			web:955840995e3b2d96	[ʔumː alqejˈwejn]
+DZ-06	capitalIPA	DZA	arwiki	بجاية	بِجَايَة	بجاية			wiki:ar:1544@76749808	[biˈdʒaːja]
+DZ-06	placeIPA	DZA	pcgn	ولاية بجاية	Bajāyah	بجاية			web:9ac0ec595019be5a	[biˈdʒaːja]
+DZ-07	placeIPA	DZA	pcgn	ولاية بسكرة	Biskrah	بسكرة			web:9ac0ec595019be5a	/bis.ka.ra/
+DZ-13	capitalIPA	DZA	arwiki	تلمسان	تِلِمْسان	تلمسان			wiki:ar:1646@76480561	/ti.lim.saːn/
+DZ-13	placeIPA	DZA	pcgn	ولاية تلمسان	Tilimsān	تلمسان			web:9ac0ec595019be5a	/ti.lim.saːn/
+DZ-16	placeIPA	DZA	pcgn	ولاية الجزائر	Al Jazā’ir	الجزائر			web:9ac0ec595019be5a	[al.d͡ʒazaːʔir]
+DZ-20	placeIPA	DZA	pcgn	ولاية سعيدة	Sa‘īdah	سعيدة			web:9ac0ec595019be5a	[saʕiːda]
+DZ-23	placeIPA	DZA	pcgn	ولاية عنابة	‘Anābah	عنابة			web:9ac0ec595019be5a	[ʕun.naː.ba]
+DZ-24	placeIPA	DZA	pcgn	ولاية قالمة	Qālimah	قالمة			web:9ac0ec595019be5a	[ɡelmæ]
+DZ-25	placeIPA	DZA	pcgn	ولاية قسنطينة	Qusanţīnah	قسنطينة			web:9ac0ec595019be5a	/qu.san.tˤiː.na/
+DZ-31	capitalIPA	DZA	arwiki	وهران	وَهْرَان	وهران			wiki:ar:1862@76749773	/wah.raːn/
+DZ-31	placeIPA	DZA	pcgn	ولاية وهران	Wahrān	وهران			web:9ac0ec595019be5a	/wah.raːn/
+DZ-43	placeIPA	DZA	pcgn	ولاية ميلة	Mīlah	ميلة			web:9ac0ec595019be5a	[miːla]
+DZA	placeIPA	DZA	arwiki	الجزائر	الجَزَائِر	الجزائر			wiki:ar:884108@76749685	[æl.d͡ʒæzæːʔɪr]
+EGY.10_1	capitalIPA	EGY	arwiki	المنيا	المِنْيَا	المنيا			wiki:ar:30628@75909387	[elˈmenjæ]
+EGY.10_1	capitalIPA	EGY	pcgn	المنيا	Al Minyā	المنيا			web:2da20e2d8dcbc0a1	[elˈmenjæ]
+EGY.10_1	placeIPA	EGY	pcgn	محافظة المنيا	Al Minyā	المنيا	Muḩāfaz̧at al Minyā	محافظة المنيا	web:2da20e2d8dcbc0a1	[elˈmenjæ]
+EGY.11_1	capitalIPA	EGY	pcgn	القاهرة	Al Qāhirah	القاهرة			web:2da20e2d8dcbc0a1	[el‿ˈqɑːheɾɑ]
+EGY.11_1	placeIPA	EGY	pcgn	محافظة القاهرة	Al Qāhirah	القاهرة	Muḩāfaz̧at al Qāhirah	محافظة القاهرة	web:2da20e2d8dcbc0a1	[el‿ˈqɑːheɾɑ]
+EGY.12_1	capitalIPA	EGY	pcgn	بنها	Banhā	بنها			web:2da20e2d8dcbc0a1	[ˈbænhæ]
+EGY.12_1	placeIPA	EGY	pcgn	محافظة القليوبية	Al Qalyūbīyah	القليوبية	Muḩāfaz̧at al Qalyūbīyah	محافظة القليوبية	web:2da20e2d8dcbc0a1	[elʔæljoˈbejjæ]
+EGY.14_1	capitalIPA	EGY	pcgn	الخارجة	Al Khārjah	الخارجة			web:2da20e2d8dcbc0a1	[elˈxæɾɡæ]
+EGY.14_1	placeIPA	EGY	pcgn	محافظة الوادي الجديد	Al Wādī al Jadīd	الوادي الجديد	Muḩāfaz̧at al Wādī al Jadīd	محافظة الوادي الجديد	web:2da20e2d8dcbc0a1	[moˈħɑfzˤet elˈwæːdi lɡɪˈdiːd]
+EGY.15_1	capitalIPA	EGY	arwiki	السويس	السُوَيس	السويس			wiki:ar:24931@76490842	[esseˈweːs]
+EGY.15_1	capitalIPA	EGY	pcgn	السويس	As Suways	السويس			web:2da20e2d8dcbc0a1	[esseˈweːs]
+EGY.15_1	placeIPA	EGY	pcgn	محافظة السويس	As Suways	السويس	Muḩāfaz̧at as Suways	محافظة السويس	web:2da20e2d8dcbc0a1	[esseˈweːs]
+EGY.16_1	capitalIPA	EGY	arwiki	الزقازيق	الزَقازِيق	الزقازيق			wiki:ar:26536@75749428	[ez.zæʔæˈziːʔ]
+EGY.16_1	capitalIPA	EGY	pcgn	الزقازيق	Az Zaqāzīq	الزقازيق			web:2da20e2d8dcbc0a1	[ez.zæʔæˈziːʔ]
+EGY.16_1	placeIPA	EGY	pcgn	محافظة الشرقية	Ash Sharqīyah	الشرقية	Muḩāfaz̧at ash Sharqīyah	محافظة الشرقية	web:2da20e2d8dcbc0a1	[eʃ.ʃæɾˈʔejjæ]
+EGY.17_1	capitalIPA	EGY	pcgn	أسوان	Aswān	أسوان			web:2da20e2d8dcbc0a1	[ʔɑsˈwɑːn]
+EGY.17_1	placeIPA	EGY	pcgn	محافظة أسوان	Aswān	أسوان	Muḩāfaz̧at Aswān	محافظة أسوان	web:2da20e2d8dcbc0a1	[ʔɑsˈwɑːn]
+EGY.18_1	capitalIPA	EGY	pcgn	أسيوط	Asyūţ	أسيوط			web:2da20e2d8dcbc0a1	[ʔɑsˈjuːtˤ]
+EGY.18_1	placeIPA	EGY	pcgn	محافظة أسيوط	Asyūţ	أسيوط	Muḩāfaz̧at Asyūţ	محافظة أسيوط	web:2da20e2d8dcbc0a1	[ʔɑsˈjuːtˤ]
+EGY.19_1	capitalIPA	EGY	pcgn	بني سويف	Banī Suwayf	بني سويف			web:2da20e2d8dcbc0a1	/bun.nijj sajf/
+EGY.19_1	placeIPA	EGY	pcgn	محافظة بني سويف	Banī Suwayf	بني سويف	Muḩāfaz̧at Banī Suwayf	محافظة بني سويف	web:2da20e2d8dcbc0a1	/bun.nijj sajf/
+EGY.1_1	capitalIPA	EGY	pcgn	المنصورة	Al Manşūrah	المنصورة			web:2da20e2d8dcbc0a1	[el.mɑnˈsˤuːɾɑ]
+EGY.1_1	placeIPA	EGY	pcgn	محافظة الدقهلية	Ad Daqahlīyah	الدقهلية	Muḩāfaz̧at ad Daqahlīyah	محافظة الدقهلية	web:2da20e2d8dcbc0a1	[ed.dæʔæhˈlejjæ]
+EGY.21_1	capitalIPA	EGY	arwiki	دمياط	دِمْياط	دمياط			wiki:ar:12159@76596487	[domˈjɑːtˤ]
+EGY.21_1	capitalIPA	EGY	pcgn	دمياط	Dumyāţ	دمياط			web:2da20e2d8dcbc0a1	[domˈjɑːtˤ]
+EGY.22_1	capitalIPA	EGY	pcgn	الطور	Aţ Ţūr	الطور			web:2da20e2d8dcbc0a1	[etˈtˤuːɾ]
+EGY.22_1	placeIPA	EGY	pcgn	محافظة جنوب سيناء	Janūb Sīnā’	جنوب سيناء	Muḩāfaz̧at Janūb Sīnā’	محافظة جنوب سيناء	web:2da20e2d8dcbc0a1	/ɡa.nuːb siː.naːʔ/
+EGY.24_1	capitalIPA	EGY	arwiki	مرسى مطروح	مَرْسَىٰ مَطْرُوْح	مرسى مطروح			wiki:ar:219035@75749394	[ˈmæɾsæ mɑtˤˈɾuːħ]
+EGY.24_1	capitalIPA	EGY	pcgn	مرسى مطروح	Marsá Maţrūḩ	مرسى مطروح			web:2da20e2d8dcbc0a1	[ˈmæɾsæ mɑtˤˈɾuːħ]
+EGY.24_1	placeIPA	EGY	pcgn	محافظة مطروح	Maţrūḩ	مطروح	Muḩāfaz̧at Maţrūḩ	محافظة مطروح	web:2da20e2d8dcbc0a1	[mɑtˤˈɾuːħ]
+EGY.25_1	capitalIPA	EGY	arwiki	قنا	قِنَا	قنا			wiki:ar:910496@76782116	[ˈʔenæ]
+EGY.25_1	capitalIPA	EGY	pcgn	قنا	Qinā	قنا			web:2da20e2d8dcbc0a1	[ˈʔenæ]
+EGY.25_1	placeIPA	EGY	pcgn	محافظة قنا	Qinā	قنا	Muḩāfaz̧at Qinā	محافظة قنا	web:2da20e2d8dcbc0a1	[ˈʔenæ]
+EGY.26_1	capitalIPA	EGY	arwiki	العريش	العَرِيش	العريش			wiki:ar:280171@76639815	[elʕæˈɾiːʃ]
+EGY.26_1	capitalIPA	EGY	pcgn	العريش	Al ‘Arīsh	العريش			web:2da20e2d8dcbc0a1	[elʕæˈɾiːʃ]
+EGY.26_1	placeIPA	EGY	pcgn	محافظة شمال سيناء	Shamāl Sīnā’	شمال سيناء	Muḩāfaz̧at Shamāl Sīnā’	محافظة شمال سيناء	web:2da20e2d8dcbc0a1	/ʃi.maːl siː.naːʔ/
+EGY.27_1	capitalIPA	EGY	arwiki	سوهاج	سُوهَاج	سوهاج			wiki:ar:14680@76013286	[soˈhæːɡ]
+EGY.27_1	capitalIPA	EGY	pcgn	سوهاج	Sūhāj	سوهاج			web:2da20e2d8dcbc0a1	[soˈhæːɡ]
+EGY.27_1	placeIPA	EGY	pcgn	محافظة سوهاج	Sūhāj	سوهاج			web:2da20e2d8dcbc0a1	[soˈhæːɡ]
+EGY.2_1	capitalIPA	EGY	pcgn	الغردقة	Al Ghardaqah	الغردقة			web:2da20e2d8dcbc0a1	[el ɣæɾˈdæʔæ]
+EGY.2_1	placeIPA	EGY	pcgn	محافظة البحر الأحمر	Al Baḩr al Aḩmar	البحر الاحمر	Muḩāfaz̧at al Baḩr al Aḩmar	محافظة البحر الاحمر	web:2da20e2d8dcbc0a1	/el baħr el ʔaħ.mar/
+EGY.3_1	capitalIPA	EGY	arwiki	دمنهور	دَمَنْهُور	دمنهور			wiki:ar:20242@75749354	[dɑmɑnˈhuːɾ]
+EGY.3_1	capitalIPA	EGY	pcgn	دمنهور	Damanhūr	دمنهور			web:2da20e2d8dcbc0a1	[dɑmɑnˈhuːɾ]
+EGY.3_1	placeIPA	EGY	pcgn	محافظة البحيرة	Al Buḩayrah	البحيرة	Muḩāfaz̧at al Buḩayrah	محافظة البحيرة	web:2da20e2d8dcbc0a1	[moˈħɑfzˤet elbeˈħeːɾæ]
+EGY.4_1	capitalIPA	EGY	pcgn	الفيوم	Al Fayyūm	الفيوم			web:2da20e2d8dcbc0a1	[elfæjˈjuːm]
+EGY.4_1	placeIPA	EGY	pcgn	محافظة الفيوم	Al Fayyūm	الفيوم	Muḩāfaz̧at al Fayyūm	محافظة الفيوم	web:2da20e2d8dcbc0a1	[elfæjˈjuːm]
+EGY.5_1	capitalIPA	EGY	pcgn	طنطا	Ţanţā	طنطا			web:2da20e2d8dcbc0a1	[ˈtˤɑntˤɑ]
+EGY.5_1	placeIPA	EGY	pcgn	محافظة الغربية	Al Gharbīyah	الغربية	Muḩāfaz̧at al Gharbīyah	محافظة الغربية	web:2da20e2d8dcbc0a1	[elɣɑɾˈbejjɑ]
+EGY.6_1	capitalIPA	EGY	arwiki	الإسكندرية	الإسْكَنْدَرِيَّة	الإسكندرية			wiki:ar:10061@76771043	[eskendeˈɾejjæ]
+EGY.8_1	capitalIPA	EGY	arwiki	الجيزة	الجِيزَة	الجيزة			wiki:ar:36339@76375257	[elˈgiːzæ]
+EGY.8_1	capitalIPA	EGY	pcgn	الجيزة	Al Jīzah	الجيزة			web:2da20e2d8dcbc0a1	[elˈgiːzæ]
+EGY.8_1	placeIPA	EGY	pcgn	محافظة الجيزة	Al Jīzah	الجيزة	Muḩāfaz̧at al Jīzah	محافظة الجيزة	web:2da20e2d8dcbc0a1	[elˈgiːzæ]
+EGY.9_1	placeIPA	EGY	pcgn	محافظة المنوفية	Al Minūfīyah	المنوفية	Muḩāfaz̧at al Minūfīyah	محافظة المنوفية	web:2da20e2d8dcbc0a1	[elmenoˈfejjæ]
+IQ-AN	capitalIPA	IRQ	pcgn	الرمادي	Ar Ramādī	الرمادي			web:7bcd7c21168aafcc	[r.ra.maː.diː]
+IQ-AN	placeIPA	IRQ	pcgn	محافظة الأنبار	Al Anbār	الأنبار	Muḩāfaz̧at al Anbār	محافظة الأنبار	web:7bcd7c21168aafcc	/al.ʔan.baːr/
+IQ-BA	capitalIPA	IRQ	pcgn	البصرة	Al Başrah	البصرة			web:7bcd7c21168aafcc	/al.basˤ.ra/
+IQ-BA	placeIPA	IRQ	pcgn	محافظة البصرة	Al Başrah	البصرة	Muḩāfaz̧at al Başrah	محافظة البصرة	web:7bcd7c21168aafcc	/al.basˤ.ra/
+IQ-BB	placeIPA	IRQ	pcgn	محافظة بابل	Bābil	بابل	Muḩāfaz̧at Bābil	محافظة بابل	web:7bcd7c21168aafcc	/baː.bil/
+IQ-BG	capitalIPA	IRQ	pcgn	بغداد	Baghdād	بغداد			web:7bcd7c21168aafcc	[baɣˈdaːd]
+IQ-BG	placeIPA	IRQ	pcgn	محافظة بغداد	Baghdād	بغداد	Muḩāfaz̧at Baghdād	محافظة بغداد	web:7bcd7c21168aafcc	[baɣˈdaːd]
+IQ-DI	placeIPA	IRQ	pcgn	محافظة ديالى	Diyālá	ديالى	Muḩāfaz̧at Diyālá	محافظة ديالى	web:7bcd7c21168aafcc	/di.jaː.laː/
+IQ-DQ	capitalIPA	IRQ	pcgn	الناصرية	An Nāşirīyah	الناصرية			web:7bcd7c21168aafcc	[ænnɑːsˤɪˈrɪjjæ]
+IQ-DQ	placeIPA	IRQ	pcgn	محافظة ذي قار	Dhī Qār	ذي قار	Muḩāfaz̧at Dhī Qār	محافظة ذي قار	web:7bcd7c21168aafcc	[muħaːfaðˤat ðiː qaːr]
+IQ-KA	capitalIPA	IRQ	pcgn	كربلاء	Karbalā’	كربلاء			web:7bcd7c21168aafcc	[karbaˈlaːʔ]
+IQ-KA	placeIPA	IRQ	pcgn	محافظة كربلاء	Karbalā’	كربلاء	Muḩāfaz̧at Karbalā’	محافظة كربلاء	web:7bcd7c21168aafcc	[karbaˈlaːʔ]
+IQ-KI	capitalIPA	IRQ	pcgn	كركوك	Kirkūk	كركوك			web:7bcd7c21168aafcc	/kar.kuːk/
+IQ-KI	placeIPA	IRQ	pcgn	محافظة كركوك	Kirkūk	كركوك	Muḩāfaz̧at Kirkūk	محافظة كركوك	web:7bcd7c21168aafcc	/kar.kuːk/
+IQ-MA	placeIPA	IRQ	pcgn	محافظة ميسان	Maysān	ميسان	Muḩāfaz̧at Maysān	محافظة ميسان	web:7bcd7c21168aafcc	/maj.saːn/
+IQ-MU	placeIPA	IRQ	pcgn	محافظة المثنى	Al Muthanná	المثنى	Muḩāfaz̧at al Muthanná	محافظة المثنى	web:7bcd7c21168aafcc	/al.mu.θa.naː/
+IQ-NA	capitalIPA	IRQ	pcgn	النجف	An Najaf	النجف			web:7bcd7c21168aafcc	/an.na.d͡ʒaf/
+IQ-NA	placeIPA	IRQ	pcgn	محافظة النجف	An Najaf	النجف	Muḩāfaz̧at an Najaf	محافظة النجف	web:7bcd7c21168aafcc	/an.na.d͡ʒaf/
+IQ-NI	capitalIPA	IRQ	pcgn	الموصل	Al Mawșil	الموصل			web:7bcd7c21168aafcc	[alˈmawsˤil]
+IQ-NI	placeIPA	IRQ	pcgn	محافظة نينوى	Nīnawá	نينوى	Muḩāfaz̧at Nīnawá	محافظة نينوى	web:7bcd7c21168aafcc	/niː.ni.waː/, /niː.na.waː/
+IQ-QA	placeIPA	IRQ	pcgn	محافظة القادسية	Al Qādisīyah	القادسية	Muḩāfaz̧at al Qādisīyah	محافظة القادسية	web:7bcd7c21168aafcc	/al.qaː.di.sij.ja/
+IQ-SD	capitalIPA	IRQ	pcgn	تكريت	Tikrīt	تكريت			web:7bcd7c21168aafcc	[ˈtɪkriːt]
+IQ-SD	placeIPA	IRQ	pcgn	محافظة صلاح الدين	Şalāḩ ad Dīn	صلاح الدين	Muḩāfaz̧at Şalāḩ ad Dīn	محافظة صلاح الدين	web:7bcd7c21168aafcc	/sˤa.laːħ ad.diːn/
+IQ-WA	placeIPA	IRQ	pcgn	محافظة واسط	Wāsiţ	واسط	Muḩāfaz̧at Wāsiţ	محافظة واسط	web:7bcd7c21168aafcc	/waː.sitˤ/
+IRQ	placeIPA	IRQ	arwiki	العراق	ٱلْعِرَاقُ	العراق			wiki:ar:1415@76747582	[lʕi.raːq]
+JOR	placeIPA	JOR	arwiki	الأردن	اَلْأُرْدُنُّ	الأردن			wiki:ar:1253@76802182	[al.ʔʊr.dʊn]
+JOR.11_1	capitalIPA	JOR	pcgn	الطفيلة	Aţ Ţafīlah	الطفيلة			web:b114fe09f4d593b6	[atˤ.tˤa.fiː.la]
+JOR.11_1	placeIPA	JOR	pcgn	محافظة الطفيلة	Aţ Ţafīlah	الطفيلة	Muḩāfaz̧at aţ Ţafīlah	محافظة الطفيلة	web:b114fe09f4d593b6	[atˤ.tˤa.fiː.la]
+JOR.12_1	capitalIPA	JOR	pcgn	الزرقاء	Az Zarqā’	الزرقاء			web:b114fe09f4d593b6	/az.zar.qaːʔ/
+JOR.12_1	placeIPA	JOR	pcgn	محافظة الزرقاء	Az Zarqā’	الزرقاء	Muḩāfaz̧at az Zarqā’	محافظة الزرقاء	web:b114fe09f4d593b6	/az.zar.qaːʔ/
+JOR.2_1	capitalIPA	JOR	pcgn	عمان	‘Ammān	عمان			web:b114fe09f4d593b6	[ʕaˈmːaːn]
+JOR.3_1	capitalIPA	JOR	pcgn	العقبة	Al ‘Aqabah	العقبة			web:b114fe09f4d593b6	[ælˈʕæqɑba]
+JOR.3_1	placeIPA	JOR	pcgn	محافظة العقبة	Al ‘Aqabah	العقبة	Muḩāfaz̧at al ‘Aqabah	محافظة العقبة	web:b114fe09f4d593b6	[ælˈʕæqɑba]
+JOR.6_1	capitalIPA	JOR	arwiki	جرش	جَرَشْ	جرش			wiki:ar:53760@76589611	[dʒaraʃ]
+JOR.6_1	capitalIPA	JOR	pcgn	جرش	Jarash	جرش			web:b114fe09f4d593b6	[dʒaraʃ]
+JOR.6_1	placeIPA	JOR	pcgn	محافظة جرش	Jarash	جرش	Muḩāfaz̧at Jarash	محافظة جرش	web:b114fe09f4d593b6	[dʒaraʃ]
+JOR.8_1	capitalIPA	JOR	pcgn	معان	Ma‘ān	معان			web:b114fe09f4d593b6	/ma.ʕaːn/
+JOR.8_1	placeIPA	JOR	pcgn	محافظة معان	Ma‘ān	معان	Muḩāfaz̧at Ma‘ān	محافظة معان	web:b114fe09f4d593b6	/ma.ʕaːn/
+KWT	placeIPA	KWT	arwiki	الكويت	ٱلْكُوَيْتُ	الكويت			wiki:ar:1613@76509144	[ɪl‿ɪkweːt]
+KWT.2_1	placeIPA	KWT	pcgn	محافظة الفروانية	Al Farwānīyah	الفروانية			web:8506a2251510159c	/ɪlfərwaːniːjə/
+LB-AS	capitalIPA	LBN	arwiki	طرابلس	طَرَابُلُس	طرابلس			wiki:ar:529385@74616789	[tˤaˈraːbulus]
+LB-JA	capitalIPA	LBN	arwiki	صيدا	صَيْدَا	صيدا			wiki:ar:64479@75953404	/ˈsˤaj.da/
+LBY	placeIPA	LBY	arwiki	ليبيا	لِيبْيَا	ليبيا			wiki:ar:1571@76801000	[liː.bi.jaː]
+LBY.10_1	capitalIPA	LBY	pcgn	زوارة	Zuwārah	زوارة			web:c534f03e2a972d79	/zu.waː.ra/
+LBY.12_1	capitalIPA	LBY	pcgn	بنغازي	Banghāzī	بنغازي			web:c534f03e2a972d79	[bənˈʁɑːzi]
+LBY.12_1	placeIPA	LBY	pcgn	بنغازي	Banghāzī	بنغازي			web:c534f03e2a972d79	[bənˈʁɑːzi]
+LBY.18_1	capitalIPA	LBY	pcgn	سبها	Sabhā	سبها			web:c534f03e2a972d79	/sab.haː/
+LBY.18_1	placeIPA	LBY	pcgn	شعبية سبها	Sabhā	سبها			web:c534f03e2a972d79	/sab.haː/
+LBY.1_1	capitalIPA	LBY	arwiki	طبرق	طُبْرُق	طبرق			wiki:ar:16852@76341133	/tˤub.ruq/
+LBY.1_1	capitalIPA	LBY	pcgn	طبرق	Ţubruq	طبرق			web:c534f03e2a972d79	/tˤub.ruq/
+LBY.20_1	capitalIPA	LBY	pcgn	طرابلس	Ţarābulus	طرابلس			web:c534f03e2a972d79	[tˤaˈraːbulus]
+LBY.20_1	placeIPA	LBY	pcgn	شعبية طرابلس	Ţarābulus	طرابلس			web:c534f03e2a972d79	[tˤaˈraːbulus]
+LBY.2_1	capitalIPA	LBY	pcgn	البيضاء	Al Bayḑā’	البيضاء			web:c534f03e2a972d79	[al.bajˈdˤaːʔ]
+LBY.8_1	capitalIPA	LBY	pcgn	الخمس	Al Khums	الخمس			web:c534f03e2a972d79	/al.xums/
+MA-02	placeIPA	MAR	arwiki	الشرق	الشَّرْقِ	الشرق			wiki:ar:2899764@75846194	/aʃ.ʃarq/
+MA-07	capitalIPA	MAR	arwiki	مراكش	مُرَّاكُش	مراكش			wiki:ar:47823@76781698	[murraːkuʃ]
+MAR	placeIPA	MAR	arwiki	المغرب	المَغْرِبُ	المغرب			wiki:ar:293523@76648041	[ælˈmaɣrɪb]
+MRT	capitalIPA	MRT	arwiki	نواكشوط	نُوَاكْشُوط	نواكشوط			wiki:ar:4648@74332140	/nwaːk.ʃutˤ/
+MRT	placeIPA	MRT	arwiki	موريتانيا	مُورِيتَانِيَّا	موريتانيا			wiki:ar:1751@76800986	/muː.riː.taː.ni.jaː/
+OMN	placeIPA	OMN	arwiki	عُمان	عُمان	عُمان			wiki:ar:1349@76614698	[ʕʊˈmaːn]
+QA-DA	capitalIPA	QAT	pcgn	الدوحة	Ad Dawḩah	الدوحة			web:41f94a01b9fb89ed	[ædˈdæwħæh, -ˈdoː-]
+QA-DA	placeIPA	QAT	arwiki	الدوحة	الدَّوْحَة	الدوحة			wiki:ar:1700@76455980	[ædˈdæwħæh, -ˈdoː-]
+QA-DA	placeIPA	QAT	pcgn	الدوحة	Ad Dawḩah	الدوحة			web:41f94a01b9fb89ed	[ædˈdæwħæh, -ˈdoː-]
+QAT	placeIPA	QAT	arwiki	قطر	قَطَرْ	قطر			wiki:ar:1479@76778029	[ˈqɑtˤɑr]
+SAU.12_1	capitalIPA	SAU	pcgn	نجران	Najrān	نجران			web:37bd1fbdd9a48a77	[nad͡ʒ.raːn]
+SAU.12_1	placeIPA	SAU	pcgn	منطقة نجران	Najrān	نجران	Minţaqat Najrān	منطقة نجران	web:37bd1fbdd9a48a77	[nad͡ʒ.raːn]
+SAU.13_1	capitalIPA	SAU	pcgn	تبوك	Tabūk	تبوك			web:37bd1fbdd9a48a77	[taˈbuːk]
+SAU.13_1	placeIPA	SAU	pcgn	منطقة تبوك	Tabūk	تبوك	Minţaqat Tabūk	منطقة تبوك	web:37bd1fbdd9a48a77	[taˈbuːk]
+SAU.1_1	capitalIPA	SAU	arwiki	أبها	أَبْهَا	أبها			wiki:ar:12798@76005588	/ʔab.haː/
+SAU.1_1	capitalIPA	SAU	pcgn	أبها	Abhā	ابها			web:37bd1fbdd9a48a77	/ʔab.haː/
+SAU.1_1	placeIPA	SAU	pcgn	عسير	‘Asīr	عسير			web:37bd1fbdd9a48a77	/ʕa.siːr/
+SAU.2_1	capitalIPA	SAU	pcgn	الباحة	Al Bāḩah	الباحة			web:37bd1fbdd9a48a77	[alˈbaːħa]
+SAU.2_1	placeIPA	SAU	pcgn	منطقة الباحة	Al Bāḩah	الباحة	Minţaqat al Bāḩah	منطقة الباحة	web:37bd1fbdd9a48a77	[alˈbaːħa]
+SAU.3_1	capitalIPA	SAU	pcgn	عرعر	‘Ar‘ar	عرعر			web:37bd1fbdd9a48a77	/ʕar.ʕar/
+SAU.4_1	placeIPA	SAU	pcgn	منطقة الجوف	Al Jawf	الجوف	Al Jawf	منطقة الجوف	web:37bd1fbdd9a48a77	/al.d͡ʒawf/
+SAU.5_1	capitalIPA	SAU	arwiki	المدينة المنورة	المَدِينَة المُنَورَة	المدينة المنورة			wiki:ar:10400@76527451	[al.maˈdiːna al.mʊˈnawːara]
+SAU.6_1	placeIPA	SAU	pcgn	منطقة القصيم	Al Qaşīm	القصيم	Minţaqat al Qaşīm	منطقة القصيم	web:37bd1fbdd9a48a77	/al.ɡa.sˤiːm/
+SAU.7_1	capitalIPA	SAU	pcgn	الرياض	Ar Riyāḑ	الرياض			web:37bd1fbdd9a48a77	[ar.riˈjaːdˤ]
+SAU.7_1	placeIPA	SAU	pcgn	منطقة الرياض	Ar Riyāḑ	الرياض	Minţaqat ar Riyāḑ	منطقة الرياض	web:37bd1fbdd9a48a77	[ar.riˈjaːdˤ]
+SDN	placeIPA	SDN	arwiki	السودان	السُّودان	السودان			wiki:ar:3711@76202879	/as.suː.daːn/
+SYR	placeIPA	SYR	arwiki	سوريا	سُورِيَا	سوريا			wiki:ar:187029@76746583	[ˈsuːrja]
+SYR.10_1	capitalIPA	SYR	pcgn	إدلب	Idlib	إدلب			web:03a2a333cee89440	[ʔid.lib]
+SYR.10_1	placeIPA	SYR	pcgn	محافظة إدلب	Idlib	إدلب	Muḩāfaz̧at Idlib	محافظة إدلب	web:03a2a333cee89440	[ʔid.lib]
+SYR.11_1	capitalIPA	SYR	pcgn	اللاذقية	Al Lādhiqīyah	اللاذقية			web:03a2a333cee89440	[el.laːdˈʔɪjje]
+SYR.11_1	placeIPA	SYR	pcgn	محافظة اللاذقية	Al Lādhiqīyah	اللاذقية	Muḩāfaz̧at al Lādhiqīyah	محافظة اللاذقية	web:03a2a333cee89440	[el.laːdˈʔɪjje]
+SYR.12_1	placeIPA	SYR	pcgn	محافظة القنيطرة	Al Qunayţirah	القنيطرة	Muḩāfaz̧at al Qunayţirah	محافظة القنيطرة	web:03a2a333cee89440	[æl qʊˈneɪ̯tˁ(ɨ)rɑ]
+SYR.13_1	capitalIPA	SYR	pcgn	دمشق	Dimashq	دمشق			web:03a2a333cee89440	/di.maʃq/
+SYR.13_1	placeIPA	SYR	pcgn	محافظة ريف دمشق	Rīf Dimashq	ريف دمشق	Muḩāfaz̧at Rīf Dimashq	محافظة ريف دمشق	web:03a2a333cee89440	/riːf di.maʃq/
+SYR.14_1	capitalIPA	SYR	pcgn	طرطوس	Ţarţūs	طرطوس			web:03a2a333cee89440	/tˤar.tˤuːs/
+SYR.14_1	placeIPA	SYR	pcgn	محافظة طرطوس	Ţarţūs	طرطوس	Muḩāfaz̧at Ţarţūs	محافظة طرطوس	web:03a2a333cee89440	/tˤar.tˤuːs/
+SYR.1_1	capitalIPA	SYR	pcgn	الحسكة	Al Ḩasakah	الحسكة			web:03a2a333cee89440	/al.ħa.sa.ka/
+SYR.1_1	placeIPA	SYR	pcgn	محافظة الحسكة	Al Ḩasakah	الحسكة	Muḩāfaz̧at al Ḩasakah	محافظة الحسكة	web:03a2a333cee89440	/al.ħa.sa.ka/
+SYR.2_1	capitalIPA	SYR	arwiki	حلب	حَلَب	حلب			wiki:ar:3548@76757511	[ˈħalab]
+SYR.2_1	capitalIPA	SYR	pcgn	حلب	Ḩalab	حلب			web:03a2a333cee89440	[ˈħalab]
+SYR.2_1	placeIPA	SYR	pcgn	محافظة حلب	Ḩalab	حلب	Muḩāfaz̧at Ḩalab	محافظة حلب	web:03a2a333cee89440	[muˈħaːfaðˤat ˈħalab]
+SYR.3_1	capitalIPA	SYR	arwiki	الرقة	الرَّقَّةُ	الرقة			wiki:ar:48705@76511865	/ar.raq.qa/
+SYR.3_1	capitalIPA	SYR	pcgn	الرقة	Ar Raqqah	الرقة			web:03a2a333cee89440	/ar.raq.qa/
+SYR.3_1	placeIPA	SYR	pcgn	محافظة الرقة	Ar Raqqah	الرقة	Muḩāfaz̧at ar Raqqah	محافظة الرقة	web:03a2a333cee89440	/ar.raq.qa/
+SYR.4_1	capitalIPA	SYR	arwiki	السويداء	السُوَيْدَاء	السويداء			wiki:ar:49080@76747141	/as.su.waj.daːʔ/
+SYR.6_1	capitalIPA	SYR	pcgn	درعا	Dar‘ā	درعا			web:03a2a333cee89440	[ˈdarʕa]
+SYR.6_1	placeIPA	SYR	pcgn	محافظة درعا	Dar‘ā	درعا	Muḩāfaz̧at Dar‘ā	محافظة درعا	web:03a2a333cee89440	[ˈdarʕa]
+SYR.7_1	capitalIPA	SYR	pcgn	دير الزور	Dayr az Zawr	دير الزور			web:03a2a333cee89440	/dajr az.zawr/
+SYR.7_1	placeIPA	SYR	pcgn	محافظة دير الزور	Dayr az Zawr	دير الزور	Muḩāfaz̧at Dayr az Zawr	محافظة دير الزور	web:03a2a333cee89440	/dajr az.zawr/
+SYR.8_1	capitalIPA	SYR	arwiki	حماة	حَمَاة	حماة			wiki:ar:43540@76759697	[ħaˈmaː]
+SYR.8_1	capitalIPA	SYR	pcgn	حماة	Ḩamāh	حماة			web:03a2a333cee89440	[ħaˈmaː]
+SYR.8_1	placeIPA	SYR	pcgn	محافظة حماة	Ḩamāh	حماة	Muḩāfaz̧at Ḩamāh	محافظة حماة	web:03a2a333cee89440	[ħaˈmaː]
+SYR.9_1	capitalIPA	SYR	arwiki	حمص	حِمْصُ	حمص			wiki:ar:3693@76764088	[ħɪmsˤ]
+SYR.9_1	capitalIPA	SYR	pcgn	حمص	Ḩimş	حمص			web:03a2a333cee89440	[ħɪmsˤ]
+SYR.9_1	placeIPA	SYR	arwiki	محافظة حمص	حِمْص	حمص			wiki:ar:392253@76075744	[ħɪmsˤ]
+SYR.9_1	placeIPA	SYR	pcgn	محافظة حمص	Ḩimş	حمص	Muḩāfaz̧at Ḩimş	محافظة حمص	web:03a2a333cee89440	[ħɪmsˤ]
+TCD	placeIPA	TCD	arwiki	تشاد	تَشَاد	تشاد			wiki:ar:3898@76685958	[tʃaːd]
+TCD.10_1	placeIPA	TCD	pcgn	البحيرة	Al Buḩayrah	البحيرة			web:d99b896cec21fff8	/al.bu.ħaj.ra/
+TUN	placeIPA	TUN	arwiki	تونس	تُونِس	تونس			wiki:ar:3673@76800998	[tuː.nɪs]
+TUN.13_1	placeIPA	TUN	arwiki	ولاية منوبة	مَنُّوبَة	منوبة			wiki:ar:51734@70819473	[ˌmænˈnuːbæ]
+TUN.16_1	capitalIPA	TUN	arwiki	نابل	نَابُل	نابل			wiki:ar:137208@75047346	[ˈnɛːbɪl]
+TUN.17_1	capitalIPA	TUN	arwiki	صفاقس	صَفَاقُس	صفاقس			wiki:ar:24580@76111672	[ˈsˤfɛːqəs]
+TUN.4_1	capitalIPA	TUN	arwiki	بنزرت	بِنْزَرْت	بنزرت			wiki:ar:51929@74042096	[bɪnˈzart]
+TUN.5_1	capitalIPA	TUN	arwiki	قابس	قَابُس	قابس			wiki:ar:45668@74072755	[ˈɡɛːbɪs]
+TUN.7_1	capitalIPA	TUN	arwiki	جندوبة	جَنْدُوبَة	جندوبة			wiki:ar:247863@74418116	[ʒænˈduːbæ]
+TUN.7_1	placeIPA	TUN	arwiki	ولاية جندوبة	جَنْدُوبَة	جندوبة			wiki:ar:24785@70818876	[ʒænˈduːbæ]
+TUN.8_1	capitalIPA	TUN	arwiki	القيروان	القَيْرَوَان	القيروان			wiki:ar:35071@76694814	[æl qɑjrɑˈwæːn]
+YE-AB	placeIPA	YEM	arwiki	محافظة أبين	أَبْيَن	أبين			wiki:ar:42097@76267089	/ʔab.jan/
+YE-AB	placeIPA	YEM	pcgn	محافظة أبين	Abyan	أبين	Muḩāfaz̧at Abyan	محافظة أبين	web:e12975f69e863e06	/ʔab.jan/
+YE-AD	capitalIPA	YEM	pcgn	عدن	ʻAdan	عدن			web:e12975f69e863e06	[ʕa.dan]
+YE-AD	placeIPA	YEM	pcgn	محافظة عدن	ʻAdan	عدن	Muḩāfaz̧at ʻAdan	محافظة عدن	web:e12975f69e863e06	[ʕa.dan]
+YE-AM	capitalIPA	YEM	pcgn	عمران	ʻAmrān	عمران			web:e12975f69e863e06	/ʕam.raːn/
+YE-AM	placeIPA	YEM	pcgn	محافظة عمران	ʻAmrān	عمران	Muḩāfaz̧at ʻAmrān	محافظة عمران	web:e12975f69e863e06	/ʕam.raːn/
+YE-BA	capitalIPA	YEM	pcgn	البيضاء	Al Bayḑāʼ	البيضاء			web:e12975f69e863e06	/al.baj.dˤaːʔ/
+YE-BA	placeIPA	YEM	pcgn	محافظة البيضاء	Al Bayḑāʼ	البيضاء			web:e12975f69e863e06	/al.baj.dˤaːʔ/
+YE-DA	capitalIPA	YEM	pcgn	الضالع	Aḑ Ḑāliʻ	الضالع			web:e12975f69e863e06	/adˤ.dˤaː.liʕ/
+YE-DA	placeIPA	YEM	pcgn	محافظة الضالع	Aḑ Ḑāliʻ	الضالع			web:e12975f69e863e06	/adˤ.dˤaː.liʕ/
+YE-DH	capitalIPA	YEM	pcgn	ذمار	Dhamār	ذمار			web:e12975f69e863e06	/ða.maːr/
+YE-DH	placeIPA	YEM	pcgn	محافظة ذمار	Dhamār	ذمار			web:e12975f69e863e06	/ða.maːr/
+YE-HD	placeIPA	YEM	pcgn	محافظة حضرموت	Ḩaḑramawt	حضرموت			web:e12975f69e863e06	/ħadˤ.ra.mawt/
+YE-HJ	capitalIPA	YEM	pcgn	حجة	Ḩajjah	حجة			web:e12975f69e863e06	/ħad͡ʒ.d͡ʒa/
+YE-HJ	placeIPA	YEM	pcgn	محافظة حجة	Ḩajjah	حجة	Muḩāfaz̧at Ḩajjah	محافظة حجة	web:e12975f69e863e06	/ħad͡ʒ.d͡ʒa/
+YE-HU	capitalIPA	YEM	pcgn	الحديدة	Al Ḩudaydah	الحديدة			web:e12975f69e863e06	/al.ħu.daj.da/
+YE-HU	placeIPA	YEM	arwiki	محافظة الحديدة	الحُدَيْدَة	الحديدة			wiki:ar:614690@75326143	/al.ħu.daj.da/
+YE-HU	placeIPA	YEM	pcgn	محافظة الحديدة	Al Ḩudaydah	الحديدة			web:e12975f69e863e06	/al.ħu.daj.da/
+YE-IB	capitalIPA	YEM	pcgn	إب	Ibb	إب			web:e12975f69e863e06	/ʔibb/
+YE-IB	placeIPA	YEM	pcgn	محافظة إب	Ibb	إب	Muḩāfaz̧at Ibb	محافظة إب	web:e12975f69e863e06	/ʔibb/
+YE-JA	placeIPA	YEM	pcgn	محافظة الجوف	Al Jawf	الجوف	Muḩāfaz̧at al Jawf	محافظة الجوف	web:e12975f69e863e06	/al.d͡ʒawf/
+YE-LA	placeIPA	YEM	pcgn	محافظة لحج	Laḩij	لحج			web:e12975f69e863e06	/la.ħid͡ʒ/
+YE-MA	capitalIPA	YEM	pcgn	مأرب	Maʼrib	مأرب			web:e12975f69e863e06	/maʔ.rib/
+YE-MA	placeIPA	YEM	pcgn	محافظة مأرب	Maʼrib	مأرب	Muḩāfaz̧at Maʼrib	محافظة مأرب	web:e12975f69e863e06	/maʔ.rib/
+YE-MR	placeIPA	YEM	pcgn	محافظة المهرة	Al Mahrah	المهرة			web:e12975f69e863e06	/al.mah.ra/
+YE-MW	capitalIPA	YEM	pcgn	المحويت	Al Maḩwīt	المحويت			web:e12975f69e863e06	/al.maħ.wiːt/
+YE-MW	placeIPA	YEM	pcgn	محافظة المحويت	Al Maḩwīt	المحويت			web:e12975f69e863e06	/al.maħ.wiːt/
+YE-RA	placeIPA	YEM	pcgn	محافظة ريمة	Raymah	ريمة	Muḩāfaz̧at Raymah	محافظة ريمة	web:e12975f69e863e06	/raj.ma/
+YE-SA	placeIPA	YEM	pcgn	أمانة العاصمة	Amānat al ʻĀşimah	أمانة العاصمة			web:e12975f69e863e06	/ʔa.maː.na‿l.ʕaː.sˤi.ma/
+YE-SD	capitalIPA	YEM	pcgn	صعدة	Şaʻdah	صعدة			web:e12975f69e863e06	/sˤaʕ.da/
+YE-SD	placeIPA	YEM	pcgn	محافظة صعدة	Şaʻdah	صعدة	Muḩāfaz̧at Şaʻdah	محافظة صعدة	web:e12975f69e863e06	/sˤaʕ.da/
+YE-SH	placeIPA	YEM	pcgn	محافظة شبوة	Shabwah	شبوة	Muḩāfaz̧at Shabwah	محافظة شبوة	web:e12975f69e863e06	/ʃab.wa/
+YE-SN	placeIPA	YEM	pcgn	محافظة صنعاء	Şanʻāʼ	صنعاء	Muḩāfaz̧at Şanʻāʼ	محافظة صنعاء	web:e12975f69e863e06	[sˤɑnˈʕæːʔ]
+YE-TA	capitalIPA	YEM	arwiki	تعز	تَعِزّ	تعز			wiki:ar:221338@76456390	/ta.ʕizz/
+YE-TA	capitalIPA	YEM	pcgn	تعز	Taʻizz	تعز			web:e12975f69e863e06	/ta.ʕizz/
+YE-TA	placeIPA	YEM	pcgn	محافظة تعز	Taʻizz	تعز	Muḩāfaz̧at Taʻizz	محافظة تعز	web:e12975f69e863e06	/ta.ʕizz/
+YEM	placeIPA	YEM	arwiki	اليمن	اليَمَنُ	اليمن			wiki:ar:1369@76813867	/al.ja.man/

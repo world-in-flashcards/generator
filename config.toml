@@ -1,0 +1,125 @@
+# Example run config. Everything that is not a region code lives here.
+#
+#   uv run geo-deck --config config.toml
+
+[deck]
+name = "World in Flashcards::Regions"
+
+[input]
+codes = ["FIN", "NOR", "SWE"]
+# codes_file = "codes.txt"     # one code per line, '#' comments allowed
+# level = 1                    # 1 = expand each bare ISO3 into all its subdivisions
+language = ""                  # optional: written into the note's `language` field
+# Master file of hand-entered note text - capitals, IPA, descriptions, and overrides for
+# any derived field. Sparse: a row only for a code someone has filled in. See
+# src/notedata.py. Absent is fine; the deck is then entirely derived.
+notes_file = "assets/notes/notes.tsv"
+
+[output]
+apkg = "out/World_in_Flashcards.apkg"
+manifest = "out/manifest.json"
+# SVG maps, a country's subdivision cards sharing one base (src/sharedmaps.py; ruled 2026-11-11); "png" keeps the PNG.
+map_format = "svg"
+# Flags and emblems, losslessly recompressed (ruled 2026-11-14): "png" until all four Anki clients are shown to read
+# lossless WebP; "webp" is lossless WebP.
+picture_format = "png"
+
+[paths]
+data = "data/boundaries"       # downloaded boundary datasets (gitignored)
+build = "build/media"          # rendered PNG cache, FLAT (gitignored)
+# Flags and emblems: assets/media first (sourced by a person, or imported from geosiwk); then the
+# staged Commons files, each supplying a flag or emblem only where assets/media has none for that
+# region. Remove the line for a deck of checked assets only.
+# After Commons (ruled 2026-09-27): data/government holds flags and emblems exactly as a
+# government site publishes them, data/reconstructed anything this project composed or drew, each
+# row carrying its recipe - so a published file always outranks a reconstruction, and dropping
+# data/reconstructed from this list drops every reconstruction at once.
+# Last (ruled 2026-10-19 by Jens Nordmark (@nordmarj)): data/fotw_images holds Flags of the World's
+# pictures, used only for a role no other layer fills, each row crediting its contributor and FOTW.
+assets_fallback = ["data/commons", "data/government", "data/reconstructed", "data/fotw_images"]
+# Pronunciation recordings (src/audio.py; ruled 2026-11-01): the MP3s `python -m src.audio --fetch` downloaded,
+# chosen in assets/notes/audio.tsv. Remove the line for a deck without audio.
+audio = "data/audio"
+
+[data]
+allow_download = true          # false = fail loudly instead of fetching
+# Rendering fans out across processes; --jobs overrides. Each worker loads its own copy
+# of the boundary datasets (1.9-3.4 GB on the heaviest countries), but cores, not memory,
+# are the ceiling.
+
+# Render constants. Defaults live in wif_map.render; anything set here overrides them
+# and changes the cache fingerprint, so every PNG is re-rendered on the next run.
+[render]
+output_height_px = 768
+# pad_fraction = 0.18
+# highlight_fill = "#e05a47"
+# context_fill = "#dcdcdc"
+
+# Framing. By default a region is framed on its dominant landmass, so distant
+# possessions (Reunion, Alaska, the Canaries) do not zoom the mainland into a smudge.
+# They are still drawn - they simply fall off the canvas.
+# frame_primary_cluster = true    # false = frame on every part, however far away
+# frame_cluster_link_km = 400.0   # parts closer than this count as one landmass
+# frame_min_area_share = 0.7      # below this a region counts as dispersed: show it all
+# frame_part_min_share = 0.001    # parts smaller than this never affect the frame
+
+# How much surrounding area to show. The canvas grows until it contains this much
+# context land, so a small island is not left alone on an empty ocean. Malta ends up
+# with a 357 km canvas, Iceland 1793 km, Fiji at the cap.
+# context_target_land_share = 0.05   # 0 disables growth entirely
+# context_max_extent_km = 6000.0     # limits growth; never shrinks a bigger region
+# context_growth_factor = 1.6        # canvas multiplier per step
+
+# Minimum canvas width, applied to country cards only (a subdivision is framed on its
+# parent country instead). 4000 km is Lisbon to Moscow, Iceland to Crete.
+# min_canvas_km = 3000.0
+
+# The two panels in the gutter: every card is offered both (ruled 2026-10-16).
+# The locator ("where in the world") is drawn on every card; the detail panel ("what shape")
+# on a region too small to read, and on one readable but under detail_offer_area_px of land
+# where the panel is closer than the map.
+# inset_enabled = true
+# inset_extent_km = 12000.0          # the locator's width, its floor
+# locator_max_region_share = 0.05    # wider where the region's land would take more of it
+# locator_max_extent_km = 18000.0
+# inset_panel_fraction = 0.5    # each panel, as a share of the height between margins
+# detail_enabled = true
+# detail_pad_fraction = 0.25
+# detail_min_px = 60.0          # too small to read: looser than the ring's
+# detail_min_area_px = 2500.0
+# detail_offer_area_px = 10000.0
+# detail_min_zoom = 1.0         # a readable region's panel must be this much closer than the map
+
+# A region rendering smaller than this many pixels gets an open ring drawn round it,
+# so a small country on a continental map is findable.
+# highlight_min_px = 26.0        # 0 disables the ring; catches a compact speck
+# highlight_min_area_px = 400.0  # catches a scattered archipelago with little visible land
+# highlight_ring_px = 30.0       # minimum ring radius
+
+# Exclusive economic zones. NOT downloaded by this tool: the file is behind a form on
+# marineregions.org asking for name, organisation and purpose, so fetch it yourself
+# (Maritime Boundaries -> World EEZ v12 -> Low res) and point `path` at the zip.
+# CC-BY 4.0; the citation is written into every note's `source` field automatically.
+[eez]
+# path = "data/boundaries/World_EEZ_v12_20231025_LR.zip"
+mode = "always"        # always = tint every country's waters; auto = only tiny ones
+max_land_km2 = 10000   # below this much land, the card is *framed* on the waters too
+borders = true         # maritime outlines for every country, drawn like land borders
+# eez_frame_slack is in [render]: how much extra canvas tinted waters may claim (0.25)
+
+# Where first-level subdivisions come from, per country. See subdivision_sources.toml -
+# the three datasets disagree about which administrative tier is the first level, and
+# some are out of date, so the choice is a judgement recorded per country with its
+# justification. That file also lists countries whose subdivisions are not rendered at
+# all, because no dataset holds a current set.
+[subdivisions]
+sources_file = "subdivision_sources.toml"
+# default = "gadm"    # overrides the file's own default
+
+
+# Which dataset draws a country card's own outline. Natural Earth for every country with no row in
+# level0_sources.toml; a row names the dataset that draws the card instead, where Natural Earth was
+# measured wrong. Named here so a config copied elsewhere fails loudly rather than silently
+# drawing every card from Natural Earth again.
+[level0]
+sources_file = "level0_sources.toml"

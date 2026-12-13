@@ -1,0 +1,448 @@
+"""A card's map from the prepared store (`src/prepared.py`): decide the canvases, then draw them.
+
+**The engine is `wif_map.engine`** (the map renderer; ruled 2026-11-23 by Jens Nordmark (@nordmarj)): its `Card` and
+drawing helpers decide and draw; this module is its host - the `Lists` the rules read, the hooks that reach today's
+`BoundaryStore` and the run's tables (`Engine`), a `Card` made from a `RegionCode`, and one engine per process
+(`engine_for`). The names below are re-exported, so callers name them here.
+
+    eng = Engine(cfg)
+    stats = eng.render(code, Path("build/media/AT-3-m.png"))   # what `workers.render_one` returns
+
+The engine's maps are **proved visually and not byte for byte** (ruled 2026-11-02 by Jens Nordmark (@nordmarj)) -
+edge differences under a pixel pass - and every map is keyed on `ENGINE_ALGORITHM_VERSION`. Measured on 37 cards
+against the per-card renderer it replaced: the canvases and `FrameInfo` the same on all 37, 146 s against 3,277 s.
+
+**decide** is `engine.Card.decide`'s framing, canvas, growth, off-canvas fallback, outlying rules, ring, detail offer
+and locator, calling `wif_map.render`'s decide functions unchanged where they are pure and cheap, and on prepared
+geometry where those are slow: the land share (`Card.land_share`, on the store's levels with the lakes it
+punched added back), the locator's width (the region's stored geodesic area), the region's visible size and
+`FrameInfo` (on the card's own full-detail region projected once, never on a context row).
+
+**draw** is `engine.Card.decide`'s drawing and its three panels on the store's layers at the canvas's level: no row is
+projected at full detail, healed or made valid per card; the backfill is decided from the store's table; the lakes
+a level did not punch (the band and the added Overture lakes) are punched per canvas, their crossings drawn back
+from the store's per-(row, lake) lines. Each layer is one matplotlib collection, one path per polygon in the
+layer's order, so fills and strokes stack in that order. The disputed areas are drawn by `overlays_on_canvas`,
+`lines_on_canvas`, `_draw_overlays`, `_draw_border_lines`, `_erase_strip` and `_paint_strip` on the shapes this
+engine draws; the paint-out and the erase strips stay vector (ruled 2026-11-02 by Jens Nordmark (@nordmarj)).
+
+**The Overture and panel-water detail panels are the engine's too** (ruled 2026-11-02 by Jens Nordmark (@nordmarj):
+"port the 34 to the engine"). The detail panel of a `panel_zoom.tsv` card whose context is Overture and of a
+`panel_water.tsv` card is `render._draw_detail_panel` on the engine's canvas - its `overture_panel`,
+`panel_partition`, `atolls` and reef ownership as for any panel - fed from the card's panel entry
+(`prepared.build_panel`: its context within the panel's reach, Overture's rows in the box its key reads), never
+from a `BoundaryStore` (`Card.draw_detail_stored`). A defunct card (`defunct.tsv`, rendered and never packaged)
+is drawn like any other, from entries of its own (`prepared.defunct_entries`: the dataset that still draws it
+gives its siblings and gap). A `BoundaryStore` is built here (`Engine.today`) only for
+the measuring tools' modes - `render.OUTLYING_EVERYWHERE`, which reads what the store keeps only for a listed
+card, and `PANEL_RING_OBSERVER` on a panel drawn from the store's levels (`Engine.today_inputs`) - and where an
+entry lags a list it reads live (a disputed card's overlays, an added lake's polygons).
+
+**The lists are read live**, never stored: `panel_water.tsv`, `panel_zoom.tsv`, `added_lakes.tsv`,
+`panel_ring_cards.tsv`, `outlying_cards.tsv`, `disputed_cards.tsv`, `frame_clip_cards.tsv` (`Lists`), each as `BoundaryStore.from_config`
+loads it. What a listed rule needs from the data is in the store (`prepared.SUPPLY_PARTS`) and the rest keys the
+map (`prepared.MAP_PARTS`).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from wif_map import engine as _engine
+from wif_map.engine import (  # noqa: F401  (re-exported: callers and tests name them here)
+    CANVASES_KEY, ENGINE_ALGORITHM_VERSION, GAP_LAKE_ALGORITHM_VERSION, GAP_LAKE_COVER, LAKE_WHOLE_SLACK, SLIVER_M2,
+    _centroid_memo, _digest, _parts_in_order, _robust, contour_shapes, describe, draw_lines, draw_polygons,
+    polygon_paths, seaside_cover, seaside_fill, seaside_lines, signatures, visible_size)
+
+from . import judgements as _judgements
+from . import prepared as P
+from wif_map import render
+
+# The detail panels that draw only the polygon parts of their own water, and only the line parts of their lake
+# edges (`render.panel_own_water`, `render.panel_lake_edges`): the data repo's `card_rulings.tsv` rows, measured
+# 2026-11-20 and 2026-11-22. Each listed card's key holds the rule's version (`datastamp`).
+PANEL_OWN_WATER_CARDS: frozenset = _judgements.loaded()["engine.PANEL_OWN_WATER_CARDS"]
+PANEL_LAKE_EDGE_CARDS: frozenset = _judgements.loaded()["engine.PANEL_LAKE_EDGE_CARDS"]
+# How far above the sibling layer's own paint a second-level card's first-level borders are drawn
+# (`Card.paint_claimed_ground`): over the claimed ground the renderer paints there, under the next layer.
+REGION_BORDER_Z = 0.05
+
+
+# --- the lists ----------------------------------------------------------------------------------------------
+
+class Lists:
+    """The tables that switch a rule on for a card, as `BoundaryStore.from_config` loads them - read from the
+    run's notes directory when the engine is made, never stored with the geometry."""
+
+    def __init__(self, cfg):
+        from . import boundaries, defunct as defunct_mod
+
+        self.panel_water = boundaries.load_panel_water(boundaries.panel_water_path(cfg))
+        self.panel_zoom = boundaries.load_panel_zoom(boundaries.panel_zoom_path(cfg))
+        self.added_lakes = boundaries.load_added_lakes(boundaries.added_lakes_path(cfg))
+        self.panel_ring_cards = boundaries._panel_ring_cards(cfg)
+        self.outlying_cards = boundaries._outlying_cards(cfg)
+        self.disputed_cards = boundaries._disputed_tables(cfg)["disputed_cards"]
+        from . import frameclip
+
+        self.frame_clip_cards = frameclip.load_cards(frameclip.table_path(cfg))
+        from . import overlaycards
+
+        self.frame_ring_cards = overlaycards.load(overlaycards.table_path(cfg, overlaycards.FRAME_RING))
+        self.overlay_above_cards = overlaycards.load(overlaycards.table_path(cfg, overlaycards.OVERLAY_ABOVE))
+        from . import weakpanels
+
+        self.weak_panel_cards = weakpanels.load(weakpanels.table_path(cfg))
+        from . import maprules
+
+        # The map rules of the whole-deck inspection of 2026-11-29, each on the cards its list names.
+        self.part_ring_cards = maprules.load(maprules.table_path(cfg, maprules.PART_RINGS))
+        self.frame_growth_cards = maprules.load(maprules.table_path(cfg, maprules.FRAME_GROWTH))
+        self.lake_open_cards = maprules.load(maprules.table_path(cfg, maprules.LAKE_OPEN))
+        from . import gaplakes
+
+        self.gap_lake_countries = gaplakes.load(gaplakes.table_path(cfg))
+        # The countries whose sibling layer paints claimed-not-held ground grey (ruled 2026-11-20 by Jens Nordmark
+        # (@nordmarj); `src/claimedground.py`), and the claiming units it is read from.
+        from . import claimedground
+
+        self.claimed_ground_countries = claimedground.load(claimedground.table_path(cfg))
+        self.disputed_units = boundaries._disputed_tables(cfg)["disputed_units"]
+        self.defunct = defunct_mod.codes(getattr(cfg, "notes_file", None))
+        # The two detail-panel lists `render._draw_detail_panel` is handed (`wif_map.engine.Card.draw_detail_stored`).
+        self.panel_own_water_cards = PANEL_OWN_WATER_CARDS
+        self.panel_lake_edge_cards = PANEL_LAKE_EDGE_CARDS
+
+    def added_lakes_for(self, code: str) -> tuple:
+        """`BoundaryStore.added_lakes_for`."""
+        return tuple(sorted(lake for lake, row in self.added_lakes.items() if code in row["_cards"]))
+
+    def flags(self, code: str) -> dict:
+        return {"added_lakes": list(self.added_lakes_for(code)),
+                "panel_water": code in self.panel_water,
+                "panel_zoom": self.panel_zoom.get(code),
+                "panel_rings": code in self.panel_ring_cards,
+                # `render_one` applies the outlying-part rules to a listed card, or to every card while they are
+                # measured
+                "outlying": code in self.outlying_cards or render.OUTLYING_EVERYWHERE,
+                "disputed": code in self.disputed_cards,
+                # a detail frame reaching past the main map is cut and closed there (ruled 2026-11-12)
+                "frame_clip": code in self.frame_clip_cards,
+                # the ring where the detail frame would be smaller than it, or the panel no finer (ruled 2026-11-20)
+                "frame_ring": code in self.frame_ring_cards,
+                # a stacked card's overlay draws the lines and overlays above its highlight (ruled 2026-11-20)
+                "overlay_above": code in self.overlay_above_cards,
+                # a weak detail panel declined (ruled 2026-11-20; `src/weakpanels.py`)
+                "weak_panel": code in self.weak_panel_cards and render.WEAK_PANELS_DECLINED,
+                # the parts the main map's frame or ring leaves out, ringed (2026-11-29; `src/maprules.py`)
+                "part_rings": code in self.part_ring_cards,
+                # growth on the frame measures the card's own region too (2026-11-29)
+                "frame_growth": code in self.frame_growth_cards,
+                # a dendritic added lake drawn without its sub-pixel arms (2026-11-29)
+                "lake_open": code in self.lake_open_cards}
+
+
+# --- the engine ---------------------------------------------------------------------------------------------
+
+class Engine(_engine.Engine):
+    """One per worker process: `wif_map.engine.Engine` on this run's store (`prepared.store_dir`) and `Lists`, with
+    today's `BoundaryStore` built only on a hook's first need, which answers the engine's hooks."""
+
+    def __init__(self, cfg, root: Path | None = None):
+        self.cfg = cfg
+        super().__init__(cfg.spec, P.Entries(root if root is not None else P.store_dir(cfg)), Lists(cfg))
+        self._today = None
+        self._today_inputs: dict = {}
+        # The `RegionCode` of each card made here (`Card`), by code: the hooks ask today's store by it.
+        self._rc: dict = {}
+
+    def today(self):
+        """Today's `BoundaryStore` (`workers.store_for`), built on first need: only the hooks below read it."""
+        if self._today is None:
+            from . import workers
+            self._today = workers.store_for(self.cfg)
+        return self._today
+
+    def entry_of(self, code: str, country: str) -> str:
+        """The entries a card is drawn from (`prepared.Plan.entry_of`): its country's, or the own entries of a card
+        drawn apart (`prepared.apart_entries`: a defunct card, a second tier's `boundaries.TIER_UNITS`)."""
+        from . import prepared, secondlevel
+        from .boundaries import TIER_UNITS
+
+        if secondlevel.is_unit(code):
+            return prepared.second_level_entry(country)
+        return code if code in self.lists.defunct or code in TIER_UNITS else country
+
+    # --- the hooks, from today's store and the run's tables -------------------------------------------------
+
+    @staticmethod
+    def frame_point(zoom_row: dict):
+        """A `panel_zoom.tsv` row's ``frame_point`` (`boundaries.parse_frame_point`), or None."""
+        from .boundaries import PANEL_ZOOM_FRAME_POINT, parse_frame_point
+
+        return parse_frame_point(zoom_row.get(PANEL_ZOOM_FRAME_POINT, ""))
+
+    def locator_floor_main_m(self, code: str, extent):
+        """A card `locator_floor_cards.tsv` lists: its locator at least `prepared.LOCATOR_MAIN_FLOOR` times the main
+        map (`prepared.locator_floor_main_m`)."""
+        return P.locator_floor_main_m(self.cfg, code, extent)
+
+    def outlying_zones(self, code: str):
+        return self.today().outlying_zones(self._rc[code])
+
+    def reefs_for(self, code: str):
+        return self.today().reefs_for(self._rc[code])
+
+    def disputed_overlays(self, code: str):
+        return self.today().disputed_overlays(self._rc[code])
+
+    def disputed_lines(self):
+        return self.today().disputed_lines()
+
+    def added_lake(self, name: str):
+        """One `added_lakes.tsv` lake the table gained since the store's entry was built, from today's store."""
+        return self.today().added_lake(name)
+
+    def gap_units(self, iso3: str) -> dict:
+        """``first-level card -> its dataset unit`` (longitude and latitude) for the gaps `second_level_gaps.tsv`
+        lists for a country, from today's store: the ground between two of them is where their border is drawn
+        (`Card.gap_divides`). Read once a process, and only for a country that lists two gaps or more."""
+        from . import secondlevel
+
+        cache = self.__dict__.setdefault("_gap_units", {})
+        if iso3 not in cache:
+            out = {}
+            for gap in secondlevel.gaps_of(iso3):
+                if (gap.dataset, gap.level) != ("gadm", 2):
+                    raise LookupError(f"{gap.card}: {secondlevel.GAPS_TABLE} names a unit of {gap.dataset} level "
+                                      f"{gap.level}; only GADM's second level is read for the border between two gaps")
+                out[gap.card] = self.today().adm2(iso3).loc[gap.unit].geometry
+            cache[iso3] = out
+        return cache[iso3]
+
+    def claimed_ground(self, card) -> dict:
+        """``sibling row -> [lon/lat geometry]``: what each claiming unit of the card's country paints out of its own
+        fill (`claimedground.painted`; ruled 2026-11-20 by Jens Nordmark (@nordmarj): ground a country's dataset draws
+        inside its units but that it does not hold is grey on its siblings' maps), on a country
+        `claimed_ground_countries.tsv` lists, from the country's disputed entry where it holds the unit, else from
+        today's store; empty off the list, on a country card, or on a card whose siblings are dissolved."""
+        from . import claimedground, disputed
+        from .codes import Level, RegionCode
+
+        out: dict = {}
+        lists = self.lists
+        if (not card.is_country and card.pc.siblings is not None
+                and card.iso3 in getattr(lists, "claimed_ground_countries", {})):
+            units = claimedground.claiming_units(lists.disputed_units, lambda c: card.iso3 if (
+                c in card.pc.own_of) else None).get(card.iso3, [])
+            stored = (card.disputed_entry or {}).get("overlays", {})
+            for unit in units:
+                which, row = card.pc.own_of[unit]
+                if which != "siblings":
+                    continue
+                if unit in stored:
+                    overlays = [disputed.Overlay(*o) for o in stored[unit]]
+                else:
+                    rc = RegionCode(value=unit, level=Level.ADM1, country=card.iso3)
+                    overlays = list(self.today().disputed_overlays(rc))
+                parts = claimedground.painted(overlays)
+                if parts:
+                    out.setdefault(int(row), []).extend(parts)
+        return out
+
+    def today_inputs(self, code: str) -> dict:
+        """The inputs a detail panel drawn from a `BoundaryStore` takes for this card, from this process's
+        `BoundaryStore`: for `PANEL_RING_OBSERVER`'s measurement (`src/panelrings.py`) of a panel the engine draws
+        from the store's levels, where `panel_ring_change` wants those inputs. Never in a render."""
+        if code in self._today_inputs:
+            return self._today_inputs[code]
+        rc = self._rc[code]
+        from . import workers
+        from wif_map.render import ContextLayer
+        cfg, store = self.cfg, self.today()
+        record = store.record(rc)
+        eez_geometry = workers.tinted_waters(store, cfg, rc)
+        layers = [ContextLayer(frame=gdf, role=role) for gdf, role in store.context(
+            rc, eez_borders=cfg.eez_borders, own_zone_tinted=eez_geometry is not None)]
+        panel_water = None
+        if store.uses_panel_water(rc):
+            workers.check_overture_water(store.overture_dir)
+            panel_water = store.overture_water
+        panel_zoom = None
+        zoom_row = store.panel_zoom_for(rc) if hasattr(store, "panel_zoom_for") else None
+        if zoom_row is not None:
+            coast = reefs = None
+            if zoom_row["context"] == "overture":
+                workers.check_overture_base(store.overture_dir, "land")
+                workers.check_overture_water(store.overture_dir)
+                coast, reefs, panel_water = store.overture_coast, store.overture_reefs, store.overture_zoom_water
+            frame_point = workers.parse_frame_point(zoom_row.get(workers.PANEL_ZOOM_FRAME_POINT, ""))
+            panel_zoom = render.PanelZoom(floor_m=float(zoom_row["floor_km"]) * 1000.0, coast=coast, reefs=reefs,
+                                          frame_point=frame_point)
+        lakes = workers._lakes(store)
+        if store.added_lakes_for(rc):
+            workers.check_overture_water(store.overture_dir)
+            lakes = store.with_added_lakes(rc, lakes)
+        out = {"code": rc, "geometry": store.drawn_geometry(rc, record.geometry), "layers": layers,
+               "eez_geometry": eez_geometry, "panel_water": panel_water, "panel_zoom": panel_zoom, "lakes": lakes,
+               "ice_shelves": store.ice_shelves() if hasattr(store, "ice_shelves") else None,
+               "panel_rings": rc.value in (getattr(store, "panel_ring_cards", None) or {})}
+        self._today_inputs[code] = out
+        return out
+
+    def render(self, rc, out: Path, svg: Path | None = None, overlay: Path | None = None) -> dict:
+        """One card's map (`wif_map.engine.Engine.render_card`) for a `RegionCode`: what `workers.render_one`
+        returns - ``width``, ``height``, `FrameInfo`'s fields, the canvases under `workers.CANVASES_KEY`, and
+        `signatures` - with its overlay where it is framed on its country (`sharedmaps`)."""
+        return self.render_card(Card(self, rc), out, svg, overlay)
+
+
+# --- one card -----------------------------------------------------------------------------------------------
+
+class Card(_engine.Card):
+    """`wif_map.engine.Card` made from a `RegionCode`: the code registered with the engine, so its hooks ask today's
+    store with the card's level."""
+
+    def __init__(self, eng: Engine, rc):
+        self.rc = rc
+        eng._rc[rc.value] = rc
+        super().__init__(eng, rc.value, rc.country)
+
+    def land_layers(self, view, detached: bool = False):
+        """`wif_map.engine.Card.land_layers`, except on a second-level card (`second_level_units.tsv`): its parent gap
+        - its country's ground no unit of its tier holds, the Brussels-Capital Region on Belgium's provinces - is drawn
+        as `render.ANON_PARENT`, the detached card's gap, in the foreign land's grey (ruled 2026-12-08 by Jens Nordmark
+        (@nordmarj): ground no second-level unit holds is a grey gap on their maps and a miss on their tap card). It is
+        kept and backfilled as the gap always is, and stays untagged on the question maps, so a tap there answers no
+        card; the siblings are drawn as before. Every other card's layers are the renderer's unchanged."""
+        from . import secondlevel
+
+        layers = super().land_layers(view, detached)
+        if not secondlevel.is_unit(self.code):
+            return layers
+        return [(render.ANON_PARENT if role == render.PARENT else role, polys, rows, keys)
+                for role, polys, rows, keys in layers]
+
+    def gap_keep(self, view, rows) -> set:
+        """`wif_map.engine.Card.gap_keep`, except on a second-level card (`second_level_units.tsv`): **a part of the
+        tier's gap that is a first-level card (`listed_gap_rows`) is kept on every canvas, whatever its width and
+        wherever the sea is.** The renderer drops a wide piece of a gap that touches the sea, as a coarser
+        coastline's crescent that is really water; a listed gap is ground - Asturias, Cantabria, Murcia and the
+        Balearic Islands on Spain's provinces - and is the grey gap the tier's maps show (ruled 2026-12-08 by Jens
+        Nordmark (@nordmarj): ground no second-level unit holds is a grey gap on their maps). Every other part of the
+        gap, and every other card, is decided by the renderer as before."""
+        from . import secondlevel
+
+        keep = set(super().gap_keep(view, rows))
+        if not secondlevel.is_unit(self.code):
+            return keep
+        listed = self.listed_gap_rows()
+        return keep | {int(r) for r in rows if int(r) in listed}
+
+    def paint_claimed_ground(self, ax, view, punched, rows, z):
+        """**The renderer's call over the sibling layer as drawn**: `wif_map.engine.Card` calls this once per canvas
+        that draws its siblings by role - the main map, whole or as a frame's base (and so a question map and its
+        tiles), and the detail panel - straight after the layer's fills and edges, with its polygons as the canvas
+        draws them (``punched``, one sibling row each in ``rows``) and the z-order ``z`` between that layer and the
+        next. The renderer names it for what it paints there itself, the ground a claiming unit claims and does not
+        hold, which is painted first and exactly as before (``super()``).
+
+        On a second-level card (`second_level_units.tsv`) the first-level borders are then drawn heavier (ruled
+        2026-12-09 by Jens Nordmark (@nordmarj); `secondlevel.region_border_lines`), in the sibling edge's colour and
+        alpha at `secondlevel.REGION_BORDER_LINEWIDTH`, `REGION_BORDER_Z` above the paint: over the tier's own edges,
+        under the card's highlight. Every other card draws nothing more here."""
+        from . import secondlevel
+
+        super().paint_claimed_ground(ax, view, punched, rows, z)
+        if not secondlevel.is_unit(self.code):
+            return
+        lines = self.region_borders(view, punched, rows)
+        if lines:
+            draw_lines(ax, lines, self.spec.sibling_edge, secondlevel.REGION_BORDER_LINEWIDTH,
+                       render._context_alpha(render.SIBLINGS, self.spec), z + REGION_BORDER_Z)
+
+    def region_borders(self, view, punched, rows) -> list:
+        """The first-level borders a second-level card's canvas draws heavier (`secondlevel.region_border_lines`), from
+        the sibling layer as drawn: its polygons grouped by their units' first-level card, with the parts of the tier's
+        gap on this canvas that are first-level cards (`listed_gap_rows`).
+
+        Where the card's own unit is not in the sibling layer - the whole card and its detail panel, which draw it
+        above as the highlight - it joins its group as the card draws it (`target_drawn`, punched by the canvas's
+        lakes): the same polygons the frame's base holds in its sibling layer, so base and overlay stay the whole
+        card, and a border along the card's own unit runs on under its highlight's edge."""
+        import numpy as np
+
+        from . import secondlevel
+
+        units = secondlevel.units()
+        code_of = {row: code for code, (which, row) in self.pc.own_of.items() if which == "siblings"}
+        groups: dict = {}
+        for geom, row in zip(punched, rows):
+            code = code_of.get(int(row))
+            if code in units:
+                groups.setdefault(units[code].parent, []).append(geom)
+        which, _row = self.card["own_row"]
+        if which == "siblings" and not self._as_sibling:
+            own = self.target_drawn(view)
+            own = self.punch(own, np.zeros(len(own), dtype=np.int64), self.water(view)["band"])
+            groups.setdefault(units[self.code].parent, []).extend(own)
+        listed = self.listed_gap_rows()
+        gaps = []
+        if listed:
+            polys, gap_rows = self.gap_polys(view)
+            gaps = [geom for geom, row in zip(polys, gap_rows) if int(row) in listed]
+        return secondlevel.region_border_lines(groups, gaps, secondlevel.REGION_BORDER_TOLERANCE_PX * view.mpp,
+                                               secondlevel.REGION_BORDER_MIN_PX * view.mpp) + self.gap_divides(view)
+
+    def gap_divides(self, view) -> list:
+        """The borders between two of the tier's listed gaps that touch, on this canvas (`secondlevel.gap_divide_lines`,
+        ruled 2026-12-11 by Jens Nordmark (@nordmarj)): Asturias from Cantabria, Navarre from La Rioja, which the
+        tier's gap holds as one part each. From the gaps' own dataset units, the tier's dataset, projected as the
+        canvas is; none, and nothing read, for a country that lists fewer than two gaps."""
+        import shapely
+
+        from . import secondlevel
+
+        if len(secondlevel.gaps_of(self.iso3)) < 2:
+            return []
+        units = self.eng.gap_units(self.iso3)
+        cards = sorted(units)
+        projected = P.project_geoms([P.heal(units[card])[0] for card in cards], view.crs)
+        return secondlevel.gap_divide_lines(
+            {card: shapely.make_valid(geom) for card, geom in zip(cards, projected)},
+            secondlevel.REGION_BORDER_TOLERANCE_PX * view.mpp, secondlevel.REGION_BORDER_MIN_PX * view.mpp,
+            secondlevel.GAP_DIVIDE_SIMPLIFY_PX * view.mpp)
+
+    def listed_gap_rows(self) -> frozenset:
+        """The rows of the tier's gap that are first-level cards: the parts holding a point `second_level_gaps.tsv`
+        lists for the card's country (`secondlevel.gap_parts_listed`), found on the gap at full detail, so no canvas's
+        simplification decides it; none, and no ground read, for a country the table lists no gap of. **Refuses** a
+        listed point that no part of the gap holds: the table no longer matches the tier's ground, and its border would
+        silently go undrawn."""
+        from . import secondlevel
+
+        if getattr(self, "_listed_gap_rows", None) is None:
+            listed = secondlevel.gaps_of(self.iso3)
+            found = secondlevel.gap_parts_listed(self.sc.gap_full, [gap.point for gap in listed]) if listed else []
+            lost = [gap.card for gap, part in zip(listed, found) if part is None]
+            if lost:
+                raise LookupError(f"{self.code}: {secondlevel.GAPS_TABLE} no longer matches {self.iso3}'s second "
+                                  f"level: no part of its gap holds the point of {', '.join(lost)} (measure the "
+                                  f"tier again: python -m src.secondlevel --measure {self.iso3})")
+            self._listed_gap_rows = frozenset(found)
+        return self._listed_gap_rows
+
+
+# --- one per process ----------------------------------------------------------------------------------------
+
+_ENGINES: dict = {}
+
+
+def engine_for(cfg) -> Engine:
+    """The process's engine for this run config (keyed as `workers.store_for` keys its store)."""
+    from . import workers
+
+    key = (workers._store_key(cfg), str(P.store_dir(cfg)))
+    if key not in _ENGINES:
+        _ENGINES[key] = Engine(cfg)
+    return _ENGINES[key]
