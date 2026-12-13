@@ -427,8 +427,8 @@ def test_natural_earths_two_banks_are_drawn_where_they_are():
     from src.config import RunConfig
 
     cfg = RunConfig.load(Path("config.toml"))
-    if not any(Path(cfg.data_dir).glob("ne_10m_admin_0_countries*")):
-        pytest.skip("Natural Earth is not on disk")
+    if not any(Path(cfg.data_dir).glob("ne_10m_admin_0_countries*")) or not datasets.path("overture/release").exists():
+        pytest.skip("Natural Earth or Overture's land is not on disk")
     store = BoundaryStore.from_config(cfg, allow_download=False)
     a2 = store.alpha2_to_alpha3()
     bajo_nuevo = store.record(parse_one("BJN", a2)).geometry.centroid

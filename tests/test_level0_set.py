@@ -72,6 +72,8 @@ def test_the_places_worth_having_are_among_them(store):
 def test_every_level_0_code_resolves_to_a_region(store):
     from src.codes import parse_one
 
+    if not any(datasets.path("boundaries").glob("ne_10m_admin_0_disputed_areas*")):
+        pytest.skip("Natural Earth's disputed areas are not on disk")
     alpha2 = store.alpha2_to_alpha3()
     problems = store.validate([parse_one(c, alpha2) for c in store.level0_codes()])
     assert problems == []

@@ -278,7 +278,8 @@ def test_the_committed_table_names_the_ruled_lakes_and_cards():
     from src.config import RunConfig
 
     cfg = RunConfig.load(Path("config.toml"))
-    if not any(Path(cfg.data_dir).glob("ne_10m_admin_0_countries*")):
+    if not all(any(Path(cfg.data_dir).glob(name)) for name in
+               ("ne_10m_admin_0_countries*", "geoboundaries/*", "gadm41_*")) or not datasets.path("overture/release").exists():
         pytest.skip("the boundary data is not on disk")
     store = boundaries.BoundaryStore.from_config(cfg, allow_download=False)
     alpha2 = store.alpha2_to_alpha3()
