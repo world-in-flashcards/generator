@@ -14,7 +14,8 @@ tables are").
     uv run python -m src.datalock --status   # each pin, its checkout's commit, and whether they agree
     uv run python -m src.datalock --bump     # pin each checkout's current commit (after committing in it)
 
-A bump is refused while the data repo's fetch lists are behind the mirrors' indexes or the tables (`src/fetchlist.py`).
+A bump is refused while the data repo's fetch lists are behind the mirrors' indexes, the tables or the pictures
+(`src/fetchlist.py`, `src/picturelist.py`).
 
 A table or picture edit is still two commits: one in the data or media repo, then the generator's, which bumps the
 lock.
@@ -136,14 +137,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.bump:
         # The fetch lists are pinned with the tables, so a pin behind them would publish lists no build agrees with
         # (ruled 2026-12-12 by Jens Nordmark (@nordmarj)). Sizes only: `fetchlist --check` hashes, before a release.
-        from . import fetchlist
+        from . import fetchlist, picturelist
 
-        behind = fetchlist.check(hash_files=False)
-        if behind:
-            for line in behind[:10]:
-                print(line, file=sys.stderr)
-            raise SystemExit(f"{len(behind)} disagreement(s) between the fetch lists and the disk: "
-                             "`python -m src.fetchlist --update --apply`, commit the data repo, then bump")
+        for tool in (picturelist, fetchlist):                  # the picture list first: its cites are the other's
+            behind = tool.check(hash_files=False)
+            if behind:
+                for line in behind[:10]:
+                    print(line, file=sys.stderr)
+                raise SystemExit(f"{len(behind)} disagreement(s) between the fetch lists and the disk: "
+                                 f"`python -m {tool.__name__} --update --apply`, commit the data repo, then bump")
         for checkout in CHECKOUTS:
             print(f"{checkout.lock.name}: {bump(checkout)}")
         return 0

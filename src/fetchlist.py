@@ -24,7 +24,7 @@ with the tables, and nobody edits them by hand: this module writes them from a t
 today, so a page a table still cites can lose its row while its file stays; its link would then read `page 10170720`.
 An update gives each such page a row in the reader's index, which is only ever appended to (:func:`unindexed`).
 
-The pictures have a list of their own, not written here yet; :func:`uncovered` counts them.
+The pictures have a list of their own, ``assets/notes/pictures.tsv`` (`src.picturelist`).
 
     uv run python -m src.fetchlist --update [--trace DIR] [--cold]   # write the lists; a dry run without --apply
     uv run python -m src.fetchlist --check [--trace DIR] [--hash-all]
@@ -428,12 +428,6 @@ def compose_files(current: list[dict], reads: set[str] = frozenset(), cold: bool
 def current_files() -> list[dict]:
     path = datasets.tables(LIST)
     return read_table(path)[1] if path.exists() else []
-
-
-def uncovered(reads: Iterable[str]) -> collections.Counter:
-    """The files a trace read that another list is to hold: the pictures, by folder."""
-    return collections.Counter(next(p for p in PICTURES if label.startswith(p)) for label in reads
-                               if label.startswith(PICTURES))
 
 
 def update(trace: Path | None, cold: bool, apply: bool, hash_all: bool = False) -> int:

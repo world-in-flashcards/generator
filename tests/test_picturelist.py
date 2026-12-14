@@ -1,0 +1,193 @@
+"""The picture list: every picture a live card uses, got from a named place and proved against its bytes."""
+from __future__ import annotations
+
+import hashlib
+import io
+
+import pytest
+from PIL import Image
+
+from src import assets, datasets, government, picturelist, safewrite
+
+COMMONS = "https://commons.wikimedia.org/wiki/File:"
+GIF = "https://www.crwflags.com/fotw/images/x/xx.gif"
+FOTW_CREDIT = "A. Vexillologist, FOTW Flags Of The World website at https://www.fotw.info/"
+RECIPE = ("drawn by hand (phase 2, reports/x.md); recipe: kind=redrawn ;; design_from=https://a.example/x.png ;; "
+          "design_cite=web:1111111111111111 ;; colours=black #111, red #c8202c ;; simplified=the wreath ;; "
+          "lettering=none ;; staging_checks=none failed ;; tool=phase2 tools/batch.py")
+
+
+def png(size=(8, 6), colour=(200, 30, 40, 255)) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGBA", size, colour).save(out, "PNG")
+    return out.getvalue()
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A media checkout, a data checkout and a fetched store of a few pictures, in place of the project's."""
+    data, tables, media = tmp_path / "datasets", tmp_path / "tables", tmp_path / "media"
+    monkeypatch.setenv(datasets.ENV, str(data))
+    monkeypatch.setenv(datasets.TABLES_ENV, str(tables))
+    monkeypatch.setenv(datasets.MEDIA_ENV, str(media))
+    monkeypatch.setattr(safewrite, "NOTES_ROOT", tables.resolve())
+
+    def put(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+
+    gif = io.BytesIO()
+    picture = Image.new("P", (30, 20))
+    picture.putpalette([0, 0, 0, 200, 30, 40] + [0] * 762)
+    picture.paste(1, (5, 5, 15, 15))
+    picture.save(gif, "GIF")
+    put(data / "fotw/images/XXX/xx.gif", gif.getvalue())
+    put(data / "fotw/images/index.tsv", f"page\turl\tfile\nxx\t{GIF}\tXXX/xx.gif\n")
+    original = data / "fotw/images/XXX/xx.gif"
+
+    head = "file\tsource\tlicence\tcredit\tnote\tkeyline\n"
+    put(media / "checked/SWE-f1.svg", "<svg/>")
+    put(media / "checked/OLD-f1.svg", "<svg>defunct</svg>")
+    put(media / "checked/sources.tsv", head + f"SWE-f1.svg\t{COMMONS}Flag_of_Sweden.svg\tPublic domain\tA\tseen #5\tno\n"
+                                              f"OLD-f1.svg\t{COMMONS}Old.svg\tPublic domain\tA\t\t\n")
+    put(media / "commons/NOR-f1.png", png())
+    put(media / "commons/SWE-f1.png", png((4, 4)))                # an earlier layer has the role: no card shows it
+    put(media / "commons/sources.tsv", head + f"NOR-f1.png\t{COMMONS}Flag%20of_Norway.png\tCC0\tB\t\t\n"
+                                              f"SWE-f1.png\t{COMMONS}X.png\tCC0\tB\t\t\n")
+    put(media / "government/sources.tsv", head)
+    put(media / "reconstructed/DNK-e1.svg", "<svg>ours</svg>")
+    put(media / "reconstructed/sources.tsv", head + "DNK-e1.svg\thttps://a.example/x.png\tCC0\t"
+                                                    f"{government.REDRAW_CREDIT}\t{RECIPE}\t\n")
+    put(media / "fotw_images/FIN-e1.png", picturelist.cut(original, (5, 5, 15, 15), picturelist.DISC))
+    put(media / "fotw_images/FIN-f1.gif", gif.getvalue())
+    note = "page https://www.crwflags.com/fotw/flags/xx.html (web:2222222222222222)"
+    put(media / "fotw_images/sources.tsv",
+        head + f"FIN-e1.png\t{GIF}\t{picturelist.fotw.IMAGE_LICENCE}\t{FOTW_CREDIT}\t{note}; recipe: "
+               f"kind=cropped-from-publication ;; box=5,5,15,15 ;; original={GIF} ;; "
+               f"original_cite=web:2222222222222222 ;; size=10x10\t\n"
+               f"FIN-f1.gif\t{GIF}\t{picturelist.fotw.IMAGE_LICENCE}\t{FOTW_CREDIT}\t{note}\t\n")
+    put(tables / "entities.tsv", "key\tcode\tguid\tstatus\t#note\n" + "".join(
+        f"T{i}\t{code}\tg{i}\t{status}\t\n" for i, (code, status) in enumerate(
+            [("SWE", "live"), ("NOR", "live"), ("DNK", "live"), ("FIN", "live"), ("OLD", "defunct")])))
+    return tables, media
+
+
+def wikimedia(media, asked=None):
+    """Wikimedia's answer: Sweden's file as it is today, Norway's only in its history."""
+    def answer(wanted):
+        if asked is not None:
+            asked.append(wanted)
+        files = {"Flag of Sweden.svg": ("checked/SWE-f1.svg", "https://upload.example/s.svg", "2026-01-01T00:00:00Z"),
+                 "Flag of Norway.png": ("commons/NOR-f1.png", "https://upload.example/archive/n.png", "2020-01-01T00:00:00Z")}
+        return {("commons.wikimedia.org", name): {hashlib.sha1((media / path).read_bytes()).hexdigest():
+                                                  {"address": address, "version": version}}
+                for name, (path, address, version) in files.items()}
+    return answer
+
+
+def written(home, monkeypatch, **kw):
+    tables, media = home
+    monkeypatch.setattr(picturelist, "wiki_versions", wikimedia(media, **kw))
+    assert picturelist.update(apply=True) == 0
+    return picturelist.current()
+
+
+def test_the_list_is_the_live_cards_pictures_each_with_a_way_to_get_it(home, monkeypatch):
+    rows = written(home, monkeypatch)
+    assert {f: r["how"] for f, r in rows.items()} == {
+        "assets/media/SWE-f1.svg": "url", "data/commons/NOR-f1.png": "url", "data/reconstructed/DNK-e1.svg": "own",
+        "data/fotw_images/FIN-e1.png": "disc", "data/fotw_images/FIN-f1.gif": "url"}
+    assert rows["data/commons/NOR-f1.png"]["version"] == "2020-01-01T00:00:00Z"
+    assert rows["assets/media/SWE-f1.svg"]["keyline"] == "no"
+    assert rows["data/fotw_images/FIN-e1.png"]["box"] == "5,5,15,15"
+    assert picturelist.check() == []
+
+
+def test_only_our_own_pictures_are_copied_into_the_data_repo(home, monkeypatch):
+    tables, media = home
+    (tables / "redraws").mkdir()
+    (tables / "redraws/GONE-e1.svg").write_text("<svg/>")
+    written(home, monkeypatch)
+    assert [p.name for p in (tables / "redraws").iterdir()] == ["DNK-e1.svg"]
+    assert (tables / "redraws/DNK-e1.svg").read_bytes() == (media / "reconstructed/DNK-e1.svg").read_bytes()
+
+
+def test_a_note_keeps_what_the_build_asks_for_and_nothing_of_how_the_work_was_run(home, monkeypatch):
+    rows = written(home, monkeypatch)
+    assert rows["assets/media/SWE-f1.svg"]["note"] == ""
+    assert rows["data/fotw_images/FIN-f1.gif"]["note"] == "page web:2222222222222222"
+    ours = rows["data/reconstructed/DNK-e1.svg"]["note"]
+    assert "batch" not in ours and "phase" not in ours and "#111111" in ours
+    # A layer's attribution table written from the list passes the rules a build holds it to.
+    for folder, layer_rows in picturelist.attribution_rows(rows.values()).items():
+        name = datasets.resolve(folder).name
+        assert [government.row_problems(name, row) for row in layer_rows] == [[]] * len(layer_rows)
+
+
+def test_a_known_picture_is_not_asked_about_again(home, monkeypatch):
+    _tables, media = home
+    written(home, monkeypatch)
+    asked = []
+    (media / "commons/NOR-f1.png").write_bytes(png(colour=(0, 0, 0, 255)))
+    written(home, monkeypatch, asked=asked)
+    assert [set(w) for w in asked] == [{("commons.wikimedia.org", "Flag of Norway.png")}]
+
+
+def test_a_picture_nothing_gives_the_bytes_of_stops_the_update(home, monkeypatch, capsys):
+    tables, media = home
+    monkeypatch.setattr(picturelist, "wiki_versions", lambda wanted: {})
+    assert picturelist.update(apply=True) == 1
+    assert "no version of Flag of Sweden.svg" in capsys.readouterr().out
+    assert not (tables / picturelist.LIST).exists()
+
+
+def test_the_check_names_what_moved(home, monkeypatch):
+    tables, media = home
+    written(home, monkeypatch)
+    (media / "commons/NOR-f1.png").write_bytes(png((9, 9)))
+    (tables / "redraws/DNK-e1.svg").write_text("<svg>other</svg>")
+    (media / "checked/SWE-f1.svg").unlink()
+    found = "\n".join(picturelist.check())
+    assert "data/commons/NOR-f1.png: its bytes moved" in found
+    assert "redraws/DNK-e1.svg: not the file the list names" in found
+    assert "assets/media/SWE-f1.svg: on the list, used by no card" in found
+    assert "data/commons/SWE-f1.png: used by a card, not on the list" in found
+
+
+def test_the_public_repositories_alone_can_be_checked(home, monkeypatch, tmp_path):
+    written(home, monkeypatch)
+    monkeypatch.setenv(datasets.MEDIA_ENV, str(tmp_path / "none"))
+    assert picturelist.check() == []
+
+
+@pytest.mark.parametrize("source, name", [
+    (COMMONS + "Flag_of_the_Cocos_(Keeling)_Island.svg", ("commons.wikimedia.org", "Flag of the Cocos (Keeling) Island.svg")),
+    ("https://de.wikipedia.org/wiki/Datei:Wappen_%C3%96.svg", ("de.wikipedia.org", "Wappen Ö.svg")),
+    ("https://commons.wikimedia.org/w/index.php?title=File:Armoiries_R%C3%A9union.svg",
+     ("commons.wikimedia.org", "Armoiries Réunion.svg")),
+    ("https://www.crwflags.com/fotw/images/x/xx.gif", None)])
+def test_a_file_page_is_read_in_every_spelling(source, name):
+    assert picturelist.wiki_file(source) == name
+
+
+def test_versions_follow_a_redirect_and_read_a_history_only_where_needed():
+    calls = []
+
+    def get(host, titles, iilimit, **_):
+        calls.append((titles, iilimit))
+        pages = {"1": [{"title": "File:B.svg", "imageinfo": [{"sha1": "new", "url": "https://u/b.svg?x=1", "timestamp": "t2"}]}],
+                 "max": [{"title": "File:B.svg", "imageinfo": [{"sha1": "new", "url": "https://u/b.svg", "timestamp": "t2"},
+                                                               {"timestamp": "t1"}, {"sha1": "old", "url": "https://u/o.svg", "timestamp": "t0"}]}]}
+        return {"redirects": [{"from": "File:A.svg", "to": "File:B.svg"}], "pages": pages[iilimit]}
+    key = ("commons.wikimedia.org", "A.svg")
+    assert picturelist.wiki_versions({key: {"new"}}, get)[key]["new"] == {"address": "https://u/b.svg", "version": "t2"}
+    assert len(calls) == 1
+    assert picturelist.wiki_versions({key: {"old"}}, get)[key]["old"] == {"address": "https://u/o.svg", "version": "t0"}
+
+
+def test_the_committed_list_agrees_with_the_pictures():
+    if not datasets.tables(picturelist.LIST).exists():
+        pytest.skip("no picture list beside this checkout")
+    assert picturelist.check(hash_files=False) == []
+    assert all(row["sha256"] and row["address"] for row in picturelist.current().values())
+    assert assets.UNFREE_LICENCES.isdisjoint(r["licence"].lower() for r in picturelist.current().values())

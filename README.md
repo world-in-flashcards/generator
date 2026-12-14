@@ -59,8 +59,9 @@ last commit's.
 A map run needs the boundary files named in the data repository's `fetch_list.tsv`, each with its address, size, hash and
 licence: about 69 GB, 64 GB of it one release of Overture Maps. Some have to be downloaded by hand.
 
-The flags and emblems are in no public repository: not every picture may be redistributed. A list of where to get each one
-is to come. The build refuses a picture without a row naming its source, licence and credit.
+The flags and emblems are in no public repository: not every picture may be redistributed. `pictures.tsv` in the data
+repository lists where to get each one, and its `redraws/` holds the ones this project drew or put together. The build
+refuses a picture without a row naming its source, licence and credit.
 
 ## Running it
 
