@@ -66,6 +66,8 @@ measurement says it read it.
     uv run python -m src.secondlevel --measure BEL --category province --reference gb2 --reference ne [--apply]
     uv run python -m src.secondlevel --measure FRA --category department --column CC_2 --reference ne [--apply]
     uv run python -m src.secondlevel --measure ESP --category province --reference ne --reference gn2 [--apply]
+    uv run python -m src.secondlevel --pull-items BIH --like Q18248 --in Q225
+    uv run python -m src.secondlevel --measure BIH --category canton --reference ruled --reference gn2-wd [--apply]
 """
 from __future__ import annotations
 
@@ -133,6 +135,15 @@ NE_ITEM_COLUMN = "wikidataid"
 ADMIN2_POINTS = "gn2"
 GEONAMES_ADMIN2_FILE = "admin2Codes.txt"
 GEONAMES_FEATURE_FILE = "allCountries.txt"
+# The reference that reads a code through a Wikidata item, for units GeoNames numbers by its own ids: the GeoNames
+# admin-2 entry whose feature's point lies in the unit, the one item that names its geonameid (P1566), and that item's
+# ISO 3166-2 code (P300), from the answer `pull_items` stored. Joined on the point and the id, never on a name.
+POINT_ITEMS = "gn2-wd"
+ITEM_PULLS = datasets.path("wikidata/second_level/items")
+# The reference that is a person's: the provisional codes of `code_keys.tsv` whose row names the unit the code is for
+# (`judgements.provisional_units`), for a tier the ISO 3166-2 register holds no codes of. The second route must still
+# give the same code.
+RULED_UNITS = "ruled"
 
 _CODE_RE = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,3}$")
 _ISO3_RE = re.compile(r"^[A-Z]{3}$")
@@ -281,8 +292,9 @@ def stamp(iso3: str) -> list[list]:
 @dataclass(frozen=True)
 class Gap:
     """One first-level card that the tier's dataset holds as a unit of its own and that holds no unit of the tier
-    (the Brussels-Capital Region among Belgium's provinces): its country, the card, the dataset and level that hold
-    it, the dataset's unit, and a point deep inside its ground (lon, lat)."""
+    (the Brussels-Capital Region among Belgium's provinces), or as several that together are the card (the seven units
+    GADM draws in Republika Srpska): its country, the card, the dataset and level that hold it, the dataset's unit, or
+    its units separated by spaces as the table's cell lists them, and a point deep inside its ground (lon, lat)."""
 
     country: str
     card: str
@@ -290,6 +302,11 @@ class Gap:
     level: int
     unit: str
     point: tuple[float, float]
+
+    @property
+    def units(self) -> tuple[str, ...]:
+        """The dataset's units that are the card: one, or every one the row's cell lists."""
+        return tuple(self.unit.split())
 
 
 def gaps_table_path(notes_dir: Path | None = None) -> Path:
@@ -351,9 +368,12 @@ def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None 
             problems.append(f"{at}: {country}'s gaps are held by {drawn[country][0]} level {drawn[country][1]}, "
                             f"not also {dataset} level {level}")
         drawn.setdefault(country, (dataset, level))
-        if (country, r["unit"]) in seen:
-            problems.append(f"{at}: {country}'s unit {r['unit']} is listed twice")
-        seen.add((country, r["unit"]))
+        for unit in r["unit"].split():
+            if (country, unit) in seen:
+                problems.append(f"{at}: {country}'s unit {unit} is listed twice")
+            seen.add((country, unit))
+        if r["unit"] != " ".join(r["unit"].split()):
+            problems.append(f"{at}: the units {r['unit']!r} are not separated by single spaces")
         if tier is not None:
             if country not in tiers:
                 problems.append(f"{at}: {country} has no second level in {TABLE}")
@@ -364,8 +384,8 @@ def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None 
                 problems.append(f"{at}: {card} is a unit of the second level, not a gap of it")
             if card in held:
                 problems.append(f"{at}: {card} holds units of the second level, and is no gap of it")
-            if (country, r["unit"]) in taken:
-                problems.append(f"{at}: {country}'s unit {r['unit']} is a unit of the second level in {TABLE}")
+            problems += [f"{at}: {country}'s unit {unit} is a unit of the second level in {TABLE}"
+                         for unit in r["unit"].split() if (country, unit) in taken]
         if card in out:
             problems.append(f"{at}: {card} is listed twice")
             continue
@@ -692,18 +712,128 @@ def _find_by_admin2_point(store, iso3: str, units) -> dict:
     return out
 
 
+# Every item sharing a class (P31) with a unit already known, in one country, with the codes and the GeoNames ids it
+# has. An item Wikidata gives an end (P576) is left out.
+ITEMS_QUERY = """SELECT ?item ?label ?code ?geonames WHERE {
+  wd:%(like)s wdt:P31 ?cls .
+  ?item wdt:P31 ?cls ; wdt:P17 wd:%(country)s .
+  FILTER NOT EXISTS { ?item wdt:P576 ?end }
+  OPTIONAL { ?item rdfs:label ?label . FILTER(LANG(?label) = "en") }
+  OPTIONAL { ?item wdt:P300 ?code }
+  OPTIONAL { ?item wdt:P1566 ?geonames }
+}"""
+
+
+def pull_items(iso3: str, like: str, country_item: str, today: str, http=None, sparql=None,
+               dest: Path | None = None) -> Path:
+    """Asks Wikidata for the items sharing a class with the unit ``like`` in a country, with their ISO 3166-2 codes
+    and GeoNames ids, and stores the answer with its query and date; `item_codes` reads the newest. Raises
+    LookupError for an empty answer, which is never stored."""
+    import json
+
+    from . import wikipedia
+
+    for item in (like, country_item):
+        if not re.match(r"^Q\d+$", item):
+            raise ValueError(f"{item!r} is not a Wikidata item")
+    query = ITEMS_QUERY % {"like": like, "country": country_item}
+    ask = sparql or wikipedia.sparql
+    bindings = ask(http if http is not None or sparql is not None else wikipedia._session(), query)
+    if not bindings:
+        raise LookupError(f"Wikidata lists no item like {like} in {country_item}")
+    path = Path(ITEM_PULLS if dest is None else dest) / f"{iso3}-{today}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"asked": today, "query": query, "bindings": bindings}, ensure_ascii=False, indent=1),
+                    encoding="utf-8", newline="\n")
+    return path
+
+
+def item_codes(iso3: str, dest: Path | None = None) -> tuple[dict[str, set[str]], dict[str, set[str]], str]:
+    """``({geonameid: items}, {item: codes}, the day Wikidata was asked)`` from a country's newest stored answer
+    (`pull_items`). Raises FileNotFoundError where none is stored."""
+    import json
+
+    dest = Path(ITEM_PULLS if dest is None else dest)
+    stored = sorted(dest.glob(f"{iso3}-????-??-??.json"))
+    if not stored:
+        raise FileNotFoundError(f"{dest}: no Wikidata answer stored for {iso3}; run --pull-items {iso3} first")
+    answer = json.loads(stored[-1].read_text(encoding="utf-8"))
+    items: dict[str, set[str]] = {}
+    codes: dict[str, set[str]] = {}
+    for b in answer["bindings"]:
+        item = b["item"]["value"].rsplit("/", 1)[-1]
+        if "geonames" in b:
+            items.setdefault(b["geonames"]["value"].strip(), set()).add(item)
+        if "code" in b:
+            codes.setdefault(item, set()).add(b["code"]["value"].strip().upper())
+    return items, codes, answer["asked"]
+
+
+def _find_by_point_item(store, iso3: str, units) -> dict:
+    """`POINT_ITEMS`' search: the one GeoNames admin-2 entry whose feature's point lies in the unit, the one Wikidata
+    item naming its geonameid, and the item's one ISO 3166-2 code."""
+    import shapely
+
+    alpha2 = store.alpha3_to_alpha2().get(iso3, "")
+    if not alpha2:
+        raise LookupError(f"no ISO 3166-1 alpha-2 code for {iso3}, which GeoNames' admin-2 codes open with")
+    items, codes, asked = item_codes(iso3)
+    placed = [e for e in geonames_admin2(alpha2) if e.point is not None]
+    points = shapely.points([e.point for e in placed]) if placed else []
+    out = {}
+    for unit, geometry in zip(units.index, units.geometry):
+        inside = [e for e, point in zip(placed, points) if geometry.covers(point)]
+        if len(inside) != 1:
+            out[unit] = Answer(None, f"the points of {len(inside)} GeoNames admin-2 entries lie in the unit"
+                                     + (": " + ", ".join(e.code for e in inside) if inside else ""))
+            continue
+        (entry,) = inside
+        found = (f"GeoNames' admin-2 entry {entry.cite}, whose point (longitude {entry.point[0]}, latitude "
+                 f"{entry.point[1]}) is inside the unit")
+        named = sorted(items.get(str(entry.geonameid), ()))
+        given = sorted(codes.get(named[0], ())) if len(named) == 1 else []
+        if len(named) != 1:
+            out[unit] = Answer(None, f"{found}, is named by {len(named)} Wikidata items (P1566) of the tier")
+        elif len(given) != 1:
+            out[unit] = Answer(None, f"{found}, is Wikidata's {named[0]}, which has {len(given)} ISO 3166-2 codes (P300)")
+        else:
+            out[unit] = Answer(given[0], f"{found}, and whose geonameid Wikidata's {named[0]} names (P1566), the item "
+                                         f"with the ISO 3166-2 code {given[0]} (P300), read {asked}")
+    return out
+
+
+def _find_ruled(store, iso3: str, units) -> dict:
+    """`RULED_UNITS`' search: the provisional code whose row in `code_keys.tsv` names the unit. A row naming a unit
+    the dataset does not have is refused: the table no longer matches it."""
+    from . import judgements
+
+    ruled = {unit: code for (country, dataset, unit), code in judgements.provisional_units().items()
+             if (country, dataset) == (iso3, "gadm")}
+    lost = sorted(set(ruled) - set(units.index))
+    if lost:
+        raise LookupError(f"code_keys.tsv names units of {iso3} the dataset does not have: {', '.join(lost)}")
+    return {unit: Answer(ruled[unit], f"the provisional code `code_keys.tsv` gives the unit, {ruled[unit]}")
+            if unit in ruled else Answer(None, "no provisional code of `code_keys.tsv` names the unit")
+            for unit in units.index}
+
+
 def reference_route(reference: str) -> Route:
     """The route through another dataset's units, joined on geometry (`_mutual`): an ISO 3166-2-keyed dataset
     (`REFERENCES`), whose row's code the unit takes, or Overture's counties and their items (`COUNTY_ITEMS`); or
-    through GeoNames' admin-2 codes, each joined by its point lying inside the unit (`ADMIN2_POINTS`).
+    through GeoNames' admin-2 codes, each joined by its point lying inside the unit (`ADMIN2_POINTS`), or through the
+    Wikidata item of such an entry (`POINT_ITEMS`); or the units a person's provisional codes name (`RULED_UNITS`).
     Raises ValueError for any other name."""
     if reference == COUNTY_ITEMS:
         return Route(reference, frozenset({"Overture", "Natural Earth"}), _find_by_county_item)
     if reference == ADMIN2_POINTS:
         return Route(reference, frozenset({"GeoNames"}), _find_by_admin2_point)
+    if reference == POINT_ITEMS:
+        return Route(reference, frozenset({"GeoNames", "Wikidata"}), _find_by_point_item)
+    if reference == RULED_UNITS:
+        return Route(reference, frozenset({"code_keys.tsv"}), _find_ruled)
     if reference not in REFERENCES:
         raise ValueError(f"{reference!r} is no reference: one of "
-                         f"{', '.join([*REFERENCES, COUNTY_ITEMS, ADMIN2_POINTS])}")
+                         f"{', '.join([*REFERENCES, COUNTY_ITEMS, ADMIN2_POINTS, POINT_ITEMS, RULED_UNITS])}")
 
     def find(store, iso3: str, units) -> dict:
         matched, unmatched = _mutual(units, store._iso_readers()[reference](iso3))
@@ -769,7 +899,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
     parent_shares = _shares(gadm, parents_frame)
     # The records: the units the units' table holds as units of the tier, and the units the gaps' table lists.
     in_tier = {u.unit for u in units().values() if u.country == iso3}
-    listed_as = {g.unit: g.card for g in (listed or {}).values()
+    listed_as = {unit: g.card for g in (listed or {}).values() for unit in g.units
                  if (g.country, g.dataset, g.level) == (iso3, "gadm", level)}
     # The units that are a first-level card by their ground: `unit -> (card, share of the unit, share of the card)`.
     lying: dict[str, list] = {}
@@ -819,7 +949,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
         if iso3166_2.holds(code):
             register = f"The ISO 3166-2 register holds {code}."
         elif code in iso3166_2.PROVISIONAL:
-            register = f"{code} is a provisional code, in use before the ISO 3166-2 register holds it."
+            register = f"{code} is a provisional code, which the ISO 3166-2 register does not hold."
         else:
             left_out.append(f"{gid}: {code} by both routes, a code the ISO 3166-2 register does not hold")
             continue
@@ -930,10 +1060,24 @@ def main(argv: list[str] | None = None) -> int:
                                      "(GADM's CC_2)")
     ap.add_argument("--reference", action="append", default=[], metavar="NAME",
                     help=f"with --measure, a route to the codes: a dataset joined on geometry "
-                         f"({', '.join([*REFERENCES, COUNTY_ITEMS])}), or GeoNames' admin-2 codes joined "
-                         f"by their points ({ADMIN2_POINTS}); twice for two")
+                         f"({', '.join([*REFERENCES, COUNTY_ITEMS])}), GeoNames' admin-2 codes joined "
+                         f"by their points ({ADMIN2_POINTS}) or through their Wikidata items ({POINT_ITEMS}), or the "
+                         f"provisional codes that name a unit ({RULED_UNITS}); twice for two")
+    ap.add_argument("--pull-items", metavar="ISO3", help="ask Wikidata for a country's items like one unit, with their "
+                                                         "codes and GeoNames ids, and store the answer")
+    ap.add_argument("--like", metavar="ITEM", help="with --pull-items: one unit of the tier")
+    ap.add_argument("--in", dest="country_item", metavar="ITEM", help="with --pull-items: the country's item")
     ap.add_argument("--apply", action="store_true", help="with --measure: add the rows (never touching one there)")
     args = ap.parse_args(argv)
+    if args.pull_items:
+        import datetime
+
+        if not args.like or not args.country_item:
+            ap.error("--pull-items needs --like and --in")
+        path = pull_items(args.pull_items.upper(), args.like, args.country_item,
+                          datetime.date.today().isoformat())
+        print(f"stored {path}")
+        return 0
     if args.measure:
         if not args.category:
             ap.error("--measure needs --category")

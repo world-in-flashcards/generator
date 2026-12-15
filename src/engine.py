@@ -48,6 +48,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import shapely
 from wif_map import engine as _engine
 from wif_map.engine import (  # noqa: F401  (re-exported: callers and tests name them here)
     CANVASES_KEY, ENGINE_ALGORITHM_VERSION, GAP_LAKE_ALGORITHM_VERSION, GAP_LAKE_COVER, LAKE_WHOLE_SLACK, SLIVER_M2,
@@ -204,7 +205,7 @@ class Engine(_engine.Engine):
         return self.today().added_lake(name)
 
     def gap_units(self, iso3: str) -> dict:
-        """``first-level card -> its dataset unit`` (longitude and latitude) for the gaps `second_level_gaps.tsv`
+        """``first-level card -> its dataset unit, or its units as one`` (longitude and latitude) for the gaps `second_level_gaps.tsv`
         lists for a country, from today's store: the ground between two of them is where their border is drawn
         (`Card.gap_divides`). Read once a process, and only for a country that lists two gaps or more."""
         from . import secondlevel
@@ -216,7 +217,8 @@ class Engine(_engine.Engine):
                 if (gap.dataset, gap.level) != ("gadm", 2):
                     raise LookupError(f"{gap.card}: {secondlevel.GAPS_TABLE} names a unit of {gap.dataset} level "
                                       f"{gap.level}; only GADM's second level is read for the border between two gaps")
-                out[gap.card] = self.today().adm2(iso3).loc[gap.unit].geometry
+                ground = [self.today().adm2(iso3).loc[unit].geometry for unit in gap.units]
+                out[gap.card] = ground[0] if len(ground) == 1 else shapely.union_all(ground)
             cache[iso3] = out
         return cache[iso3]
 

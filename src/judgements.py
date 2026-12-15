@@ -240,6 +240,27 @@ def loaded() -> dict[str, object]:
     return load(NOTES)
 
 
+def provisional_units(notes: Path | None = None) -> dict[tuple[str, str, str], str]:
+    """``(country, dataset, the dataset's unit) -> code``: the provisional codes of `code_keys.tsv` whose row names
+    the unit the code is for, as a tier's codes the ISO 3166-2 register does not hold must (the row's country,
+    dataset and key). A row naming part of the three, or a unit or a code named twice, is refused."""
+    out: dict[tuple[str, str, str], str] = {}
+    problems = []
+    for line, r in _read(Path(NOTES if notes is None else notes), "code_keys.tsv"):
+        cells = (r["country"], r["dataset"], r["key"])
+        if r["kind"] != "provisional" or set(cells) == {"-"}:
+            continue
+        if "-" in cells or not all(cells):
+            problems.append(f"code_keys.tsv line {line}: {r['code']} names a unit by part of country, dataset and key")
+        elif cells in out or r["code"] in out.values():
+            problems.append(f"code_keys.tsv line {line}: {r['code']} or its unit {cells[2]} is named twice")
+        else:
+            out[cells] = r["code"]
+    if problems:
+        raise JudgementTableError("; ".join(problems))
+    return out
+
+
 def load(notes: Path = NOTES) -> dict[str, object]:
     """Every judgement constant, rebuilt from the ten tables in ``notes``."""
     notes = Path(notes)

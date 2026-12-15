@@ -144,9 +144,9 @@ def test_only_a_country_listing_two_gaps_holds_the_divide_in_its_key(monkeypatch
     assert "between" not in secondlevel.gap_stamp("ESP")
 
 
-def test_the_tables_as_they_stand_give_spain_alone_a_divide():
+def test_the_tables_as_they_stand_give_spain_and_bosnia_a_divide():
     listing = {iso3: len(secondlevel.gaps_of(iso3)) for iso3 in {g.country for g in secondlevel.gaps().values()}}
-    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"ESP"}
+    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"BIH", "ESP"}
     assert "between" in secondlevel.gap_stamp("ESP") and "between" not in secondlevel.gap_stamp("BEL")
 
 
@@ -212,6 +212,37 @@ def test_every_problem_of_the_gaps_table_is_reported_at_once():
         secondlevel.parse_gaps("\n".join([HEADER, *rows]) + "\n")
     text = str(caught.value)
     assert "BE-BRU is listed twice" in text and "unit BEL.1.1_1 is listed twice" in text and "level 3" in text
+
+
+def test_a_gap_may_be_several_units_each_listed_once_and_none_of_them_a_unit_of_the_tier():
+    row = GOOD.replace("BEL.1.1_1", "BEL.1.1_1 BEL.1.2_1")
+    (gap,) = secondlevel.parse_gaps(f"{HEADER}\n{row}\n", tier=secondlevel.parse(UNITS)).values()
+    assert (gap.unit, gap.units) == ("BEL.1.1_1 BEL.1.2_1", ("BEL.1.1_1", "BEL.1.2_1"))
+    for units, message in (("BEL.1.1_1 BEL.1.1_1", "unit BEL.1.1_1 is listed twice"),
+                           ("BEL.1.1_1 BEL.2.1_1", "unit BEL.2.1_1 is a unit of the second level"),
+                           ("BEL.1.1_1  BEL.1.2_1", "not separated by single spaces")):
+        with pytest.raises(secondlevel.SecondLevelTableError, match=message):
+            secondlevel.parse_gaps(f"{HEADER}\n{GOOD.replace('BEL.1.1_1', units)}\n", tier=secondlevel.parse(UNITS))
+
+
+def test_a_gap_of_several_units_is_drawn_as_one_ground(monkeypatch):
+    import geopandas as gpd
+
+    frame = gpd.GeoDataFrame(index=["X.1", "X.2", "X.3"], geometry=[box(0, 0, 1, 1), box(1, 0, 2, 1), box(2, 0, 3, 1)],
+                             crs="EPSG:4326")
+    both = secondlevel.Gap("BIH", "BA-SRP", "gadm", 2, "X.1 X.2", (0.5, 0.5))
+    one = secondlevel.Gap("BIH", "BA-BRC", "gadm", 2, "X.3", (2.5, 0.5))
+    monkeypatch.setattr(secondlevel, "gaps", lambda: {"BA-SRP": both, "BA-BRC": one})
+    eng = engine.Engine.__new__(engine.Engine)
+    eng.today = lambda: SimpleNamespace(adm2=lambda iso3: frame)
+    ground = eng.gap_units("BIH")
+    assert ground["BA-SRP"].equals(box(0, 0, 2, 1)) and ground["BA-BRC"].equals(box(2, 0, 3, 1))
+
+
+def test_bosnias_two_gaps_are_the_entity_of_seven_units_and_the_district():
+    gaps = {card: gap for card, gap in secondlevel.load_gaps(tier=secondlevel.load()).items() if gap.country == "BIH"}
+    assert {card: gap.units for card, gap in gaps.items()} == {
+        "BA-BRC": ("BIH.1.1_1",), "BA-SRP": tuple(f"BIH.3.{n}_1" for n in range(1, 8))}
 
 
 def test_wrong_columns_and_a_missing_gaps_table_are_refused(tmp_path):

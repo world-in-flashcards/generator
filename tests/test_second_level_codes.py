@@ -388,6 +388,74 @@ def test_geonames_is_a_route_beside_any_other_dataset_and_never_beside_itself(mo
         secondlevel.main(["--measure", "FRA", "--category", "department", "--reference", "gn2", "--reference", "gn2"])
 
 
+def _stored(tmp_path, *bindings):
+    """A stored Wikidata answer for France: ``(item, code, geonameid)`` per row, None where the item has none."""
+    def asked(http, query):
+        assert "wd:Q1 wdt:P31 ?cls" in query and "wd:Q142" in query
+        return [{"item": {"value": f"http://www.wikidata.org/entity/{item}"},
+                 **({"code": {"value": code}} if code else {}), **({"geonames": {"value": gid}} if gid else {})}
+                for item, code, gid in bindings]
+    return secondlevel.pull_items("FRA", "Q1", "Q142", "2026-01-02", sparql=asked, dest=tmp_path)
+
+
+def test_an_item_naming_the_entrys_geonameid_codes_the_unit(monkeypatch, tmp_path):
+    entries = _entries(("FR.84.1111", 1111, 0.5), ("FR.94.2222", 2222, 1.5), ("FR.11.3333", 3333, 2.5))
+    ids = [str(e.geonameid) for e in entries]
+    _stored(tmp_path, ("Q11", "FR-01", ids[0]), ("Q12", None, ids[1]), ("Q13", "FR-75", ids[2]),
+            ("Q14", "FR-76", ids[2]), ("Q15", "FR-77", None))
+    monkeypatch.setattr(secondlevel, "ITEM_PULLS", tmp_path)
+    monkeypatch.setattr(secondlevel, "geonames_admin2", lambda alpha2: entries)
+    route = secondlevel.reference_route("gn2-wd")
+    assert (route.name, route.reads) == ("gn2-wd", {"GeoNames", "Wikidata"})
+    store = _Store()
+    found = route.find(store, "FRA", store.units)
+    assert {unit: a.code for unit, a in found.items()} == {"FRA.1.1_1": "FR-01", "FRA.5.1_1": None, "FRA.8.3_1": None,
+                                                           "FRA.9.9_1": None}
+    assert "Wikidata's Q11 names (P1566), the item with the ISO 3166-2 code FR-01 (P300), read 2026-01-02" \
+        in found["FRA.1.1_1"].text
+    assert "Q12, which has 0 ISO 3166-2 codes" in found["FRA.5.1_1"].text
+    assert "named by 2 Wikidata items" in found["FRA.8.3_1"].text
+    assert "points of 0 GeoNames admin-2 entries" in found["FRA.9.9_1"].text
+
+
+def test_an_empty_answer_is_not_stored_and_a_missing_one_is_an_error(tmp_path):
+    with pytest.raises(LookupError):
+        secondlevel.pull_items("FRA", "Q1", "Q142", "2026-01-02", sparql=lambda http, query: [], dest=tmp_path)
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(FileNotFoundError, match="--pull-items FRA"):
+        secondlevel.item_codes("FRA", tmp_path)
+
+
+def test_a_provisional_code_that_names_its_unit_is_a_route_the_other_must_agree_with(monkeypatch):
+    from src import judgements
+
+    monkeypatch.setattr(judgements, "provisional_units",
+                        lambda: {("FRA", "gadm", "FRA.1.1_1"): "FR-01", ("FRA", "gadm", "FRA.5.1_1"): "FR-2B"})
+    store = _Store(references={"ne": _ne(NE)})
+    rows, left_out = secondlevel.measure(store, "FRA", "department", _routes("ruled", "ne"))
+    assert [r["code"] for r in rows] == ["FR-01"]
+    assert "the provisional code `code_keys.tsv` gives the unit, FR-01" in rows[0]["#why"]
+    assert "FRA.5.1_1: ruled gives FR-2B, ne gives FR-2A" in left_out
+    monkeypatch.setattr(judgements, "provisional_units", lambda: {("FRA", "gadm", "FRA.0.0_1"): "FR-01"})
+    with pytest.raises(LookupError, match="FRA.0.0_1"):
+        secondlevel.measure(store, "FRA", "department", _routes("ruled", "ne"))
+
+
+def test_a_provisional_row_names_its_unit_whole_or_not_at_all(tmp_path):
+    from src import judgements
+
+    head = "kind\tcode\tkey\tdataset\tcountry\tcodes\t#why\n"
+    table = tmp_path / "code_keys.tsv"
+    table.write_text(head + "provisional\tNO-31\t-\t-\t-\t-\tx\nprovisional\tBA-01\tBIH.2.8_1\tgadm\tBIH\t-\tx\n",
+                     encoding="utf-8")
+    assert judgements.provisional_units(tmp_path) == {("BIH", "gadm", "BIH.2.8_1"): "BA-01"}
+    table.write_text(head + "provisional\tBA-01\tBIH.2.8_1\t-\tBIH\t-\tx\nprovisional\tBA-02\tU\tgadm\tBIH\t-\tx\n"
+                     "provisional\tBA-03\tU\tgadm\tBIH\t-\tx\n", encoding="utf-8")
+    with pytest.raises(judgements.JudgementTableError) as caught:
+        judgements.provisional_units(tmp_path)
+    assert "BA-01 names a unit by part" in str(caught.value) and "BA-03 or its unit U is named twice" in str(caught.value)
+
+
 def test_the_admin2_entries_are_read_from_the_dump_on_disk_and_a_missing_file_is_an_error(tmp_path):
     def feature(gid, lat, lon):
         return "\t".join([str(gid), "name", "name", "", str(lat), str(lon), "A", "ADM2", "ES", "", "51", "AL", "", "",
