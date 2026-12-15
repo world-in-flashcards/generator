@@ -117,6 +117,18 @@ def file_digest(path: Path) -> str:
     return _FILE_DIGESTS[key]
 
 
+def layer_digest(data_dir: Path, name: str) -> str:
+    """What a key holds of one Natural Earth layer: its zip's digest, or, where only the unpacked files are there (the
+    fetch list names those), one digest over the files. The two differ, so a map drawn beside the zip is drawn again
+    beside the files."""
+    root = Path(data_dir)
+    zipped = file_digest(root / f"{name}.zip")
+    if zipped != ABSENT or not (root / name).is_dir():
+        return zipped
+    files = "".join(f"{p.name} {file_digest(p)}\n" for p in sorted((root / name).iterdir()) if p.is_file())
+    return hashlib.sha256(files.encode("utf-8")).hexdigest()[:16]
+
+
 def file_stamp(path: Path) -> str:
     """``size:mtime_ns``, or :data:`ABSENT`.
 
@@ -263,7 +275,7 @@ def world_component(store, cfg) -> str:
         # Read as published; *which* lakes are drawn is a render constant and is already in
         # `RunConfig.fingerprint()`. The parent never reads this layer - only the workers do -
         # so hashing the zip is strictly cheaper than materialising it.
-        "lakes": file_digest(Path(store.data_dir) / "ne_10m_lakes.zip"),
+        "lakes": layer_digest(store.data_dir, "ne_10m_lakes"),
         "libraries": library_versions(),
     }
     eez_path = getattr(cfg, "eez_path", None)
@@ -371,7 +383,7 @@ def gadm_repairs(iso3: str, overture_dir: Path | None = None, data_dir: Path | N
             (Path(overture_dir).parent if overture_dir is not None else datasets.root()) / "boundaries"
         out["ground_added"] = {
             "additions": added,
-            "features": file_digest(root / f"{boundaries.NE_DISPUTED_AREAS}.zip"),
+            "features": layer_digest(root, boundaries.NE_DISPUTED_AREAS),
             "reach_deg": boundaries.GADM_GROUND_ADDED_REACH_DEG,
             "algorithm": boundaries.GADM_GROUND_ADDED_ALGORITHM_VERSION,
         }
@@ -407,7 +419,7 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
         payload["gadm"].update(gadm_repairs(iso3, getattr(store, "overture_dir", None), Path(store.data_dir)))
     elif source == "ne":
         payload["ne"] = {
-            "file": file_digest(Path(store.data_dir) / "ne_10m_admin_1_states_provinces.zip"),
+            "file": layer_digest(store.data_dir, "ne_10m_admin_1_states_provinces"),
             "renamed": _renamed_for(alpha2),
         }
     elif source == "gb":
@@ -834,7 +846,7 @@ def claimant_component(store, code: str) -> str:
         if country in (getattr(store, "subdivision_land", None) or {}):
             payload["land"] = subdivision_land_component(store, country)
     elif unit.recipe == boundaries.CLAIM_DISPUTED:
-        payload["features"] = file_digest(Path(store.data_dir) / f"{boundaries.NE_DISPUTED_AREAS}.zip")
+        payload["features"] = layer_digest(store.data_dir, boundaries.NE_DISPUTED_AREAS)
     return _digest(payload)
 
 
@@ -938,7 +950,7 @@ def framing_component(store, code: RegionCode) -> str:
         areas = getattr(store, "disputed_areas", None) or {}
         payload["claimed"] = {key: [areas[key]["held_by"], areas[key]["claimed_by"], areas[key]["case"]]
                               for key in store.claimed_keys(code.country) if key in areas}
-        payload["features"] = file_digest(Path(store.data_dir) / f"{boundaries.NE_DISPUTED_AREAS}.zip")
+        payload["features"] = layer_digest(store.data_dir, boundaries.NE_DISPUTED_AREAS)
         # An Overture part among them (`OVERTURE_DISPUTED_PARTS`): its polygon, so a release that moves it moves
         # the frame's key. Absent where none is claimed, so every other claiming unit keeps its key.
         from . import disputed, media
@@ -1021,7 +1033,7 @@ def disputed_component(store, code: RegionCode) -> str:
         "card": {k: v for k, v in sorted(listed.items()) if k != "measured" and not k.startswith("#")},
         "rows": [[key, style] for key, style in rows],
         "drawn": drawn,
-        "features": file_digest(Path(store.data_dir) / f"{boundaries.NE_DISPUTED_AREAS}.zip"),
+        "features": layer_digest(store.data_dir, boundaries.NE_DISPUTED_AREAS),
         "worldbank": [worldbank.VERSION, worldbank.FILES[worldbank.ADMIN0_ALL][2]],
         "lines": [disputed.LINE_ZONE_KM, disputed.LINE_SAME_KM, disputed.LINE_MIN_KM],
         "style": [render.OVERLAY_MIN_AREA_PX, render.OVERLAY_MIN_WIDTH_PX, render.HATCH_SPACING_PX,
@@ -1052,7 +1064,7 @@ def ice_shelf_component(store) -> str:
     from wif_map import render
 
     return _digest({
-        "shelves": file_digest(Path(store.data_dir) / f"{boundaries.NE_ICE_SHELVES}.zip"),
+        "shelves": layer_digest(store.data_dir, boundaries.NE_ICE_SHELVES),
         "join": [iceshelf.ICE_SHELF_ALGORITHM_VERSION, iceshelf.CLOSE_DEG, iceshelf.MERIDIAN_CLEAR_DEG,
                  iceshelf.MERIDIAN_SNAP_DEG],
         "drawing": [render.ICE_SHELF_DRAWING_VERSION, render.SHELF_TINT, render.POLAR_FRAME_DEG,
@@ -1305,7 +1317,7 @@ def claimed_ground_component(store, iso3: str) -> str:
         "rows": {card: [[k, s] for k, s in r] for card, r in sorted(rows.items())},
         "drawn": {k: [areas[k]["held_by"], areas[k]["claimed_by"], areas[k]["case"]]
                   for r in rows.values() for k, _s in r if k in areas},
-        "features": file_digest(Path(store.data_dir) / f"{boundaries.NE_DISPUTED_AREAS}.zip"),
+        "features": layer_digest(store.data_dir, boundaries.NE_DISPUTED_AREAS),
         "parts": {k: media.geometry_key(features[k]) for k in keys if k in features},
     })
 

@@ -42,7 +42,7 @@ assets_fallback = ["data/commons", "data/government", "data/reconstructed", "dat
 audio = "data/audio"
 
 [data]
-allow_download = true          # false = fail loudly instead of fetching
+allow_download = false         # `python -m src.fetch` gets the data; a build names what is missing and stops
 # Rendering fans out across processes; --jobs overrides. Each worker loads its own copy
 # of the boundary datasets (1.9-3.4 GB on the heaviest countries), but cores, not memory,
 # are the ceiling.

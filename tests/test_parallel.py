@@ -171,7 +171,7 @@ def test_from_config_hands_over_the_whole_policy(tmp_path):
     assert store.no_subdivisions == {"MLI"}
     assert store.gadm_adm1_stale == {"FIN"}
     assert store.eez_path == tmp_path / "zones.zip"
-    assert store.allow_download is True
+    assert store.allow_download is False     # `src.fetch` gets the data, a build never
 
 
 def test_from_config_lets_a_reader_refuse_downloads(tmp_path):

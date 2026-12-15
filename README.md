@@ -15,9 +15,10 @@ running Anki: its whole interface is files on disk. Prebuilt decks are published
 ## Status
 
 The code is published as it is used, before it can run on its own. From a fresh clone you can read it, check a list of
-region codes and run the offline tests. **A map or a deck cannot be built from the public repositories alone yet**: the
-flags and emblems, and a command that downloads every file on the data repository's fetch list, are still to come. To use
-the cards, take a prebuilt deck from [decks](https://github.com/world-in-flashcards/decks).
+region codes, run the offline tests and fetch the pictures, the recordings and the map data other than Overture's. **A
+map or a deck cannot be built from the public repositories alone yet**: the maps use a release of Overture Maps that its
+server no longer holds, until this project moves to a newer one. To use the cards, take a prebuilt deck from
+[decks](https://github.com/world-in-flashcards/decks).
 
 ## The parts
 
@@ -56,12 +57,23 @@ data commit each generator commit builds from; `uv run python -m src.datalock --
 it. A build from a checkout off its pin, or with uncommitted changes, is stamped with the build time instead of the
 last commit's.
 
-A map run needs the boundary files named in the data repository's `fetch_list.tsv`, each with its address, size, hash and
-licence: about 69 GB, 64 GB of it one release of Overture Maps. Some have to be downloaded by hand.
+### Fetching the data
 
-The flags and emblems are in no public repository: not every picture may be redistributed. `pictures.tsv` in the data
-repository lists where to get each one, and its `redraws/` holds the ones this project drew or put together. The build
-refuses a picture without a row naming its source, licence and credit.
+No picture, recording or boundary file is in these repositories, apart from the pictures this project drew or put
+together: not everything may be redistributed. The data repository lists where each file is from, with its size, hash,
+licence and credit, and one command gets them:
+
+```bash
+uv run python -m src.fetch                            # what is missing and how much; downloads nothing
+uv run python -m src.fetch --pictures --recordings    # flags, emblems, pronunciations: 1.2 GB, about 3½ hours
+uv run python -m src.fetch --maps                     # the boundary datasets: 69 GB, 64 GB of it Overture Maps
+uv run python -m src.fetch --cited                    # the pages the tables cite; no build reads them
+```
+
+The pictures go into `../media`, the rest into the datasets folder. A file is kept only if it has the listed hash.
+Whatever cannot be got is listed at the end, and running the command again fetches what is still missing. It asks each
+server for one file at a time and obeys its robots.txt. Five map files have to be downloaded by hand, from the pages the
+command names: give it the folder they are in with `--from`. A build downloads nothing by itself.
 
 ## Running it
 

@@ -1866,8 +1866,7 @@ class BoundaryStore:
             return dest
         if not self.allow_download:
             raise FileNotFoundError(
-                f"{dest} is missing and downloads are disabled (--no-download). "
-                f"Fetch it manually from {url}"
+                f"{dest} is missing: `uv run python -m src.fetch --maps` gets every listed map file; this one is from {url}"
             )
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_suffix(dest.suffix + ".part")
@@ -1890,11 +1889,11 @@ class BoundaryStore:
     # --- Natural Earth ----------------------------------------------------
 
     def _read_ne_shapefile(self, name: str, url: str, mirror: str | None) -> gpd.GeoDataFrame:
-        """Download and extract one Natural Earth layer, exactly as published."""
+        """One Natural Earth layer, exactly as published: its unpacked files where they are, else its zip."""
         zip_path = self.data_dir / f"{name}.zip"
         extracted = self.data_dir / name
-        self._fetch(url, zip_path, mirror=mirror)
         if not extracted.exists():
+            self._fetch(url, zip_path, mirror=mirror)
             with zipfile.ZipFile(zip_path) as zf:
                 zf.extractall(extracted)
         return gpd.read_file(next(extracted.rglob("*.shp")), engine="pyogrio")
@@ -2883,8 +2882,7 @@ class BoundaryStore:
         api = GEOBOUNDARIES_API.replace("ADM1", f"ADM{level}").format(iso3=iso3)
         if not self.allow_download:
             raise FileNotFoundError(
-                f"{dest} is missing and downloads are disabled (--no-download). "
-                f"Fetch it from {api}"
+                f"{dest} is missing: `uv run python -m src.fetch --maps` gets every listed map file; this one is from {api}"
             )
         response = requests.get(api, timeout=DOWNLOAD_TIMEOUT)
         response.raise_for_status()

@@ -86,6 +86,7 @@ class State:
     head: str | None
     dirty: bool
     checkout: Checkout = field(default=DATA, compare=False)
+    unlisted: str | None = None        # what a fetched folder lacks, where it is no git checkout
 
     @property
     def problem(self) -> str | None:
@@ -93,6 +94,8 @@ class State:
         name, lock = self.checkout.name, self.checkout.lock.name
         if not self.pinned:
             return f"no {name} commit pinned in {lock}"
+        if self.unlisted:
+            return self.unlisted
         if not self.head:
             return f"no {name} checkout readable at {self.checkout.root()}"
         if self.head != self.pinned:
@@ -104,12 +107,28 @@ class State:
 
 def state(checkout: Checkout = DATA) -> State:
     root = checkout.root()
+    if checkout.name == MEDIA.name and root.is_dir() and not (root / ".git").exists():
+        return fetched(checkout)
     try:
         head = _git(root, "rev-parse", "HEAD")
         dirty = bool(_git(root, "status", "--porcelain", "--untracked-files=no"))
     except (OSError, subprocess.CalledProcessError):
         head, dirty = None, False
     return State(pinned(checkout.lock), head, dirty, checkout)
+
+
+def fetched(checkout: Checkout = MEDIA) -> State:
+    """A picture folder `src.fetch` filled, which is no git checkout. It counts as the pinned commit where it holds every
+    picture of the list with the listed hash (ruled 2026-12-14 by Jens Nordmark (@nordmarj)): the data commit that holds
+    the list is pinned itself, so the same commits give the same deck for everybody."""
+    from . import fetch
+
+    pin = pinned(checkout.lock)
+    wrong = sum(fetch.state(item) != fetch.HAVE for item in fetch.items(fetch.PICTURES))
+    if wrong:
+        return State(pin, None, False, checkout, f"{wrong:,} pictures in {checkout.root()} are missing or not the listed "
+                                                 "ones (`uv run python -m src.fetch --pictures`)")
+    return State(pin, pin, False, checkout)
 
 
 def states() -> list[State]:

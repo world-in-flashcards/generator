@@ -691,6 +691,10 @@ def main(argv: list[str] | None = None) -> int:
     # The command's own build traces what it reads (`src/readtrace.py`), so the fetch lists can be held to it. A call
     # with arguments of its own, a test's, is not traced: the trace cannot be switched off again in its process.
     reads = readtrace.start(Path(cfg.reports_dir) / "reads") if argv is None else None
+    if argv is None:
+        from . import fetch
+
+        fetch.warn_maps()
 
     store = BoundaryStore.from_config(cfg)
     # One line, in the run's own log, so a store that lost its policy file is visible
