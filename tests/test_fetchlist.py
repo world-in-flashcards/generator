@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,20 @@ def test_the_check_names_every_disagreement(home, tmp_path):
     assert fetchlist.check(hash_files=False) == ["mirrors/web/index.tsv: behind the mirror's index or the tables' cites"]
 
 
+def test_the_check_opens_the_archive_a_listed_file_is_inside(home):
+    data, tables = home
+    archive, member = "data/boundaries/World_EEZ_v12_x.zip", "World_EEZ_v12_x/zones.gpkg"
+    with zipfile.ZipFile(data / "boundaries/World_EEZ_v12_x.zip", "w") as held:
+        held.writestr(member, "zones")
+    row = {"file": f"data/boundaries/{member}", "how": "member", "address": archive, "bytes": "5", "sha256": "0" * 64,
+           "dataset": "D", "licence": "L"}
+    for name, right in ((member, True), ("zones.gpkg", False)):
+        (tables / fetchlist.LIST).write_text(fetchlist.render(fetchlist.LIST_COLUMNS, [{**row, "member": name}]),
+                                             encoding="utf-8")
+        said = [p for p in fetchlist.check(hash_files=False) if "holds no such" in p]
+        assert bool(said) is not right
+
+
 def test_a_file_of_unknown_origin_or_a_lost_cite_writes_nothing(home, tmp_path):
     data, tables = home
     (data / "boundaries/mystery.gpkg").write_text("x", encoding="utf-8")
@@ -130,6 +145,8 @@ def test_every_listed_source_has_an_address():
                        ("data/boundaries/worldbank/World Bank Official Boundaries - Admin 0.gpkg", "hand")):
         source = fetchlist.source_of(label)
         assert source.how == how and source.address and source.licence
+        if how == "member":                                                  # its whole name inside the zip
+            assert source.member == label.removeprefix("data/boundaries/")
     assert fetchlist.source_of("data/boundaries/unknown.gpkg") is None
     assert not fetchlist.listable("data/boundaries/ne_10m_lakes.zip")        # opened for its hash alone
     assert not fetchlist.listable("data/commons/SWE-f1.svg") and not fetchlist.listable("data/wikipedia/en/7.json")

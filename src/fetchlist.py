@@ -47,6 +47,7 @@ import io
 import json
 import re
 import sys
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
@@ -260,7 +261,7 @@ def source_of(label: str, overture_rows: Callable[[str], dict] | None = None) ->
         credit = ("Marine Regions EEZ v12", "CC BY 4.0")
         if len(parts) == 3:
             return Source(HAND, EEZ_PAGE, *credit)
-        return Source(MEMBER, f"data/boundaries/{parts[2]}.zip", *credit, member=name)
+        return Source(MEMBER, f"data/boundaries/{parts[2]}.zip", *credit, member="/".join(parts[2:]))
     return None
 
 
@@ -498,6 +499,13 @@ def check(trace: Path | None = None, hash_files: bool = True, hash_all: bool = F
         elif (hash_all or (hash_files and not row["file"].startswith("data/overture/"))) \
                 and sha256(path) != row["sha256"]:
             problems.append(f"{row['file']}: its hash moved")
+    for row in listed:
+        archive = datasets.resolve(row["address"]) if row["how"] == MEMBER else None
+        if archive is not None and archive.exists():
+            with zipfile.ZipFile(archive) as held:
+                sizes = {m.filename: m.file_size for m in held.infolist()}
+            if sizes.get(row["member"]) != int(row["bytes"]):
+                problems.append(f"{row['file']}: {row['address']} holds no such {row['member']}")
     if trace is not None:
         problems += [f"{label}: read by a build, on no list" for label in unlisted(trace)]
     return problems

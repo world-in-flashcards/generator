@@ -99,7 +99,7 @@ class RunConfig:
     codes_file: Path | None = None
     level: int | None = None
     language: str = ""
-    allow_download: bool = True
+    allow_download: bool = False
     spec: RenderSpec = DEFAULT_SPEC
     # Master file of hand-entered note text. See src/notedata.py; absent is fine.
     notes_file: Path | None = field(default_factory=lambda: datasets.resolve(DEFAULT_NOTES_FILE))
@@ -249,7 +249,7 @@ class RunConfig:
             codes_file=_resolve(base, inp["codes_file"]) if inp.get("codes_file") else None,
             level=inp.get("level"),
             language=inp.get("language", ""),
-            allow_download=bool(data.get("data", {}).get("allow_download", True)),
+            allow_download=bool(data.get("data", {}).get("allow_download", False)),
             spec=replace(DEFAULT_SPEC, **render_overrides),
             notes_file=_resolve(base, inp.get("notes_file", DEFAULT_NOTES_FILE)),
             status_file=_resolve(base, inp.get("status_file", DEFAULT_STATUS_FILE)),

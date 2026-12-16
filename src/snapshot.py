@@ -529,11 +529,13 @@ def store_web(url: str, scope: str, why: str, root: Path = WEB, http=None,
 
 
 def store_raw(raw: bytes, url: str, final_url: str, kind: str, charset: str | None, scope: str,
-              why: str, root: Path = WEB, now: str | None = None, ocr: str | None = None) -> dict:
+              why: str, root: Path = WEB, now: str | None = None, ocr: str | None = None,
+              read: tuple[str, str] | None = None) -> dict:
     """Store bytes already fetched from ``url`` as :func:`store_web` stores a page it fetched, and
     return the same record: for a bulk download (`src.pcgn`) that keeps the file itself and should
-    not request it a second time to make it citable. Idempotent on content."""
-    title, text = page_text(raw, kind, charset, url, ocr)
+    not request it a second time to make it citable. Idempotent on content.
+    ``read`` is the page's title and text where the caller has read them."""
+    title, text = page_text(raw, kind, charset, url, ocr) if read is None else read
 
     sha = hashlib.sha256(raw).hexdigest()[:SHA_DIGITS]
     root = Path(root)
