@@ -72,8 +72,23 @@ uv run python -m src.fetch --cited                    # the pages the tables cit
 
 The pictures go into `../media`, the rest into the datasets folder. A file is kept only if it has the listed hash.
 Whatever cannot be got is listed at the end, and running the command again fetches what is still missing. It asks each
-server for one file at a time and obeys its robots.txt. Five map files have to be downloaded by hand, from the pages the
-command names: give it the folder they are in with `--from`. A build downloads nothing by itself.
+server for one file at a time and obeys its robots.txt. Some files have to be downloaded by hand, because their page
+sits behind a form or its robots.txt closes it to tools:
+
+- five map files: Marine Regions' EEZ file, three of the World Bank's Official Boundaries files and OCHA's global
+  COD-AB edition. `fetch_list.tsv` marks them `hand`, with each one's page, size and SHA-256;
+- the flags, emblems and recordings whose file Wikimedia Commons has replaced since. The cards use the version listed,
+  which only the file's history on Commons still holds, and Commons' robots.txt closes that history to tools. The
+  command names each file, its version and its page.
+
+Put them in one folder and give the command that folder with `--from`: it takes each file whose hash matches the list.
+A build downloads nothing by itself.
+
+The GeoNames dump is read only by the tools that fill and check the tables' capitals and names, never by a build.
+GeoNames' robots.txt closes its server to every tool, so download it by hand from
+https://download.geonames.org/export/dump/ into `geonames_inbox/` in the datasets folder, and unzip it into
+`geonames/` beside it: `allCountries.zip`, `alternateNamesV2.zip`, `adminCode5.zip`, `no-country.zip`,
+`admin2Codes.txt` and `iso-languagecodes.txt`.
 
 ## Running it
 
