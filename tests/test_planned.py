@@ -62,7 +62,7 @@ def test_the_table_round_trips_and_is_ordered_by_country_code_then_item():
     assert planned.parse(planned.render(units)) == units
 
 
-def test_a_unit_that_is_a_card_by_now_no_longer_waits_and_one_without_an_item_is_not_fetched(tmp_path):
+def test_a_unit_that_is_a_card_by_now_no_longer_waits_and_one_without_an_item_is_not_fetched(tmp_path, monkeypatch):
     no_item = Unit("SN-XX", "SEN", "Somewhere", "", "", WHY)
     assert planned.waiting([CODED, BY_ITEM], cards={"IT-AL"}) == [BY_ITEM]
     assert planned.fetchable([CODED, no_item]) == ([CODED], [no_item])
@@ -70,6 +70,7 @@ def test_a_unit_that_is_a_card_by_now_no_longer_waits_and_one_without_an_item_is
     assert [u.key for u in planned.select([CODED, BY_ITEM], ["Q15097"])] == ["IT-AL"]
     said = []
     path = _table(tmp_path, [CODED, no_item])
+    monkeypatch.setattr(planned, "card_codes", lambda: set())         # Alessandria is a card by now in the tables
     assert planned.units_for(path, None, log=said.append) == [CODED]
     assert "1 of 2 units name no Wikidata item" in said[0]
 
@@ -228,8 +229,40 @@ def test_codes_are_filled_from_the_items_and_a_code_the_table_has_is_only_checke
     assert "Q15089 (Asti): code left empty - another unit has or takes it" in notes
     assert by_item["Q2"].code == "" and any("2 codes (IT-BI IT-CN)" in n for n in notes)
     assert any(n.startswith("Q18288162 (Torino): Wikidata gives the item no ISO 3166-2 code") for n in notes)
-    stored = json.loads((tmp_path / "pulls" / "codes-2026-12-10-001.json").read_text(encoding="utf-8"))
+    stored = json.loads((tmp_path / "pulls" / "codes-2026-12-10-r001-001.json").read_text(encoding="utf-8"))
     assert stored["query"] == asked[0] and len(stored["bindings"]) == 4
+
+
+def test_two_code_pulls_the_same_day_keep_both_answers_and_the_later_one_is_the_newest(tmp_path):
+    from src import secondlevel
+
+    table = [Unit("", "ITA", "Asti", "Q15089", "", WHY)]
+    pulls = tmp_path / "pulls"
+    # An answer kept under the old name (date and batch only) is left as it is, and read as the oldest that day.
+    (pulls).mkdir()
+    (pulls / "codes-2026-12-10-001.json").write_text(json.dumps(
+        {"asked": "2026-12-10", "query": "wd:Q15089", "bindings": _bindings({"item": "Q15089", "code": "IT-XX"})}),
+        encoding="utf-8")
+    for code in ("IT-AT", "IT-AS"):
+        planned.pull_codes(table, None, sparql=lambda http, q, code=code: _bindings({"item": "Q15089", "code": code}),
+                           dest=pulls, today="2026-12-10", cards={"ITA", "IT-21"}, sleep=lambda s: None)
+    names = sorted(p.name for p in pulls.glob("*.json"))
+    assert names == ["codes-2026-12-10-001.json", "codes-2026-12-10-r001-001.json", "codes-2026-12-10-r002-001.json"]
+    given = [json.loads((pulls / n).read_text(encoding="utf-8"))["bindings"][0]["code"]["value"] for n in names]
+    assert given == ["IT-XX", "IT-AT", "IT-AS"]
+    assert secondlevel.stored_item_codes(pulls)["Q15089"] == (("IT-AS",), "2026-12-10")
+
+
+def test_two_unit_pulls_the_same_day_keep_both_answers_and_a_kept_answer_is_never_overwritten(tmp_path):
+    pulls = tmp_path / "pulls"
+    for label in ("Asti", "Asti again"):
+        planned.pull_units("ITA", "Q15089", "Q38", sparql=lambda http, q, label=label: _bindings(
+            {"item": "Q500", "label": label}), dest=pulls, today="2026-12-10", cards={"IT-21"})
+    names = sorted(p.name for p in pulls.glob("*.json"))
+    assert names == ["units-ITA-Q15089-2026-12-10-r001.json", "units-ITA-Q15089-2026-12-10-r002.json"]
+    with pytest.raises(FileExistsError):
+        planned._keep(pulls, "units-ITA-Q15089-2026-12-10-r001", "q", [], "2026-12-10")
+    assert json.loads((pulls / names[0]).read_text(encoding="utf-8"))["bindings"][0]["label"]["value"] == "Asti"
 
 
 def test_a_filled_code_takes_the_registers_parent_and_says_where_it_came_from():

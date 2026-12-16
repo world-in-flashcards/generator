@@ -635,15 +635,16 @@ def videoinfo(cache: Cache, files: list[str], log=print) -> dict[str, dict]:
         if want & set(asked):
             take(response, [a for a in asked if a in want])
     todo = sorted(f for f in want if f not in out)
-    for i in range(0, len(todo), audio.BATCH):
-        batch = todo[i:i + audio.BATCH]
+    done = 0
+    for n, batch in enumerate(audio.batches(todo, "File:")):
         params = {"format": "json", "formatversion": "2", "action": "query", "prop": "videoinfo",
                   "viprop": "size|mime|extmetadata|derivatives",
                   "viextmetadatafilter": "LicenseShortName|Artist|UsageTerms|ImageDescription",
                   "titles": "|".join("File:" + f for f in batch), "redirects": "1", "maxlag": audio.MAXLAG}
         take(cache.get(COMMONS_API, params), batch)
-        if (i // audio.BATCH) % 20 == 19:
-            log(f"  videoinfo: {i + len(batch)} of {len(todo)}")
+        done += len(batch)
+        if n % 20 == 19:
+            log(f"  videoinfo: {done} of {len(todo)}")
     return out
 
 

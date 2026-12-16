@@ -125,6 +125,10 @@ TYPE_WORDS: tuple[tuple[str, str], ...] = (
     ("prefix", "Département des "), ("prefix", "Département du "), ("prefix", "Département de la "),
     ("prefix", "Província da "), ("prefix", "Kanton "), ("prefix", "Rehiyon ng "), ("prefix", "Provincie "),
     ("prefix", "Província d'"), ("prefix", "Provincia da "),
+    ("prefix", "Provincia di "), ("prefix", "Provincia dell'"), ("prefix", "Provincia della "),
+    ("prefix", "Provincia del "), ("prefix", "Città metropolitana di "), ("prefix", "Libero consorzio comunale di "),
+    ("suffix", " পার্বত্য জেলা"), ("suffix", " জেলা"),      # the longer first: a hill district less both words
+    ("prefix", "عمالة "), ("prefix", "ⵜⴰⵙⴳⴰ ⵏ "), ("prefix", "ⵜⴰⵎⵏⴱⴰⴹⵜ ⵏ "),
     ("suffix", " දිස්ත්‍රික්කය"), ("suffix", " மாவட்டம்"), ("suffix", " аймаг"), ("suffix", " облысы"),
     ("suffix", " viloyati"), ("suffix", " प्रदेश"), ("suffix", " प्रभाग"), ("suffix", " ክልል"), ("suffix", " İlçesi"),
 )

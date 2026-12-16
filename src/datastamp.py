@@ -294,7 +294,28 @@ def _tree_stamp(path: Path) -> str:
     return _digest(entries)
 
 
-def gadm_repairs(iso3: str, overture_dir: Path | None = None, data_dir: Path | None = None) -> dict:
+def gadm_part_repairs(iso3: str, level: int, store=None) -> dict:
+    """The rows of `boundaries.GADM_PARTS_DROPPED` and `boundaries.GADM_ISLANDS_FROM_OVERTURE` that redraw ``iso3``'s
+    GADM units of ``level``, sliced to that country and level: empty where none does, so every other country and tier
+    keeps its key. With ``store``, the country's Overture counties the islands are read from join it as they are read
+    (`ovt_counties_digest`), never the release (ruled 2026-10-22 by Jens Nordmark (@nordmarj))."""
+    from wif_map.readers import gadm_gid_level
+
+    out: dict[str, object] = {}
+    dropped = {gid: [[list(p) for p in points], [list(p) for p in kept]]
+               for gid, (points, kept) in sorted(boundaries.GADM_PARTS_DROPPED.items())
+               if gid.split(".")[0] == iso3 and gadm_gid_level(gid) == level}
+    if dropped:
+        out["parts_dropped"] = {"units": dropped, "algorithm": boundaries.GADM_PARTS_DROPPED_ALGORITHM_VERSION}
+    islands = {gid: [source, [list(p) for p in points]]
+               for gid, (source, points) in sorted(boundaries.gadm_island_entries(iso3, level).items())}
+    if islands:
+        out["islands_from_overture"] = {"units": islands, "algorithm": boundaries.GADM_ISLANDS_ALGORITHM_VERSION,
+                                        **({"counties": ovt_counties_digest(store, iso3)} if store is not None else {})}
+    return out
+
+
+def gadm_repairs(iso3: str, overture_dir: Path | None = None, data_dir: Path | None = None, store=None) -> dict:
     """The repairs that redraw ``iso3``'s GADM ground, sliced to that country: empty where none applies.
 
     One answer for two keys: a map's (:func:`country_component`) and the agreement report's GADM edition
@@ -375,6 +396,8 @@ def gadm_repairs(iso3: str, overture_dir: Path | None = None, data_dir: Path | N
             "reach_deg": boundaries.GADM_GROUND_ADDED_REACH_DEG,
             "algorithm": boundaries.GADM_GROUND_ADDED_ALGORITHM_VERSION,
         }
+    # Parts on another country's ground dropped, and islands added from Overture, on the first level's units.
+    out.update(gadm_part_repairs(iso3, 1, store))
     return out
 
 
@@ -404,7 +427,7 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "file": file_stamp(Path(store.data_dir) / f"gadm41_{alias}.gpkg"),
             "non_admin_types": sorted(boundaries.GADM_NON_ADMIN_TYPES),
         }
-        payload["gadm"].update(gadm_repairs(iso3, getattr(store, "overture_dir", None), Path(store.data_dir)))
+        payload["gadm"].update(gadm_repairs(iso3, getattr(store, "overture_dir", None), Path(store.data_dir), store))
     elif source == "ne":
         payload["ne"] = {
             "file": file_digest(Path(store.data_dir) / "ne_10m_admin_1_states_provinces.zip"),
@@ -437,19 +460,29 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
                 "algorithm": boundaries.GB_ISLANDS_ALGORITHM_VERSION,
             }
     elif source == "level2":
-        # A second level's frame (`second_level_units.tsv`, `BoundaryStore.second_level_frame`): its dataset's file and
-        # the country's rows, each unit and the point guarding it, and how the frame is read from them; and what its
+        # A second level's frame (`second_level_units.tsv`, `BoundaryStore.second_level_frame`): its dataset's file -
+        # for a tier Overture draws, the country's counties as read, never the release (ruled 2026-10-22 by Jens
+        # Nordmark (@nordmarj)) - and the country's rows, each unit and the point guarding it, and how the frame is
+        # read; and what its
         # maps draw the first-level borders by (`second_level_gaps.tsv`, `secondlevel.gap_stamp`): the country's gaps
         # that are first-level cards, sliced, and the lines' numbers. Only a second-level card reads either table.
         from . import secondlevel
 
         alias = boundaries.GADM_CODE_ALIASES.get(iso3, iso3)
+        drawn = ({"content": OVERTURE_CONTENT_VERSION, "counties": ovt_counties_digest(store, iso3)}
+                 if {u.dataset for u in secondlevel.of_country(iso3)} == {"ovt"} else
+                 {"file": file_stamp(Path(store.data_dir) / f"gadm41_{alias}.gpkg")})
         payload["level2"] = {
             "algorithm": secondlevel.ALGORITHM_VERSION,
-            "file": file_stamp(Path(store.data_dir) / f"gadm41_{alias}.gpkg"),
+            **drawn,
             "rows": secondlevel.stamp(iso3),
             "borders": secondlevel.gap_stamp(iso3),
         }
+        # The repairs of the tier's own GADM units (`gadm_part_repairs`), where a row names one: none, no key moved.
+        repairs = gadm_part_repairs(iso3, int(secondlevel.of_country(iso3)[0].level), store) \
+            if "file" in drawn and secondlevel.of_country(iso3) else {}
+        if repairs:
+            payload["level2"]["gadm_repairs"] = repairs
     elif source == "gb2":
         # geoBoundaries' ADM2 taken as the first level, its file and the codes repaired in it (`GB_CODE_REPAIRS`).
         payload["gb2"] = {
@@ -615,17 +648,28 @@ def ovt_regions_digest(store, iso3: str):
     """A country's Overture regions as the build reads and assembles them (`BoundaryStore.admin1_ovt`): each
     region's code and `media.geometry_key`, sorted. Free in a run that draws the country - the parent has read
     the frame to build its records - and the error, not a raise, where it cannot be read."""
+    return _ovt_frame_digest(store, "admin1_ovt", iso3, "code")
+
+
+def ovt_counties_digest(store, iso3: str):
+    """A country's Overture counties as a second level's frame reads them (`BoundaryStore.admin2_ovt`): each division's
+    id and `media.geometry_key`, sorted, as `ovt_regions_digest`."""
+    return _ovt_frame_digest(store, "admin2_ovt", iso3, "division")
+
+
+def _ovt_frame_digest(store, reader: str, iso3: str, unit: str):
+    """The frame ``store.<reader>`` gives for a country, each row by its ``unit`` column and geometry."""
     from . import media
 
-    reader = getattr(store, "admin1_ovt", None)
-    if reader is None:
+    read = getattr(store, reader, None)
+    if read is None:
         return ABSENT
     try:
-        frame = reader(iso3)
+        frame = read(iso3)
     except (FileNotFoundError, LookupError, RuntimeError, ValueError, OSError) as exc:
         return ["unreadable", f"{type(exc).__name__}: {exc}"]
     return _digest(sorted((str(code), media.geometry_key(geometry))
-                          for code, geometry in zip(frame["code"], frame.geometry)))
+                          for code, geometry in zip(frame[unit], frame.geometry)))
 
 
 def territorial_sea_component(code: str) -> str:
@@ -1283,18 +1327,24 @@ def _claimed_ground_countries(cfg) -> dict:
 _CLAIMED_GROUND_CACHE: dict = {}
 
 
-def claimed_ground_component(store, iso3: str) -> str:
+def claimed_ground_component(store, iso3: str, second_level: bool | None = None) -> str:
     """The ground a country's claiming units claim and do not hold, painted grey in its sibling layer (ruled
     2026-11-20 by Jens Nordmark (@nordmarj)), on the subdivision cards of a country `claimed_ground_countries.tsv`
     lists: **only they carry it** and only they apply it (`engine.Card.paint_claimed_ground`). It holds what the
     ground is made of - each claiming unit's rows (`disputed.card_rows`), the Natural Earth layer the areas are read
     from, the Overture parts' and cards' areas among them, the clipping rule - never the hatch's style, so restyling
-    the overlays moves no sibling card. The units' own geometry is the country entry's, in every card's key."""
-    from . import claimedground, disputed, media
+    the overlays moves no sibling card. The units' own geometry is the country entry's, in every card's key.
+
+    ``second_level`` keeps the claiming units of one tier: True the country's second-level cards' (`secondlevel`),
+    False every other; a card's sibling layer holds only its own tier's units, so a claiming unit of one tier moves no
+    key of the other. None keeps them all."""
+    from . import claimedground, disputed, media, secondlevel
 
     areas = getattr(store, "disputed_areas", None) or {}
     units = getattr(store, "disputed_units", None) or {}
     mine = claimedground.claiming_units(units, lambda c: disputed.store_country(store, c)).get(iso3, [])
+    if second_level is not None:
+        mine = [card for card in mine if secondlevel.is_unit(card) == second_level]
     rows = {card: disputed.card_rows(areas, units, card, iso3, False) for card in mine}
     keys = sorted({key for r in rows.values() for key, _s in r if not disputed.is_ne_key(key)})
     features = store.disputed_features() if keys else {}
@@ -1519,10 +1569,14 @@ class DatasetStamp:
         if not code.is_country and self._cfg is not None and code.country in _claimed_ground_countries(self._cfg):
             # A subdivision card of a country `claimed_ground_countries.tsv` lists paints the ground the country's
             # claiming units claim and it does not hold grey in its sibling layer (ruled 2026-11-20).
+            # A second-level card paints its own tier's claiming units, a first-level card the first level's.
+            from . import secondlevel
+
+            tier = (code.country, secondlevel.is_unit(code))
             memo = self.__dict__.setdefault("_claimed_ground_memo", {})
-            if code.country not in memo:
-                memo[code.country] = claimed_ground_component(self._store, code.country)
-            out.append(("claimed_ground", memo[code.country]))
+            if tier not in memo:
+                memo[tier] = claimed_ground_component(self._store, code.country, second_level=tier[1])
+            out.append(("claimed_ground", memo[tier]))
         if self._cfg is not None and code.value in _frame_clip_cards(self._cfg):
             # A card `frame_clip_cards.tsv` lists cuts its detail frame at the main map's edge (ruled 2026-11-12).
             out.append(("frame_clip", frame_clip_component()))

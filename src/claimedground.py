@@ -22,7 +22,10 @@ as drawn (`engine.Card.paint_claimed_ground`): the claiming units of `disputed_u
 **Only the countries `assets/notes/claimed_ground_countries.tsv` lists apply it and carry it in their key**
 (`datastamp.claimed_ground_component`, on their subdivision cards): those where the ground covers at least
 `MIN_PX2` canvas px2 on some subdivision card's main map, measured from the recorded canvases
-(`build/media/canvases.json`). Every other country's cards are drawn unchanged.
+(`build/media/canvases.json`), its second-level cards' among them (`tier_codes`). Every other country's cards are drawn
+unchanged. **A claiming unit is painted on its own tier's cards**: a second-level card's siblings are the units of its
+tier, so it paints the second level's claiming units and its key holds theirs alone, a first-level card the first
+level's (`datastamp.claimed_ground_component`).
 
     uv run python -m src.claimedground --countries [--apply]   # dry run unless --apply (~2 min)
 
@@ -86,6 +89,14 @@ def claiming_units(units, store_country) -> dict[str, list[str]]:
     return out
 
 
+def tier_codes(iso3: str) -> set[str]:
+    """A country's second-level cards (`secondlevel`), whose main maps are measured beside its first level's: a claiming
+    unit of the second level paints its ground in its own tier's sibling layer (`engine.Card.claimed_ground`)."""
+    from . import secondlevel
+
+    return {u.code for u in secondlevel.of_country(iso3)}
+
+
 def painted(overlays) -> list:
     """The lon/lat geometries of a claiming unit's overlays it paints out of its fill: `claimed` and `neutral`."""
     from . import disputed
@@ -139,7 +150,7 @@ def measure(store, canvases: dict) -> dict[str, dict[str, str]]:
         ground = union_all(grounds)
         km2 = float(gpd.GeoSeries([ground], crs="EPSG:4326").to_crs("ESRI:54009").area.iloc[0]) / 1e6
         frame = store.subdivision_frame(iso3)
-        codes = sorted({str(c) for c in frame.index} | set(cards))
+        codes = sorted({str(c) for c in frame.index} | set(cards) | tier_codes(iso3))
         px = {}
         for code in codes:
             rec = canvases.get(f"{code}-m.svg") or canvases.get(f"{code}-m.png")

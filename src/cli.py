@@ -1906,6 +1906,13 @@ def _wikidata_keys(store: BoundaryStore, cfg: RunConfig
                 level1.pop(code, None)
             else:
                 own_items[code] = str(qid)
+    # A second-level card an Overture division draws is the item that division names, whatever its code: the register
+    # may still hold the code for a unit of other ground, and Wikidata's P300 with it.
+    from . import secondlevel as secondlevel_mod
+
+    for code, qid in secondlevel_mod.own_items(store).items():
+        items[code] = qid
+        level1.pop(code, None)
     # COD-AB carries no Wikidata item at all, so its provisional codes join on a hand-checked table.
     from .boundaries import CODAB_ITEMS, OVERTURE_ITEM_REFUSED, WIKIDATA_ITEMS, WORLDBANK_ITEMS
 
@@ -2544,13 +2551,15 @@ def _report_capitals(cfg: RunConfig) -> int:
     from . import connections as connections_mod
     from . import overture as overture_mod
 
-    # A second-level card reaches its Overture division on the Wikidata item P300 gives its code.
+    # A second-level card reaches its Overture division on the Wikidata item P300 gives its code; a card a division
+    # draws, on the item that division names.
     from . import secondlevel as secondlevel_mod
 
     second_items = {r.code: r.item for r in wikidata_mod.load_report(cfg.reports_dir)
                     if secondlevel_mod.is_unit(r.code)}
     ovt_table, connections = None, None
     try:
+        second_items.update({code: (item,) for code, item in secondlevel_mod.own_items(store).items()})
         ovt_table = overture_mod.read_capitals(
             store.overture_dir, assigned=boundaries_mod.OVERTURE_ASSIGNED_CODES,
             items=[q for found_items in second_items.values() for q in found_items])

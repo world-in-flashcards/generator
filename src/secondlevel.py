@@ -11,9 +11,10 @@ level's.
 
 **The table** (`assets/notes/second_level_units.tsv`) is the whole declaration: one row per card, naming its code (an
 ISO 3166-2 code), its country, the dataset and level that draw it, the dataset's own unit (its id there, GADM's
-`GID_2`), the first-level card it lies in, its category, and a point inside its ground that guards the join: the
-frame is refused where the unit no longer covers its point (the dataset was renumbered or redrawn). A country has one
-dataset and level for its whole tier. Adding a country is adding its rows: measured by
+`GID_2` or Overture's division id), the first-level card it lies in, its category, and a point inside its ground that
+guards the join: the frame is refused where the unit no longer covers its point (the dataset was renumbered or
+redrawn). A country has one dataset and level for its whole tier: GADM's second or third level, or Overture's counties
+(`READERS`; `--dataset ovt`). Adding a country is adding its rows: measured by
 `uv run python -m src.secondlevel --measure ISO3 --category WORD` and two routes to the codes (below), which joins
 each unit to its first-level card on geometry, never on a name; `--apply` adds the rows the table lacks.
 
@@ -27,6 +28,30 @@ give the unit a code, the codes must be the same, and the ISO 3166-2 register mu
 `iso3166_2.PROVISIONAL` name it); a code two units take keys neither. Every other unit is left out and listed with
 what each route gave. A code the register has replaced is followed through `iso3166_2.current`, whichever route
 read it. Geometry, codes and ids only: no route reads a name.
+
+**Several pairs of routes may be asked at once** (`--pair gn2,ne --pair gn2,ovt2-ne`), for a tier no one pair covers:
+a unit takes the code the first pair that agrees gives it, and none where two pairs agree on different codes or where
+a person's row (`--pair ruled,gn2`) names another code than the pairs agree on. **A tier of several kinds** takes its
+category from `--category` and the units of another kind from `--category-for`, or each unit's from the ISO 3166-2
+register's category of its code (`--register-category`). **A code that waits for a person's ruling is held**
+(`--hold`): its unit is left out and listed with what the routes gave it, whatever they say.
+
+**The ISO 3166-2 article is a route of its own** (`--reference ovt2-iso`, `src/isolinks.py`): the code whose link in
+the country's ISO 3166-2 article on English Wikipedia reaches the unit's own English article, the article its
+Overture county's item names, a redirect followed through the action API's stored answer; joined on items and page
+ids. It reads its codes from Wikipedia, so it pairs with `ovt2-wd` on a tier Overture draws: there the county is the
+unit itself and its item the card's own identity (`own_items`), so Overture gives neither route its code. Both routes
+then rest on that one item, as every Overture-drawn tier's pairs do.
+
+**A code may be read from English Wikipedia's ISO 3166-2 article** (`--reference wp-iso`, `ISO_ARTICLE`), for a tier
+whose units GeoNames and Natural Earth do not code: the stored article's row links the code to the unit's own
+article, that page is the article of the item the unit's Overture county names, and the code is the unit's
+(`src.isoarticle`: the mirror, and the action API's stored answers on the links it does not resolve). It reads
+Wikipedia and Overture, so it may stand beside `gn2-wd`, which reads GeoNames and Wikidata's `P300`. **This route
+alone joins a unit to the county it lies in**: the unit lying `MATCH_SHARE` in the county, each the other's best
+match, whatever share of the county the unit covers, since a county's land may run into river channels and sea the
+unit leaves out (six of Bangladesh's coastal districts; ruled 2026-12-15 by Jens Nordmark (@nordmarj)). The code
+must still be the one the article links to that county's item.
 
 **Drawn as a first level of its own.** A second-level card is a first-level `RegionCode` to the map pipeline - framed
 on its country, read, keyed and drawn as one - drawn apart from its country's first level as the other-area cards are
@@ -62,12 +87,33 @@ tier, a unit the units' table lists stays a unit of the tier, and the tables are
 other (`parse_gaps`). So a gap row a person wrote, for a unit the measurement's shares do not reach, stands, and the
 measurement says it read it.
 
+**Ground that is no card is a gap row too, with the ordinary edge** (ruled 2026-12-15 by Jens Nordmark (@nordmarj):
+the Philippines' cities independent of a province, "Grey, ordinary border", and Bangsamoro's Special Geographic Area,
+"One grey gap, COD-AB"). Its `card` cell is `NO_CARD`, and its unit is read from another dataset or level than the
+tier's (`NO_CARD_LEVELS`): an Overture locality by its division id, a COD-AB unit by its P-code. Such a row is written
+by a person, never by the measurement, which says where its point still lies in a unit of the tier. On the tier's
+maps its part of the gap is kept wherever the sea is, as a card's is (`engine.Card.gap_keep`), and gets no heavier
+line (`engine.Card.region_borders` reads only the cards' parts); where two such gaps touch (Cebu City and Mandaue)
+the border between them is drawn at the tier's own weight (`gap_divide_lines`), and where one touches a card's gap
+the card's edge is heavy. Where the tier's dataset draws such ground inside a unit, the unit is read less it
+(`boundaries.OVERTURE_COUNTY_CUTS`). **Two routes that share a dataset** are refused unless a person accepted that
+pair for the country (`SHARED_PAIRS`; the Philippines' `ovt2-ne` with `ovt2-wd`), and a row coded by such a pair says
+so.
+
     uv run python -m src.secondlevel --status
     uv run python -m src.secondlevel --measure BEL --category province --reference gb2 --reference ne [--apply]
     uv run python -m src.secondlevel --measure FRA --category department --column CC_2 --reference ne [--apply]
     uv run python -m src.secondlevel --measure ESP --category province --reference ne --reference gn2 [--apply]
     uv run python -m src.secondlevel --pull-items BIH --like Q18248 --in Q225
     uv run python -m src.secondlevel --measure BIH --category canton --reference ruled --reference gn2-wd [--apply]
+    uv run python -m src.secondlevel --measure ITA --dataset ovt --category province --pair gn2,ne \
+        --pair gn2,ovt2-wd [--apply]
+    uv run python -m src.secondlevel --measure BGD --category district --category-for BD-01,BD-29,BD-56="hill district" \
+        --reference wp-iso --reference gn2-wd [--apply]
+    uv run python -m src.secondlevel --measure MAR --dataset ovt --register-category --reference ovt2-wd \
+        --reference ovt2-iso [--hold CODE,...] [--apply]
+    uv run python -m src.secondlevel --measure PHL --dataset ovt --category province --pair ne,ovt2-wd \
+        --pair gn2,ovt2-wd --pair ovt2-ne,ovt2-wd --pair ruled,ovt2-wd [--apply]
 """
 from __future__ import annotations
 
@@ -80,7 +126,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import datasets
+from . import datasets, judgements as _judgements
 
 TABLE = "second_level_units.tsv"
 COLUMNS = ("code", "country", "dataset", "level", "unit", "parent", "category", "lon", "lat")
@@ -89,8 +135,10 @@ LEVEL_NAME = "second-level-subdivision"
 # The name `BoundaryStore.apart_source` gives the tier's frame: never a dataset's name, so a key naming it names this
 # table's frame (its dataset, level and rows), and no first-level source can be mistaken for it.
 SOURCE = "level2"
-# The datasets a second level may be drawn from, and the levels each has: GADM's `GID_n` units.
-DATASETS = {"gadm": (2, 3)}
+# The datasets a second level may be drawn from, each with the levels it has and the `BoundaryStore` reader of each,
+# whose frame is indexed by the dataset's unit: GADM's `GID_n` units, and Overture's `county` divisions by division id.
+READERS = {("gadm", 2): "adm2", ("gadm", 3): "adm3", ("ovt", 2): "admin2_ovt"}
+DATASETS = {dataset: tuple(level for d, level in READERS if d == dataset) for dataset, _ in READERS}
 # Moves every second-level card's key: how the frame is read from the table and the dataset, and how its gap is drawn
 # (2: the ground no unit of the tier holds grey, `engine.Card.land_layers`; 3: the borders between first-level units
 # and the edge of a listed gap drawn heavier, `engine.Card.paint_claimed_ground`; 4: a listed gap kept where it
@@ -104,6 +152,15 @@ GAP_DIVIDE_SIMPLIFY_PX = 0.25
 # The gaps whose edge is a first-level border: the first-level cards that hold no unit of the tier.
 GAPS_TABLE = "second_level_gaps.tsv"
 GAP_COLUMNS = ("country", "card", "dataset", "level", "unit", "lon", "lat")
+# A gap row that is no card: ground the law puts in no unit of the tier and that is no first-level card either (the
+# Philippines' independent cities, ruled 2026-12-15 by Jens Nordmark (@nordmarj): "Grey, ordinary border"). Its
+# `card` cell is `NO_CARD`; its ground is read from a dataset and level of `NO_CARD_LEVELS`, by the unit's own key:
+# an Overture division of the subtype named (its id), or a COD-AB unit of the level named (its P-code).
+NO_CARD = "-"
+NO_CARD_LEVELS = {"ovt": ("locality",), "cod": (2, 3)}
+# The border between two gaps that are no card, drawn at the tier's own weight; in the key of a country that lists
+# such a gap, and of no other (`gap_stamp`).
+NO_CARD_LINES_VERSION = 1
 # The first-level borders on a second-level card's maps (ruled 2026-12-09 by Jens Nordmark (@nordmarj): "2.4"): their
 # weight in points, three times the tier's own edge (`RenderSpec.sibling_linewidth`, 0.8); how near another group or a
 # listed gap a group's outline must lie to be their border, in canvas pixels (a drawn outline is simplified, punched
@@ -127,6 +184,9 @@ REFERENCE_READS = {"gb2": "geoBoundaries", "gb": "geoBoundaries", "ovt": "Overtu
 # geometry is Overture's and its codes Natural Earth's, so it is independent of neither.
 COUNTY_ITEMS = "ovt2-ne"
 NE_ITEM_COLUMN = "wikidataid"
+# The same county and item, the code read from the item itself: its ISO 3166-2 code (P300), from the newest answer of
+# Wikidata that asked the item (`planned.PULLS`, `--pull-codes`). Independent of Natural Earth and of GeoNames.
+COUNTY_ITEM_CODES = "ovt2-wd"
 # The reference that reads GeoNames' admin-2 codes (`admin2Codes.txt`: `ES.51.AL`, the country, GeoNames' own
 # first-level code and the admin-2 code), each entry joined to the unit its feature's point lies in. GeoNames has no
 # boundaries, so the join is a point in a polygon; the code is the part after the second dot, read as the part of
@@ -140,10 +200,29 @@ GEONAMES_FEATURE_FILE = "allCountries.txt"
 # ISO 3166-2 code (P300), from the answer `pull_items` stored. Joined on the point and the id, never on a name.
 POINT_ITEMS = "gn2-wd"
 ITEM_PULLS = datasets.path("wikidata/second_level/items")
-# The reference that is a person's: the provisional codes of `code_keys.tsv` whose row names the unit the code is for
-# (`judgements.provisional_units`), for a tier the ISO 3166-2 register holds no codes of. The second route must still
-# give the same code.
+# The reference that is a person's: the codes of `code_keys.tsv` whose row names the unit the code is for, a provisional
+# one (`judgements.provisional_units`), for a unit the ISO 3166-2 register holds no code of, or one of the register's
+# that a person ruled is the unit's (`judgements.ruled_units`). The second route must still give the same code.
 RULED_UNITS = "ruled"
+# The second kind: ``code -> why`` the register's code is the unit's (`code_keys.tsv`, rows `ruled-unit`).
+RULED_UNIT_CODES: dict[str, str] = _judgements.loaded()["secondlevel.RULED_UNIT_CODES"]
+OTHER_REFERENCES = (COUNTY_ITEMS, COUNTY_ITEM_CODES, ADMIN2_POINTS, POINT_ITEMS, RULED_UNITS)
+# The reference that reads a code from English Wikipedia's ISO 3166-2 article of the country, as stored in the mirror
+# (`src.isoarticle`): the article's row links the code to the unit's own article, that page is a Wikidata item's
+# article, and the item is the one the unit's Overture county names (`_county_items`). Joined on the link, the page's
+# id, the item's id and geometry, never on a name; independent of Wikidata's `P300` and of GeoNames.
+ISO_ARTICLE = "wp-iso"
+OTHER_REFERENCES = (*OTHER_REFERENCES, ISO_ARTICLE)
+# The reference that reads a code from Wikipedia's copy of the register: the county's item, its English article as the
+# mirror stores it, and the code whose link in the country's ISO 3166-2 article reaches that article, a redirect
+# followed through the action API's stored answer (`src/isolinks.py`). Joined on items and page ids, never on a name.
+ARTICLE_LINKS = "ovt2-iso"
+OTHER_REFERENCES = (*OTHER_REFERENCES, ARTICLE_LINKS)
+# Two routes that share a dataset are not independent, and `check_routes` refuses them, unless a person accepted that
+# pair for a country (`code_keys.tsv`, rows `shared-pair`): ``(country, frozenset of the two routes) -> why``. The
+# Philippines' `ovt2-ne` and `ovt2-wd`, which read one Overture county's item and its code from Natural Earth and
+# from Wikidata (ruled 2026-12-15 by Jens Nordmark (@nordmarj): "Accept 37, rule 3").
+SHARED_PAIRS: dict[tuple[str, frozenset], str] = _judgements.loaded()["secondlevel.SHARED_PAIRS"]
 
 _CODE_RE = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,3}$")
 _ISO3_RE = re.compile(r"^[A-Z]{3}$")
@@ -167,6 +246,25 @@ class Unit:
     parent: str
     category: str
     point: tuple[float, float]
+
+
+def dataset_frame(store, iso3: str, dataset: str, level: int):
+    """A country's units as a tier's dataset draws them, indexed by the dataset's unit (`READERS`). Raises LookupError
+    for a dataset or level that has no reader."""
+    if (dataset, level) not in READERS:
+        raise LookupError(f"{iso3}'s second level is drawn from {dataset} level {level}, which has no reader")
+    return getattr(store, READERS[(dataset, level)])(iso3)
+
+
+def own_items(store) -> dict[str, str]:
+    """``card -> Wikidata item`` for the cards of every tier Overture draws: the item its own division names, which says
+    which unit the card is where its code does not (a code Wikidata gives no item, or gives another unit's). A card
+    whose division names none is left out."""
+    out: dict[str, str] = {}
+    for iso3 in sorted({u.country for u in units().values() if u.dataset == "ovt"}):
+        items = dataset_frame(store, iso3, "ovt", 2)["wikidata"]
+        out.update({u.code: items[u.unit] for u in of_country(iso3) if items.get(u.unit)})
+    return out
 
 
 def table_path(notes_dir: Path | None = None) -> Path:
@@ -294,12 +392,16 @@ class Gap:
     """One first-level card that the tier's dataset holds as a unit of its own and that holds no unit of the tier
     (the Brussels-Capital Region among Belgium's provinces), or as several that together are the card (the seven units
     GADM draws in Republika Srpska): its country, the card, the dataset and level that hold it, the dataset's unit, or
-    its units separated by spaces as the table's cell lists them, and a point deep inside its ground (lon, lat)."""
+    its units separated by spaces as the table's cell lists them, and a point deep inside its ground (lon, lat).
+
+    Or ground that is no card (`NO_CARD`): a city the law makes independent of every unit of the tier, its ground
+    read from another dataset or level (`NO_CARD_LEVELS`), its level the subtype or level named there. It is a grey
+    gap kept on every canvas as a card's is, with the tier's ordinary edge, never the heavier one."""
 
     country: str
     card: str
     dataset: str
-    level: int
+    level: int | str
     unit: str
     point: tuple[float, float]
 
@@ -308,17 +410,30 @@ class Gap:
         """The dataset's units that are the card: one, or every one the row's cell lists."""
         return tuple(self.unit.split())
 
+    @property
+    def is_card(self) -> bool:
+        """Whether the gap is a first-level card; a row whose card is `NO_CARD` is ground that is no card."""
+        return self.card != NO_CARD
+
+    @property
+    def key(self) -> str:
+        """The row's key in the gaps' table: its card, or for ground that is no card its dataset and unit."""
+        return self.card if self.is_card else f"{self.dataset}:{self.unit}"
+
 
 def gaps_table_path(notes_dir: Path | None = None) -> Path:
     return Path(notes_dir if notes_dir is not None else datasets.tables()) / GAPS_TABLE
 
 
 def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None = None) -> dict[str, Gap]:
-    """``card -> Gap``, in the table's order. **Strict**: the columns exactly, every cell well formed, a card, and a
-    country's dataset unit, listed once, one dataset and level per country, a `#why` on every row. With ``tier`` (the
-    units' table) a gap must also fit it: its country has a second level, drawn from the row's dataset and level,
-    and the card is no unit of it, no unit's parent, and its dataset unit no unit's. Raises `SecondLevelTableError`
-    with every problem at once."""
+    """``key -> Gap`` (`Gap.key`: the card), in the table's order. **Strict**: the columns exactly, every cell well
+    formed, a card, and a country's dataset unit, listed once, one dataset and level per country, a `#why` on every
+    row. With ``tier`` (the units' table) a gap must also fit it: its country has a second level, drawn from the row's
+    dataset and level, and the card is no unit of it, no unit's parent, and its dataset unit no unit's.
+
+    A row whose card is `NO_CARD` is ground that is no card: its dataset and level are one of `NO_CARD_LEVELS`, not
+    the tier's, and need not be the country's other gaps'; it is keyed on its dataset and unit. Raises
+    `SecondLevelTableError` with every problem at once."""
     lines = text.lstrip("﻿").splitlines()
     reader = csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE)
     want = [*GAP_COLUMNS, "#why"]
@@ -340,19 +455,27 @@ def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None 
             continue
         r = {k: v.strip() for k, v in row.items()}
         country, card, dataset = r["country"], r["card"], r["dataset"]
+        no_card = card == NO_CARD
         if not _ISO3_RE.match(country):
             problems.append(f"{at}: {country!r} is not an alpha-3 code")
-        if not _CODE_RE.match(card) and not _GID1_RE.match(card):
+        if not no_card and not _CODE_RE.match(card) and not _GID1_RE.match(card):
             problems.append(f"{at}: card {card!r} is not a first-level card code")
-        if dataset not in DATASETS:
-            problems.append(f"{at}: dataset {dataset!r} is not one of {sorted(DATASETS)}")
-        try:
-            level = int(r["level"])
-        except ValueError:
-            problems.append(f"{at}: level {r['level']!r} is not a number")
-            continue
-        if dataset in DATASETS and level not in DATASETS[dataset]:
-            problems.append(f"{at}: {dataset} has no level {level} a second level is drawn from")
+        if no_card:
+            level = int(r["level"]) if r["level"].isdigit() else r["level"]
+            if dataset not in NO_CARD_LEVELS or level not in NO_CARD_LEVELS[dataset]:
+                problems.append(f"{at}: ground that is no card is read from one of "
+                                + ", ".join(f"{d} {lv}" for d, levels in NO_CARD_LEVELS.items() for lv in levels)
+                                + f", not {dataset} {r['level']}")
+        else:
+            if dataset not in DATASETS:
+                problems.append(f"{at}: dataset {dataset!r} is not one of {sorted(DATASETS)}")
+            try:
+                level = int(r["level"])
+            except ValueError:
+                problems.append(f"{at}: level {r['level']!r} is not a number")
+                continue
+            if dataset in DATASETS and level not in DATASETS[dataset]:
+                problems.append(f"{at}: {dataset} has no level {level} a second level is drawn from")
         if not r["unit"]:
             problems.append(f"{at}: no dataset unit")
         try:
@@ -364,10 +487,11 @@ def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None 
             problems.append(f"{at}: point {lon} {lat} is not a longitude and latitude")
         if not r["#why"]:
             problems.append(f"{at}: no #why")
-        if country in drawn and drawn[country] != (dataset, level):
+        if not no_card and country in drawn and drawn[country] != (dataset, level):
             problems.append(f"{at}: {country}'s gaps are held by {drawn[country][0]} level {drawn[country][1]}, "
                             f"not also {dataset} level {level}")
-        drawn.setdefault(country, (dataset, level))
+        if not no_card:
+            drawn.setdefault(country, (dataset, level))
         for unit in r["unit"].split():
             if (country, unit) in seen:
                 problems.append(f"{at}: {country}'s unit {unit} is listed twice")
@@ -377,7 +501,7 @@ def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None 
         if tier is not None:
             if country not in tiers:
                 problems.append(f"{at}: {country} has no second level in {TABLE}")
-            elif tiers[country] != (dataset, level):
+            elif not no_card and tiers[country] != (dataset, level):
                 problems.append(f"{at}: {country}'s second level is drawn from {tiers[country][0]} level "
                                 f"{tiers[country][1]}, not {dataset} level {level}")
             if card in tier:
@@ -386,10 +510,11 @@ def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None 
                 problems.append(f"{at}: {card} holds units of the second level, and is no gap of it")
             problems += [f"{at}: {country}'s unit {unit} is a unit of the second level in {TABLE}"
                          for unit in r["unit"].split() if (country, unit) in taken]
-        if card in out:
-            problems.append(f"{at}: {card} is listed twice")
+        gap = Gap(country, card, dataset, level, r["unit"], (lon, lat))
+        if gap.key in out:
+            problems.append(f"{at}: {gap.key} is listed twice")
             continue
-        out[card] = Gap(country, card, dataset, level, r["unit"], (lon, lat))
+        out[gap.key] = gap
     if problems:
         raise SecondLevelTableError("\n".join(problems))
     return out
@@ -410,31 +535,66 @@ def gaps() -> dict[str, Gap]:
 
 
 def gaps_of(iso3: str) -> list[Gap]:
-    """A country's listed gaps, sorted by card."""
-    return sorted((g for g in gaps().values() if g.country == iso3), key=lambda g: g.card)
+    """A country's listed gaps, sorted by key (`Gap.key`: the card, for a gap that is one)."""
+    return sorted((g for g in gaps().values() if g.country == iso3), key=lambda g: g.key)
 
 
 def gap_stamp(iso3: str) -> dict:
     """What a country's second-level cards' key holds of the heavier borders: its listed gaps, each with its unit
     and point, and the three numbers the lines are drawn by; and, for a country that lists two gaps or more, how the
-    border between two of them is found (`gap_divide_lines`) - no other country's key holds that."""
-    out = {"rows": [[g.card, g.dataset, g.level, g.unit, list(g.point)] for g in gaps_of(iso3)],
+    border between two of them is found (`gap_divide_lines`) - no other country's key holds that - and, for a country
+    that lists ground that is no card (`NO_CARD`), how the ordinary border between two such gaps is drawn."""
+    listed = gaps_of(iso3)
+    out = {"rows": [[g.card, g.dataset, g.level, g.unit, list(g.point)] for g in listed],
            "linewidth": REGION_BORDER_LINEWIDTH, "tolerance_px": REGION_BORDER_TOLERANCE_PX,
            "min_px": REGION_BORDER_MIN_PX}
     if len(out["rows"]) >= 2:
         out["between"] = [GAP_DIVIDE_VERSION, GAP_DIVIDE_SIMPLIFY_PX]
+    if any(not g.is_card for g in listed):
+        out["no_card"] = [NO_CARD_LINES_VERSION]
     return out
 
 
-def gap_divide_lines(units: dict, tolerance: float, min_length: float, simplify: float = 0.0) -> list:
+def gap_ground(store, iso3: str, gap: Gap):
+    """A listed gap's ground (longitude and latitude): its dataset unit, or its units as one. A unit of the tier's
+    dataset and level is read from that frame (`dataset_frame`); any other Overture division by its id, whatever its
+    subtype (`BoundaryStore.ovt_division_land`: a region that is a gap, as the Philippines' Metro Manila, or a
+    locality that is no card); a COD-AB unit by its P-code. **Raises LookupError** for a unit none of them holds."""
+    import shapely
+
+    if (gap.dataset, gap.level) in READERS:
+        frame = dataset_frame(store, iso3, gap.dataset, gap.level)
+        held = {unit: frame.loc[unit].geometry for unit in gap.units if unit in frame.index}
+    else:
+        held = {}
+    rest = [unit for unit in gap.units if unit not in held]
+    if rest and gap.dataset == "ovt":
+        held.update(store.ovt_division_land(rest))
+    elif rest and gap.dataset == "cod":
+        from . import codab
+
+        held.update({unit: codab.read_unit(iso3, int(gap.level), unit, store.data_dir.parent / "codab")
+                     for unit in rest})
+    lost = [unit for unit in gap.units if unit not in held]
+    if lost:
+        raise LookupError(f"{gap.key}: {GAPS_TABLE} names {', '.join(lost)}, which {gap.dataset} level {gap.level} "
+                          f"does not hold")
+    ground = [held[unit] for unit in gap.units]
+    return ground[0] if len(ground) == 1 else shapely.union_all(ground)
+
+
+def gap_divide_lines(units: dict, tolerance: float, min_length: float, simplify: float = 0.0,
+                     other: Sequence = ()) -> list:
     """The borders between a country's listed gaps, as lines: ``units`` is ``first-level card -> its dataset unit as
     the canvas projects it`` (`second_level_gaps.tsv` names the unit), and a border is the piece of one unit's outline
     that lies within ``tolerance`` of another's, taken once (`region_border_lines`, each unit a group of its own).
     Two gaps that do not touch give no line, and one gap alone gives none: the gap's edge along the tier's units is
-    the units' own, drawn already. ``simplify`` thins a line's points by that distance, never its course."""
+    the units' own, drawn already. ``other`` is ground that is no card (`NO_CARD`), projected the same way: a card's
+    edge along it is a border too, as a card's edge always is, and it adds no line of its own. ``simplify`` thins a
+    line's points by that distance, never its course."""
     import shapely
 
-    lines = region_border_lines({card: [geom] for card, geom in units.items()}, [], tolerance, min_length)
+    lines = region_border_lines({card: [geom] for card, geom in units.items()}, list(other), tolerance, min_length)
     if simplify > 0:
         lines = [shapely.simplify(line, simplify, preserve_topology=True) for line in lines]
     return [line for line in lines if not line.is_empty]
@@ -450,6 +610,22 @@ def gap_parts_listed(parts: Sequence, points: Sequence[tuple[float, float]]) -> 
     for lon, lat in points:
         tries = [Point(lon, lat), *([Point(lon + 360.0, lat)] if lon < 0 else [])]
         out.append(next((i for i, part in enumerate(parts) if any(part.covers(p) for p in tries)), None))
+    return out
+
+
+def gap_parts_within(parts: Sequence, ground) -> set[int]:
+    """The indexes of the gap's parts whose representative point ``ground`` covers: the parts of a listed gap that is
+    no card (`NO_CARD`), whose ground may fall in several (the Special Geographic Area's eight municipalities lie in
+    eleven), where one point names only one. ``parts`` as `gap_parts_listed` takes them; a part past 180 degrees is
+    tried 360 degrees west."""
+    from shapely.geometry import Point
+
+    out = set()
+    for i, part in enumerate(parts):
+        point = part.representative_point()
+        tries = [point, *([Point(point.x - 360.0, point.y)] if point.x > 180 else [])]
+        if any(ground.covers(p) for p in tries):
+            out.add(i)
     return out
 
 
@@ -499,12 +675,17 @@ def _lines(geometry) -> list:
 
 def _shares(left, right):
     """``{(i, j): (share of left i, share of right j)}`` for every overlapping pair, measured in an equal-area
-    projection (EPSG:6933)."""
-    a = left.to_crs(6933)
-    b = right.to_crs(6933)
+    projection (EPSG:6933). An outline that crosses itself is mended first (`shapely.make_valid`): the intersection of
+    an invalid polygon loses ground without an error."""
+    import shapely
+
+    def mended(frame):
+        return [g if g is None or g.is_valid else shapely.make_valid(g) for g in frame.to_crs(6933).geometry]
+
+    rights = list(zip(right.index, mended(right)))
     out = {}
-    for i, ga in zip(a.index, a.geometry):
-        for j, gb in zip(b.index, b.geometry):
+    for i, ga in zip(left.index, mended(left)):
+        for j, gb in rights:
             if not ga.intersects(gb):
                 continue
             inter = ga.intersection(gb).area
@@ -533,10 +714,12 @@ class Route:
     find: Callable
 
 
-def _mutual(units, other) -> tuple[dict, dict]:
+def _mutual(units, other, contained: bool = False) -> tuple[dict, dict]:
     """``({unit: (row, share of the unit, share of the row)}, {unit: why not})``: each unit of ``units`` joined to
     the row of ``other`` where each is the other's best match and both shares reach `MATCH_SHARE`; every other unit
-    with the reason, naming the row it overlaps most."""
+    with the reason, naming the row it overlaps most. With ``contained`` the row's own share is not asked: the unit
+    lying `MATCH_SHARE` in the row, each the other's best match, is enough (a county whose land runs into river
+    channels and sea that the unit leaves out)."""
     shares = _shares(units, other)
     best_of_unit: dict = {}
     best_of_row: dict = {}
@@ -555,7 +738,7 @@ def _mutual(units, other) -> tuple[dict, dict]:
         if best_of_row[j][0] != unit:
             unmatched[unit] = (f"no mutual match of {MATCH_SHARE:.0%}: the unit lies {sa:.1%} in {j}, whose own best "
                                f"match is {best_of_row[j][0]}")
-        elif sa < MATCH_SHARE or sb < MATCH_SHARE:
+        elif sa < MATCH_SHARE or (sb < MATCH_SHARE and not contained):
             unmatched[unit] = (f"no mutual match of {MATCH_SHARE:.0%}: the unit lies {sa:.1%} in {j}, and {j} "
                                f"{sb:.1%} in the unit")
         else:
@@ -600,35 +783,99 @@ def column_route(column: str) -> Route:
     return Route(column, frozenset({"GADM"}), find)
 
 
-def _find_by_county_item(store, iso3: str, units) -> dict:
-    """`COUNTY_ITEMS`' search: each unit joined on geometry to Overture's county, the county's Wikidata item looked
-    up among the items Natural Earth's states and provinces name, and that row's code taken where one row names the
-    item. Joined on the item's id, never on a name."""
+def _county_items(store, iso3: str, units, contained: bool = False) -> tuple[dict, dict]:
+    """``({unit: (item, clause saying how)}, {unit: why not})``: the Wikidata item of the Overture county each unit is.
+    A tier Overture draws has its counties for units, each with its own item; any other unit is joined to its county on
+    geometry (`_mutual`, ``contained`` passed on: a route that may take a unit lying in its county)."""
     from . import overture
-    from .boundaries import _text
 
     counties = store.admin2_ovt(iso3)
+    own = units.index.equals(counties.index)
+    matched, unmatched = (({unit: (unit, 1.0, 1.0) for unit in units.index}, {}) if own
+                          else _mutual(units, counties, contained))
+    found, missing = {}, dict(unmatched)
+    for unit, (division, sa, sb) in matched.items():
+        item = counties.loc[division, "wikidata"]
+        county = f"Overture {overture.RELEASE}'s county {division}"
+        if not item:
+            missing[unit] = "its division names no Wikidata item" if own else \
+                f"{county}, its match, names no Wikidata item"
+        elif own:
+            found[unit] = (item, f"its own division's Wikidata item {item}, which", "its own division")
+        else:
+            within = (f"the unit lying {sa:.1%} in the county, the county {sb:.1%} in the unit, each the other's best "
+                      f"match" if sb < MATCH_SHARE else
+                      f"{sa:.1%} of the unit, {sb:.1%} of the county, each the other's best match")
+            found[unit] = (item, f"a join on geometry to {county} ({within}), whose Wikidata item {item}",
+                           f"{county}, its match,")
+    return found, missing
+
+
+def _find_by_county_item(store, iso3: str, units) -> dict:
+    """`COUNTY_ITEMS`' search: each unit's Overture county (`_county_items`), the county's Wikidata item looked up among
+    the items Natural Earth's states and provinces name, and that row's code taken where one row names the item. Joined
+    on the item's id, never on a name."""
+    from .boundaries import _text
+
     coded = store.admin1_ne(iso3)
     codes_of: dict[str, list[str]] = {}
     if NE_ITEM_COLUMN in coded.columns:
         for code, cell in zip(coded.index, coded[NE_ITEM_COLUMN]):
             if _text(cell):
                 codes_of.setdefault(_text(cell), []).append(str(code))
-    matched, unmatched = _mutual(units, counties)
-    out = {unit: Answer(None, why) for unit, why in unmatched.items()}
-    for unit, (division, sa, sb) in matched.items():
-        county = f"Overture {overture.RELEASE}'s county {division}"
-        item = counties.loc[division, "wikidata"]
+    found, missing = _county_items(store, iso3, units)
+    out = {unit: Answer(None, why) for unit, why in missing.items()}
+    for unit, (item, how, county) in found.items():
         codes = sorted(codes_of.get(item, []))
-        if not item:
-            out[unit] = Answer(None, f"{county}, its match, names no Wikidata item")
-        elif len(codes) != 1:
-            out[unit] = Answer(None, f"{county}, its match, names {item}, to which Natural Earth gives "
+        if len(codes) != 1:
+            out[unit] = Answer(None, f"{county} names {item}, to which Natural Earth gives "
                                      + (f"the codes {', '.join(codes)}" if codes else "no code"))
         else:
-            out[unit] = Answer(codes[0], f"a join on geometry to {county} ({sa:.1%} of the unit, {sb:.1%} of the "
-                                         f"county, each the other's best match), whose Wikidata item {item} is the "
-                                         f"item of {codes[0]} in {REFERENCES['ne']}")
+            out[unit] = Answer(codes[0], f"{how} is the item of {codes[0]} in {REFERENCES['ne']}")
+    return out
+
+
+def stored_item_codes(dest: Path | None = None) -> dict[str, tuple[tuple[str, ...], str]]:
+    """``{item: (its ISO 3166-2 codes, the day Wikidata was asked)}`` from the stored answers of
+    `python -m src.planned --pull-codes`, the newest answer that asked an item standing; an item asked and given no code
+    has none, and one never asked is not listed."""
+    import json
+
+    from . import planned
+
+    answers = []
+    for path in sorted(Path(planned.PULLS if dest is None else dest).glob("codes-*.json")):
+        answer = json.loads(path.read_text(encoding="utf-8"))
+        answers.append((answer["asked"], path.name, answer))
+    out: dict[str, tuple[tuple[str, ...], str]] = {}
+    for asked, _name, answer in sorted(answers, key=lambda a: a[:2]):
+        codes: dict[str, set[str]] = {item: set() for item in re.findall(r"\bwd:(Q\d+)\b", answer["query"])}
+        for b in answer["bindings"]:
+            codes.setdefault(b["item"]["value"].rsplit("/", 1)[-1], set()).add(b["code"]["value"].strip().upper())
+        out.update({item: (tuple(sorted(given)), asked) for item, given in codes.items()})
+    return out
+
+
+def _find_by_county_item_code(store, iso3: str, units) -> dict:
+    """`COUNTY_ITEM_CODES`' search: each unit's Overture county (`_county_items`) and the one ISO 3166-2 code its
+    Wikidata item has in the stored answers."""
+    from . import iso3166_2
+
+    stored = stored_item_codes()
+    found, missing = _county_items(store, iso3, units)
+    out = {unit: Answer(None, why) for unit, why in missing.items()}
+    for unit, (item, how, county) in found.items():
+        if item not in stored:
+            out[unit] = Answer(None, f"{county} names {item}, whose code no stored answer of Wikidata asked for")
+            continue
+        codes, asked = stored[item]
+        if len(codes) != 1:
+            out[unit] = Answer(None, f"{county} names {item}, which has {len(codes)} ISO 3166-2 codes (P300), read "
+                                     f"{asked}")
+            continue
+        code = iso3166_2.current(codes[0])
+        out[unit] = Answer(code, f"{how} has the ISO 3166-2 code {codes[0]} (P300), read {asked}"
+                                 + ("" if code == codes[0] else f", which the register has replaced by {code}"))
     return out
 
 
@@ -802,38 +1049,98 @@ def _find_by_point_item(store, iso3: str, units) -> dict:
     return out
 
 
-def _find_ruled(store, iso3: str, units) -> dict:
-    """`RULED_UNITS`' search: the provisional code whose row in `code_keys.tsv` names the unit. A row naming a unit
-    the dataset does not have is refused: the table no longer matches it."""
-    from . import judgements
+def _find_by_iso_article(store, iso3: str, units) -> dict:
+    """`ISO_ARTICLE`'s search: each unit's Overture county and its item (`_county_items`), and the one code whose row
+    of the stored ISO 3166-2 article links the item's article (`isoarticle.links`). A link no stored row resolves (a
+    redirect the mirror has not recorded) reaches no item, and is named in the answer of every unit left without a
+    code, so the page to store is listed."""
+    from . import isoarticle, iso3166_2
 
-    ruled = {unit: code for (country, dataset, unit), code in judgements.provisional_units().items()
-             if (country, dataset) == (iso3, "gadm")}
-    lost = sorted(set(ruled) - set(units.index))
-    if lost:
-        raise LookupError(f"code_keys.tsv names units of {iso3} the dataset does not have: {', '.join(lost)}")
-    return {unit: Answer(ruled[unit], f"the provisional code `code_keys.tsv` gives the unit, {ruled[unit]}")
-            if unit in ruled else Answer(None, "no provisional code of `code_keys.tsv` names the unit")
-            for unit in units.index}
+    alpha2 = store.alpha3_to_alpha2().get(iso3, "")
+    if not alpha2:
+        raise LookupError(f"no ISO 3166-1 alpha-2 code for {iso3}, which its ISO 3166-2 article lists codes under")
+    linked, refused, cite = isoarticle.links(iso3, alpha2)
+    by_item: dict[str, list] = {}
+    for link in linked:
+        if link.item:
+            by_item.setdefault(link.item, []).append(link)
+    unresolved = [f"{link.code} `{link.title}`" for link in linked if link.pageid is None]
+    article = f"English Wikipedia's ISO 3166-2:{alpha2} article ({cite})"
+    lost = "; ".join(x for x in (
+        f"links no stored page resolves: {', '.join(unresolved)}" if unresolved else "",
+        f"codes refused: {'; '.join(refused)}" if refused else "") if x)
+    found, missing = _county_items(store, iso3, units, contained=True)
+    out = {unit: Answer(None, why) for unit, why in missing.items()}
+    for unit, (item, how, county) in found.items():
+        given = by_item.get(item, [])
+        if len(given) != 1:
+            out[unit] = Answer(None, f"{county} names {item}, whose article {len(given)} rows of {article} link"
+                                     + (f" ({lost})" if lost and not given else ""))
+            continue
+        (link,) = given
+        code = iso3166_2.current(link.code)
+        page = link.page
+        if link.redirect:
+            source = (f"as the action API answered on {link.answered}" if link.answered
+                      else "as the mirror records")
+            text = (f"{how} has the article {page}, which {article} links from the code {link.code} through the "
+                    f"redirect `{link.title}` ({source})")
+        else:
+            text = f"{how} has the article `{link.title}` ({page}), which {article} links from the code {link.code}"
+        out[unit] = Answer(code, text + ("" if code == link.code else f", which the register has replaced by {code}"))
+    return out
 
 
-def reference_route(reference: str) -> Route:
+def _find_ruled(dataset: str) -> Callable:
+    """`RULED_UNITS`' search over a dataset's units: the code whose row in `code_keys.tsv` names the unit, a provisional
+    one or one of the register's a person ruled is the unit's. A row naming a unit the dataset does not have is refused:
+    the table no longer matches it."""
+
+    def find(store, iso3: str, units) -> dict:
+        from . import judgements
+
+        answers = {unit: Answer(code, f"{said} `code_keys.tsv` gives the unit, {code}")
+                   for said, named in (("the provisional code", judgements.provisional_units()),
+                                       ("the register's code that a person's row of", judgements.ruled_units()))
+                   for (country, drawn_by, unit), code in named.items() if (country, drawn_by) == (iso3, dataset)}
+        lost = sorted(set(answers) - set(units.index))
+        if lost:
+            raise LookupError(f"code_keys.tsv names units of {iso3} the dataset does not have: {', '.join(lost)}")
+        ruled = {unit for country, drawn_by, unit in judgements.ruled_units() if (country, drawn_by) == (iso3, dataset)}
+        kinds = "provisional or ruled" if ruled else "provisional"
+        return {unit: answers.get(unit, Answer(None, f"no {kinds} code of `code_keys.tsv` names the unit"))
+                for unit in units.index}
+
+    return find
+
+
+def reference_route(reference: str, dataset: str = "gadm") -> Route:
     """The route through another dataset's units, joined on geometry (`_mutual`): an ISO 3166-2-keyed dataset
-    (`REFERENCES`), whose row's code the unit takes, or Overture's counties and their items (`COUNTY_ITEMS`); or
-    through GeoNames' admin-2 codes, each joined by its point lying inside the unit (`ADMIN2_POINTS`), or through the
-    Wikidata item of such an entry (`POINT_ITEMS`); or the units a person's provisional codes name (`RULED_UNITS`).
-    Raises ValueError for any other name."""
+    (`REFERENCES`), whose row's code the unit takes, or Overture's counties and their items (`COUNTY_ITEMS`, the code
+    Natural Earth's; `COUNTY_ITEM_CODES`, the item's own); or through GeoNames' admin-2 codes, each joined by its point
+    lying inside the unit (`ADMIN2_POINTS`), or through the Wikidata item of such an entry (`POINT_ITEMS`); or the units
+    of ``dataset``, the one drawing the tier, that a person's codes name (`RULED_UNITS`); or through the link of the
+    country's ISO 3166-2 article that reaches the item's English article (`ARTICLE_LINKS`). Raises ValueError for any
+    other name."""
     if reference == COUNTY_ITEMS:
         return Route(reference, frozenset({"Overture", "Natural Earth"}), _find_by_county_item)
+    if reference == COUNTY_ITEM_CODES:
+        return Route(reference, frozenset({"Overture", "Wikidata"}), _find_by_county_item_code)
     if reference == ADMIN2_POINTS:
         return Route(reference, frozenset({"GeoNames"}), _find_by_admin2_point)
     if reference == POINT_ITEMS:
         return Route(reference, frozenset({"GeoNames", "Wikidata"}), _find_by_point_item)
     if reference == RULED_UNITS:
-        return Route(reference, frozenset({"code_keys.tsv"}), _find_ruled)
+        return Route(reference, frozenset({"code_keys.tsv"}), _find_ruled(dataset))
+    if reference == ISO_ARTICLE:
+        return Route(reference, frozenset({"Wikipedia", "Overture"}), _find_by_iso_article)
+    if reference == ARTICLE_LINKS:
+        from . import isolinks
+
+        return isolinks.route(dataset)
     if reference not in REFERENCES:
         raise ValueError(f"{reference!r} is no reference: one of "
-                         f"{', '.join([*REFERENCES, COUNTY_ITEMS, ADMIN2_POINTS, POINT_ITEMS, RULED_UNITS])}")
+                         f"{', '.join([*REFERENCES, *OTHER_REFERENCES])}")
 
     def find(store, iso3: str, units) -> dict:
         matched, unmatched = _mutual(units, store._iso_readers()[reference](iso3))
@@ -846,29 +1153,85 @@ def reference_route(reference: str) -> Route:
     return Route(reference, frozenset({REFERENCE_READS[reference]}), find)
 
 
-def check_routes(routes: Sequence[Route]) -> None:
-    """Raises ValueError unless ``routes`` are two that read their codes from different datasets."""
+def shared_pair(routes: Sequence[Route], iso3: str | None) -> str | None:
+    """Why a person accepted these two routes for a country though they share a dataset (`SHARED_PAIRS`), or None."""
+    if iso3 is None or len(routes) != 2:
+        return None
+    return SHARED_PAIRS.get((iso3, frozenset(route.name for route in routes)))
+
+
+def check_routes(routes: Sequence[Route], iso3: str | None = None) -> None:
+    """Raises ValueError unless ``routes`` are two that read their codes from different datasets, or two a person
+    accepted for the country ``iso3`` though they share one (`SHARED_PAIRS`)."""
     if len(routes) != 2:
         raise ValueError(f"a measurement takes two routes to the codes, not {len(routes)}: --column and --reference, "
                          f"or --reference twice")
     shared = routes[0].reads & routes[1].reads
-    if shared:
+    if shared and shared_pair(routes, iso3) is None:
         raise ValueError(f"{routes[0].name} and {routes[1].name} both read their codes from "
                          f"{' and '.join(sorted(shared))}: the two routes must be independent")
 
 
-def measure(store, iso3: str, category: str, routes: Sequence[Route]) -> tuple[list[dict], list[str]]:
+def _unit_text(dataset: str, level: int, unit: str) -> str:
+    """How a row's `#why` names the dataset's unit."""
+    if dataset == "ovt":
+        from . import overture
+
+        return f"Overture county {unit} (release {overture.RELEASE})"
+    return f"GADM 4.1 level {level} unit {unit}"
+
+
+def _pairs(routes: Sequence, iso3: str | None = None) -> list[Sequence[Route]]:
+    """``routes`` as pairs: two routes are one pair, anything else the pairs it lists, each checked (`check_routes`)."""
+    pairs = [routes] if not routes or isinstance(routes[0], Route) else list(routes)
+    for pair in pairs:
+        check_routes(pair, iso3)
+    return pairs
+
+
+def _agreeing_pair(pairs: Sequence[Sequence[Route]], answers: dict[str, dict], unit) -> Sequence[Route] | None:
+    """The first pair whose two routes give the unit one code, as `_agreed` takes it; None where none does."""
+    for pair in pairs:
+        one, two = (answers[route.name][unit] for route in pair)
+        if one.code is not None and one.code == two.code:
+            return pair
+    return None
+
+
+def _agreed(pairs: Sequence[Sequence[Route]], answers: dict[str, dict], unit) -> tuple[Answer, Answer, str]:
+    """``(one answer, the other, what every route said)`` for a unit: the answers of the first pair that agrees on a
+    code. Where none does - or two pairs agree on different codes, or a person's row (`RULED_UNITS`) names another than
+    the pairs agree on - the first pair's answers, its codes struck out where they agree."""
+    said = ", ".join(f"{name} gives {found[unit].code}" if found[unit].code
+                     else f"{name} gives nothing ({found[unit].text})" for name, found in answers.items())
+    given = [tuple(answers[route.name][unit] for route in pair) for pair in pairs]
+    agreeing = [(one, two) for one, two in given if one.code is not None and one.code == two.code]
+    codes = {one.code for one, _two in agreeing}
+    if agreeing and RULED_UNITS in answers and answers[RULED_UNITS][unit].code:
+        codes.add(answers[RULED_UNITS][unit].code)
+    if len(codes) == 1:
+        return (*agreeing[0], said)
+    one, two = given[0]
+    return (Answer(None, one.text), Answer(None, two.text), said) if agreeing else (one, two, said)
+
+
+def measure(store, iso3: str, category: str, routes: Sequence, dataset: str = "gadm") -> tuple[list[dict], list[str]]:
     """The rows a country's second level would take, and what the measurement left out (`measure_tier`, less its
     gaps)."""
-    rows, _gaps, left_out = measure_tier(store, iso3, category, routes)
+    rows, _gaps, left_out = measure_tier(store, iso3, category, routes, dataset=dataset)
     return rows, left_out
 
 
-def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
-                 listed: dict[str, Gap] | None = None) -> tuple[list[dict], list[dict], list[str]]:
+def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict[str, Gap] | None = None,
+                 dataset: str = "gadm", categories: dict[str, str] | None = None, register_categories: bool = False
+                 ) -> tuple[list[dict], list[dict], list[str]]:
     """The rows a country's second level would take, the rows of its gaps that are first-level cards, and what the
-    measurement left out: each of GADM's level-2 units coded where the two ``routes`` give it one code and the
-    register holds it (the module's docstring), and joined to the first-level card holding `PARENT_SHARE` of it.
+    measurement left out: each of the ``dataset``'s level-2 units (GADM's, or Overture's counties) coded where the two
+    ``routes``, or one of several pairs of them (`_agreed`), give it one code and the register holds it (the module's
+    docstring), and joined to the first-level card holding `PARENT_SHARE` of it. ``category`` is the tier's term, and
+    ``categories`` (``code -> term``) names the units of another kind. With ``register_categories`` a unit's category
+    is the ISO 3166-2 register's for its code (`iso3166_2.category`: a tier of prefectures and provinces in one run),
+    ``categories`` still winning; a unit whose code the register gives no category is left out.
 
     **A unit that is a first-level card is no unit of the tier.** It is one by its code, where the two routes give it
     a first-level card's (Brussels, `BE-BRU`); or by its ground under another code, where it lies `PARENT_SHARE` in a
@@ -888,19 +1251,23 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
 
     from . import iso3166_2
 
-    check_routes(routes)
+    pairs = _pairs(routes, iso3)
     level = 2
-    gadm = store.adm2(iso3)
-    answers = [route.find(store, iso3, gadm) for route in routes]
+    categories = dict(categories or {})
+    frame = dataset_frame(store, iso3, dataset, level)
+    answers: dict[str, dict] = {}        # route -> unit -> its answer, each route asked once
+    for route in (route for pair in pairs for route in pair):
+        if route.name not in answers:
+            answers[route.name] = route.find(store, iso3, frame)
     # The store lists a country's second-level cards after its first level's: a tier already in the table is no
     # first-level card of its own.
     first = {c.value for c in store.adm1_codes(iso3, store.subdivision_source(iso3))} - set(units())
     parents_frame = store.subdivision_frame(iso3)
-    parent_shares = _shares(gadm, parents_frame)
+    parent_shares = _shares(frame, parents_frame)
     # The records: the units the units' table holds as units of the tier, and the units the gaps' table lists.
     in_tier = {u.unit for u in units().values() if u.country == iso3}
     listed_as = {unit: g.card for g in (listed or {}).values() for unit in g.units
-                 if (g.country, g.dataset, g.level) == (iso3, "gadm", level)}
+                 if g.is_card and (g.country, g.dataset, g.level) == (iso3, dataset, level)}
     # The units that are a first-level card by their ground: `unit -> (card, share of the unit, share of the card)`.
     lying: dict[str, list] = {}
     for (g, p), s in parent_shares.items():
@@ -913,11 +1280,8 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
     # The units that are first-level cards: (unit, card, whether by its code, its own code where the routes agree).
     cards: list[tuple] = []
     said: dict = {}                 # unit -> what each route said of it
-    for gid in gadm.index:
-        one, two = (found[gid] for found in answers)
-        said[gid] = (one, two, ", ".join(
-            f"{route.name} gives {answer.code}" if answer.code else f"{route.name} gives nothing ({answer.text})"
-            for route, answer in zip(routes, (one, two))))
+    for gid in frame.index:
+        one, two, _ = said[gid] = _agreed(pairs, answers, gid)
         code = one.code if one.code is not None and one.code == two.code else None
         by_code = code is not None and code in first
         measured = code if by_code else whole.get(gid, (None,))[0]
@@ -946,30 +1310,52 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
         if code is None:
             left_out.append(f"{gid}: {said[gid][2]}")
             continue
-        if iso3166_2.holds(code):
+        if code in iso3166_2.PROVISIONAL:
+            register = (f"{code} is a provisional code for the unit: the ISO 3166-2 register holds it for another "
+                        f"(`code_keys.tsv`)." if iso3166_2.holds(code) else
+                        f"{code} is a provisional code, which the ISO 3166-2 register does not hold.")
+        elif iso3166_2.holds(code):
             register = f"The ISO 3166-2 register holds {code}."
-        elif code in iso3166_2.PROVISIONAL:
-            register = f"{code} is a provisional code, which the ISO 3166-2 register does not hold."
         else:
             left_out.append(f"{gid}: {code} by both routes, a code the ISO 3166-2 register does not hold")
             continue
         held = sorted(((s[0], p) for (g, p), s in parent_shares.items() if g == gid), reverse=True)
         if not held or held[0][0] < PARENT_SHARE:
-            left_out.append(f"{gid} ({code}): no first-level card holds {PARENT_SHARE:.0%} of it")
+            row = next((u for u in units().values() if (u.country, u.dataset, u.unit) == (iso3, dataset, str(gid))),
+                       None)
+            shares = ", ".join(f"{share:.2%} in {p}" for share, p in held)
+            left_out.append(f"{gid} ({code}): no first-level card holds {PARENT_SHARE:.0%} of it ({shares})"
+                            + ("" if row is None else
+                               f"; its row in {TABLE}, a person's, stands: {row.code} under {row.parent}"))
             continue
-        geometry = gadm.loc[gid].geometry
+        geometry = frame.loc[gid].geometry
         point = geometry.representative_point()
         for digits in (4, 5, 6):
             lon, lat = round(point.x, digits), round(point.y, digits)
             if geometry.covers(Point(lon, lat)):
                 break
         parent = str(held[0][1])
-        rows.append({"code": code, "country": iso3, "dataset": "gadm", "level": str(level), "unit": str(gid),
-                     "parent": parent, "category": category, "lon": f"{lon}", "lat": f"{lat}",
-                     "#why": (f"GADM 4.1 level {level} unit {gid}, coded {code} by two routes that agree: {one.text}; "
-                              f"and {two.text}. {register} The unit lies {held[0][0]:.1%} in the first-level card "
+        term = categories.get(code, category)
+        kind = (f"{term}, the tier's term" if code not in categories else
+                f"{term}, the term of the unit's own kind, not the tier's {category}")
+        if register_categories and code not in categories:
+            term = iso3166_2.category(code, iso3)
+            if not term:
+                left_out.append(f"{gid} ({code}): the ISO 3166-2 register gives {code} no category")
+                continue
+            kind = f"{term}, the ISO 3166-2 register's category of {code}"
+        pair = _agreeing_pair(pairs, answers, gid)
+        accepted = shared_pair(pair, iso3) if pair is not None and pair[0].reads & pair[1].reads else None
+        shares_note = ("" if accepted is None else
+                       f" The two routes share {' and '.join(sorted(pair[0].reads & pair[1].reads))}, a pair a "
+                       f"person accepted for {iso3} (`code_keys.tsv`, `shared-pair`): {accepted}")
+        rows.append({"code": code, "country": iso3, "dataset": dataset, "level": str(level), "unit": str(gid),
+                     "parent": parent, "category": term, "lon": f"{lon}", "lat": f"{lat}",
+                     "#why": (f"{_unit_text(dataset, level, gid)}, coded {code} by two routes that agree: {one.text}; "
+                              f"and {two.text}.{shares_note} {register} The unit lies {held[0][0]:.1%} in the "
+                              f"first-level card "
                               f"{parent}; the point is inside the unit and guards the join. Its category is "
-                              f"{category}, the tier's term. Second-level subdivisions get cards where the tier is "
+                              f"{kind}. Second-level subdivisions get cards where the tier is "
                               f"region-like (ruled 2026-12-08 by Jens Nordmark (@nordmarj))."),
                      })
     # A code two units take keys neither.
@@ -979,6 +1365,8 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
             others = ", ".join(o["unit"] for o in rows if o["code"] == r["code"] and o is not r)
             left_out.append(f"{r['unit']}: {r['code']} by both routes, as {others}: a code two units take keys neither")
     rows = [r for r in rows if taken[r["code"]] == 1]
+    left_out += [f"{code}: a category of its own, and no unit of this measurement has the code"
+                 for code in sorted(set(categories) - {r["code"] for r in rows})]
     # The gaps that are first-level cards: a card the dataset holds as a unit of its own, holding no unit of the tier.
     held_cards = {r["parent"] for r in rows} | {u.parent for u in units().values() if u.country == iso3}
     twice = Counter(card for _gid, card, *_ in cards)
@@ -998,7 +1386,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
         if why_not is not None:
             left_out.append(f"{gid} ({code}): no gap row: {why_not}")
             continue
-        geometry = gadm.loc[gid].geometry
+        geometry = frame.loc[gid].geometry
         centre = shapely.get_point(shapely.maximum_inscribed_circle(geometry), 0)
         for digits in (4, 5, 6):
             lon, lat = round(centre.x, digits), round(centre.y, digits)
@@ -1008,7 +1396,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
                  "is the card's ground, and its edge is drawn as a first-level border; a seam sliver between two "
                  "datasets' outlines holds no point and gets no line (ruled 2026-12-09 by Jens Nordmark (@nordmarj)).")
         if by_code:
-            why = (f"GADM 4.1 level {level} unit {gid} is the first-level card {code}, by two routes "
+            why = (f"{_unit_text(dataset, level, gid)} is the first-level card {code}, by two routes "
                    f"that agree: {one.text}; and {two.text}. The unit lies {share[0]:.1%} in the card "
                    f"and holds {share[1]:.1%} of it, and no unit of {iso3}'s second level lies in the "
                    f"card, so its ground is a gap on the second level's maps. {point}")
@@ -1019,15 +1407,36 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence[Route],
             coded = (f"The two routes that agree give the unit the code {own}, not the card's: {one.text}; and "
                      f"{two.text}." if own is not None else
                      f"The two routes give the unit no one code: {routes_said}.")
-            why = (f"GADM 4.1 level {level} unit {gid} is the first-level card {code} under another code, by its "
+            why = (f"{_unit_text(dataset, level, gid)} is the first-level card {code} under another code, by its "
                    f"ground: the unit lies {share[0]:.1%} in the card and holds {share[1]:.1%} of it, and no other "
                    f"unit of the dataset lies {PARENT_SHARE:.0%} in the card. {coded} A unit that is a first-level "
                    f"card is no unit of the second level, and no unit of {iso3}'s second level lies in the card, so "
                    f"its ground is a gap on the second level's maps (ruled 2026-12-08 by Jens Nordmark (@nordmarj): "
                    f"ground no second-level unit holds is a grey gap). {point}")
-        gap_rows.append({"country": iso3, "card": code, "dataset": "gadm", "level": str(level), "unit": str(gid),
+        gap_rows.append({"country": iso3, "card": code, "dataset": dataset, "level": str(level), "unit": str(gid),
                          "lon": f"{lon}", "lat": f"{lat}", "#why": why})
+    # The listed ground that is no card: its point must lie in no unit of the tier, or the unit still holds it.
+    for g in sorted((g for g in (listed or {}).values() if g.country == iso3 and not g.is_card), key=lambda g: g.key):
+        holding = [str(u) for u, geometry in zip(frame.index, frame.geometry) if geometry.covers(Point(*g.point))]
+        if holding:
+            left_out.append(f"gap {g.key}: ground that is no card by its row in {GAPS_TABLE}, but its point "
+                            f"{g.point[0]} {g.point[1]} lies in {', '.join(holding)}: cut it out of the unit "
+                            f"(`geometry_repairs.tsv`, `ovt county-cut`) or mend the row")
     return sorted(rows, key=lambda r: r["code"]), sorted(gap_rows, key=lambda r: r["card"]), left_out
+
+
+def held_back(rows: list[dict], left_out: list[str], held: set[str]) -> tuple[list[dict], list[str]]:
+    """``(rows, left out)`` less the rows whose code waits for a person's ruling (`--hold`): each such unit is left out
+    and listed with the routes' answers as its row would have said them, and a held code no row has is listed too."""
+    kept = [r for r in rows if r["code"] not in held]
+    out = list(left_out)
+    for r in rows:
+        if r["code"] in held:
+            said = r["#why"].split(" by two routes that agree: ", 1)[-1].split(". The ISO 3166-2 register", 1)[0]
+            out.append(f"{r['unit']}: {r['code']} is held for a person's ruling (--hold); the two routes agree: {said}")
+    out += [f"{code}: held for a person's ruling (--hold), and no unit of this measurement has the code"
+            for code in sorted(held - {r["code"] for r in rows})]
+    return kept, out
 
 
 def _render(columns: Sequence[str], rows: list[dict]) -> str:
@@ -1055,14 +1464,29 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--status", action="store_true", help="the table, per country")
     ap.add_argument("--measure", metavar="ISO3", help="a country's rows: each unit coded by two routes that agree, "
                                                       "and joined to its first-level card on geometry")
+    ap.add_argument("--dataset", choices=sorted(DATASETS), help="with --measure: the dataset that draws the tier "
+                                                                "(default: the one its rows name, else gadm)")
     ap.add_argument("--category", help="with --measure: the tier's category, the term its law gives the units")
+    ap.add_argument("--register-category", action="store_true",
+                    help="with --measure: each unit's category is the ISO 3166-2 register's for its code (a tier of "
+                         "several kinds in one run); --category-for still wins")
+    ap.add_argument("--hold", action="append", default=[], metavar="CODE[,CODE...]",
+                    help="with --measure: codes that wait for a person's ruling: their units are left out and listed, "
+                         "whatever the routes say; repeated")
+    ap.add_argument("--category-for", action="append", default=[], metavar="CODE[,CODE...]=TERM",
+                    help="with --measure: the units of another kind than the tier's, and its term; repeated")
     ap.add_argument("--column", help="with --measure, a route to the codes: the drawing dataset's own code column "
                                      "(GADM's CC_2)")
     ap.add_argument("--reference", action="append", default=[], metavar="NAME",
                     help=f"with --measure, a route to the codes: a dataset joined on geometry "
-                         f"({', '.join([*REFERENCES, COUNTY_ITEMS])}), GeoNames' admin-2 codes joined "
-                         f"by their points ({ADMIN2_POINTS}) or through their Wikidata items ({POINT_ITEMS}), or the "
-                         f"provisional codes that name a unit ({RULED_UNITS}); twice for two")
+                         f"({', '.join([*REFERENCES, COUNTY_ITEMS])}), the item of Overture's county and its code "
+                         f"({COUNTY_ITEM_CODES}), GeoNames' admin-2 codes joined by their points ({ADMIN2_POINTS}) or "
+                         f"through their Wikidata items ({POINT_ITEMS}), or the codes a person's rows give a unit "
+                         f"({RULED_UNITS}), or the stored ISO 3166-2 article's links ({ISO_ARTICLE}), or the "
+                         f"article's link to the item's English article ({ARTICLE_LINKS}); twice for two")
+    ap.add_argument("--pair", action="append", default=[], metavar="NAME,NAME",
+                    help="with --measure: two references that must agree, repeated for a tier no one pair covers; a "
+                         "unit takes the code of the first pair that agrees")
     ap.add_argument("--pull-items", metavar="ISO3", help="ask Wikidata for a country's items like one unit, with their "
                                                          "codes and GeoNames ids, and store the answer")
     ap.add_argument("--like", metavar="ITEM", help="with --pull-items: one unit of the tier")
@@ -1079,34 +1503,49 @@ def main(argv: list[str] | None = None) -> int:
         print(f"stored {path}")
         return 0
     if args.measure:
-        if not args.category:
-            ap.error("--measure needs --category")
+        if not args.category and not args.register_category:
+            ap.error("--measure needs --category or --register-category")
+        iso3 = args.measure.upper()
+        path, gaps_path = table_path(), gaps_table_path()
+        existing = load(path) if path.exists() else {}
+        dataset = args.dataset or next((u.dataset for u in existing.values() if u.country == iso3), "gadm")
+        if args.column and dataset != "gadm":
+            ap.error(f"--column reads GADM's own code column, and {iso3}'s units are {dataset}'s")
+        categories: dict[str, str] = {}
+        for given in args.category_for:
+            codes, _, term = given.partition("=")
+            if not term.strip():
+                ap.error(f"--category-for {given!r} is not CODE[,CODE...]=TERM")
+            categories.update({code.strip(): term.strip() for code in codes.split(",")})
         try:
             routes = [*([column_route(args.column)] if args.column else []),
-                      *(reference_route(name) for name in args.reference)]
-            check_routes(routes)
+                      *(reference_route(name, dataset) for name in args.reference)]
+            pairs = [routes] if routes or not args.pair else []
+            pairs += [[reference_route(name.strip(), dataset) for name in pair.split(",")] for pair in args.pair]
+            for pair in pairs:
+                check_routes(pair, iso3)
         except ValueError as error:
             ap.error(str(error))
         from .boundaries import BoundaryStore
         from .config import RunConfig
 
         store = BoundaryStore.from_config(RunConfig.load(Path("config.toml")))
-        iso3 = args.measure.upper()
-        path, gaps_path = table_path(), gaps_table_path()
         listed = load_gaps(gaps_path) if gaps_path.exists() else {}
-        rows, gap_rows, left_out = measure_tier(store, iso3, args.category, routes, listed)
+        rows, gap_rows, left_out = measure_tier(store, iso3, args.category or "", pairs, listed, dataset, categories,
+                                                register_categories=args.register_category)
+        rows, left_out = held_back(rows, left_out, {c.strip() for given in args.hold for c in given.split(",")
+                                                    if c.strip()})
         for r in rows:
             print("\t".join(r[c] for c in [*COLUMNS, "#why"]))
         for line in left_out:
             print(f"  left out: {line}")
         for r in gap_rows:
             print("  gap: " + "\t".join(r[c] for c in [*GAP_COLUMNS, "#why"]))
-        existing = load(path) if path.exists() else {}
         new = [r for r in rows if r["code"] not in existing]
         new_gaps = [r for r in gap_rows if r["card"] not in listed]
         # The rows of the gaps' table this measurement does not give: a person's, which stand as they are.
-        kept = sorted(g.card for g in listed.values()
-                      if g.country == iso3 and g.card not in {r["card"] for r in gap_rows})
+        kept = sorted(g.key for g in listed.values()
+                      if g.country == iso3 and g.key not in {r["card"] for r in gap_rows})
         dry = "" if args.apply else " (dry run; --apply to write)"
         print(f"{len(new)} new row(s), {len(rows) - len(new)} already in {TABLE}{dry}")
         print(f"{len(new_gaps)} new gap row(s), {len(gap_rows) - len(new_gaps)} already in {GAPS_TABLE}{dry}")
@@ -1131,10 +1570,12 @@ def main(argv: list[str] | None = None) -> int:
     for u in found.values():
         by_country.setdefault(u.country, []).append(u)
     for iso3, us in sorted(by_country.items()):
-        cards = [g.card for g in gaps_of(iso3)]
+        cards = [g.card for g in gaps_of(iso3) if g.is_card]
+        other = [g for g in gaps_of(iso3) if not g.is_card]
         print(f"{iso3}: {len(us)} card(s), {us[0].dataset} level {us[0].level}, "
               f"under {', '.join(sorted({u.parent for u in us}))}"
-              + (f"; a gap that is a first-level card: {', '.join(cards)}" if cards else ""))
+              + (f"; a gap that is a first-level card: {', '.join(cards)}" if cards else "")
+              + (f"; {len(other)} gap(s) of ground that is no card" if other else ""))
     return 0
 
 

@@ -4,14 +4,16 @@ Ten tables hold the judgements `boundaries.py` exposes as constants (ruled 2026-
 (@nordmarj)): which dataset unit takes which card code (`dataset_codes.tsv`), which Wikidata item a unit is
 (`unit_items.tsv`), the level-0 units no ISO code or plain dataset row gives (`level0_units.tsv`), the
 claimant-subdivision cards (`claimant_units.tsv`), the units a reorganisation made (`reorganised_units.tsv`),
-whose ground a polygon is (`held_ground.tsv`), the dataset defects repaired in geometry (`geometry_repairs.tsv`)
+whose ground a polygon is (`held_ground.tsv`), the dataset defects repaired in geometry (`geometry_repairs.tsv`,
+among them the ground cut out of an Overture county that a second level is drawn from)
 and in text (`text_repairs.tsv`), the datasets' type words (`dataset_types.tsv`) and their licence terms
 (`source_terms.tsv`).
 
 Two more hold the judgements on codes that other modules read: the keys a reading confirmed,
-the codes a dataset's are refused, the ISO codes ruled and the provisional ones (`code_keys.tsv`), and the codes a
-dataset or the register gets wrong (`code_repairs.tsv`); `unit_items.tsv` and `dataset_codes.tsv` hold those
-modules' items and aliases too. Their constants are keyed `module.NAME` (`crosswalk.CONFIRMED_KEYS`).
+the codes a dataset's are refused, the ISO codes ruled, for a card or for a dataset's unit, the provisional ones, and
+the pairs of routes to a second level's codes a person accepted though they share a dataset (`code_keys.tsv`), and the codes a dataset or the register gets wrong (`code_repairs.tsv`); `unit_items.tsv` and
+`dataset_codes.tsv` hold those modules' items and aliases too. Their constants are keyed `module.NAME`
+(`crosswalk.CONFIRMED_KEYS`).
 
 Four more hold rulings other modules read: which dataset draws a country card's outline where a
 person ruled, and why some cards have no passing source (`level0_rulings.tsv`); rulings on single cards and the
@@ -95,9 +97,12 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                              ("gadm", "misfiled"): "GADM_MISFILED_GROUND",
                              ("gadm", "misfiled-parts"): "GADM_MISFILED_PARTS",
                              ("gadm", "ground-dropped"): "GADM_GROUND_DROPPED",
+                             ("gadm", "parts-dropped"): "GADM_PARTS_DROPPED",
+                             ("gadm", "islands-from-overture"): "GADM_ISLANDS_FROM_OVERTURE",
                              ("gb", "swapped"): "GB_SWAPPED_GEOMETRY", ("gb", "misfiled"): "GB_MISFILED_GROUND",
                              ("gb", "islands-from-overture"): "GB_ISLANDS_FROM_OVERTURE",
-                             ("ne", "swapped"): "NE_SWAPPED_GEOMETRY"},
+                             ("ne", "swapped"): "NE_SWAPPED_GEOMETRY",
+                             ("ovt", "county-cut"): "OVERTURE_COUNTY_CUTS"},
     "text_repairs.tsv": {("gadm", "truncation"): "GADM_TRUNCATIONS", ("gadm", "type-spelling"): "GADM_TYPE_SPELLING",
                          ("gadm", "native-separator"): "GADM_NATIVE_SEPARATOR",
                          ("gadm", "complete-at-32"): "GADM_COMPLETE_AT_32",
@@ -108,7 +113,8 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
     "source_terms.tsv": {("gb",): "GEOBOUNDARIES_TERMS", ("gadm",): "GADM_LICENCE_EXCEPTIONS"},
     "code_keys.tsv": {("confirmed",): "crosswalk.CONFIRMED_KEYS", ("refused",): "crosswalk.SOURCE_REFUSALS",
                       ("ruled",): "unitcodes.RULED_CODES", ("provisional",): "iso3166_2.PROVISIONAL",
-                      ("kept-gid",): "gadmiso.KEPT_GID"},
+                      ("kept-gid",): "gadmiso.KEPT_GID", ("ruled-unit",): "secondlevel.RULED_UNIT_CODES",
+                      ("shared-pair",): "secondlevel.SHARED_PAIRS"},
     "code_repairs.tsv": {("ne", "wrong-code"): "crosswalk.NE_CODE_CORRECTIONS", ("register", "renamed"): "iso3166_2.RENAMED",
                          ("pcgn", "printed-code"): "pcgn.CODE_CORRECTIONS"},
     "level0_rulings.tsv": {("contested",): "level0_derive.CONTESTED", ("no-pass",): "level0_derive.NO_PASS",
@@ -167,7 +173,8 @@ PROSE = frozenset({"crosswalk.CONFIRMED_KEYS", "crosswalk.SOURCE_REFUSALS", "uni
                    "level0_derive.NOTES", "level0_derive.ISLAND_HOLDS", "level0_derive.READING", "outlines.CONTESTED",
                    "capitals.NO_CAPITAL", "capitals.WITHHELD", "capitals.NOT_SAME_PLACE", "audio.REFUSED",
                    "infobox.COEXTENSIVE_WITH_CAPITAL", "vocalised.EXCLUDED_COUNTRIES", "pcgn.NAME_IS_BGN",
-                   "pcgn.HEADING_NOT_BGN", "fotw.WIKI_CITES_REFUSED", "noimage.OVERTURNED", "lakesurvey.EXCLUDED"})
+                   "pcgn.HEADING_NOT_BGN", "fotw.WIKI_CITES_REFUSED", "noimage.OVERTURNED", "lakesurvey.EXCLUDED",
+                   "secondlevel.RULED_UNIT_CODES", "secondlevel.SHARED_PAIRS"})
 # Every constant built, the set-valued ones as frozensets (GADM_GROUND_MOVED_GUARDS comes with GADM_GROUND_MOVED).
 SETS = frozenset({"NON_ISO_LEVEL0", "SUBDIVISION_OWN_ZONES", "GADM_COMPLETE_AT_32", "GADM_NON_ADMIN_TYPES",
                   "features.SOVEREIGN_BASE_AREAS", "features.LIMITED_RECOGNITION", "features.ENCLAVES",
@@ -240,25 +247,39 @@ def loaded() -> dict[str, object]:
     return load(NOTES)
 
 
-def provisional_units(notes: Path | None = None) -> dict[tuple[str, str, str], str]:
-    """``(country, dataset, the dataset's unit) -> code``: the provisional codes of `code_keys.tsv` whose row names
-    the unit the code is for, as a tier's codes the ISO 3166-2 register does not hold must (the row's country,
-    dataset and key). A row naming part of the three, or a unit or a code named twice, is refused."""
-    out: dict[tuple[str, str, str], str] = {}
+def _named_units(notes: Path | None) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """``(country, dataset, the dataset's unit) -> (kind, code)``: the rows of `code_keys.tsv` that give a code to a
+    dataset's unit - a `provisional` row that names one (country, dataset and key), and every `ruled-unit` row. A row
+    naming part of the three, or a unit or a code named twice, is refused."""
+    out: dict[tuple[str, str, str], tuple[str, str]] = {}
+    codes: set[str] = set()
     problems = []
     for line, r in _read(Path(NOTES if notes is None else notes), "code_keys.tsv"):
         cells = (r["country"], r["dataset"], r["key"])
-        if r["kind"] != "provisional" or set(cells) == {"-"}:
+        if r["kind"] not in ("provisional", "ruled-unit") or (r["kind"] == "provisional" and set(cells) == {"-"}):
             continue
         if "-" in cells or not all(cells):
             problems.append(f"code_keys.tsv line {line}: {r['code']} names a unit by part of country, dataset and key")
-        elif cells in out or r["code"] in out.values():
+        elif cells in out or r["code"] in codes:
             problems.append(f"code_keys.tsv line {line}: {r['code']} or its unit {cells[2]} is named twice")
         else:
-            out[cells] = r["code"]
+            out[cells] = (r["kind"], r["code"])
+            codes.add(r["code"])
     if problems:
         raise JudgementTableError("; ".join(problems))
     return out
+
+
+def provisional_units(notes: Path | None = None) -> dict[tuple[str, str, str], str]:
+    """``(country, dataset, the dataset's unit) -> code``: the provisional codes of `code_keys.tsv` whose row names
+    the unit the code is for, as a tier's codes the ISO 3166-2 register does not hold must (`_named_units`)."""
+    return {cells: code for cells, (kind, code) in _named_units(notes).items() if kind == "provisional"}
+
+
+def ruled_units(notes: Path | None = None) -> dict[tuple[str, str, str], str]:
+    """``(country, dataset, the dataset's unit) -> code``: the codes the ISO 3166-2 register holds that a person ruled
+    are a unit's, where one route alone gives the unit its code (`code_keys.tsv`, rows `ruled-unit`)."""
+    return {cells: code for cells, (kind, code) in _named_units(notes).items() if kind == "ruled-unit"}
 
 
 def load(notes: Path = NOTES) -> dict[str, object]:
@@ -411,6 +432,10 @@ def _one(table, name, r, put, out, where) -> None:
                 (unit, r["to"], _box(r["box"]), _points(r["points"]), _points(r["kept_points"])),)
         elif name == "GADM_GROUND_DROPPED":
             put(name, unit, (_point(r["point"]), _f(r["reach_m"]), _points(r["points"])), where)
+        elif name == "GADM_PARTS_DROPPED":
+            put(name, unit, (_points(r["points"]), _points(r["kept_points"])), where)
+        elif name == "GADM_ISLANDS_FROM_OVERTURE":
+            put(name, unit, (r["source"], _points(r["points"])), where)
         elif name == "GB_SWAPPED_GEOMETRY":
             lon, lat = _point(r["point"])
             out[name].setdefault(iso3, {})[unit] = (r["to"], lon, lat)
@@ -418,6 +443,15 @@ def _one(table, name, r, put, out, where) -> None:
             out[name].setdefault(iso3, {})[unit] = _points(r["points"])
         elif name == "NE_SWAPPED_GEOMETRY":
             put(name, unit, r["to"], where)
+        elif name == "OVERTURE_COUNTY_CUTS":
+            ds, *rest = r["source"].split(" ")
+            if ds == "ovt" and len(rest) == 1:
+                clip = (ds, None, rest[0])
+            elif ds == "cod" and len(rest) == 2:
+                clip = (ds, int(rest[0]), rest[1])
+            else:
+                raise ValueError(f"source {r['source']!r} is not `ovt <division id>` or `cod <level> <P-code>`")
+            out[name][unit] = out[name].get(unit, ()) + ((iso3, clip, _point(r["point"])),)
     elif table == "text_repairs.tsv":
         if name in ("GADM_COMPLETE_AT_32", "GADM_NON_ADMIN_TYPES"):
             put(name, r["value"], None, where)
@@ -439,6 +473,11 @@ def _one(table, name, r, put, out, where) -> None:
         elif name == "crosswalk.SOURCE_REFUSALS":
             codes = None if r["codes"] == "all" else frozenset(_items(r["codes"]))
             put(name, (r["dataset"], r["country"]), (codes, why), where)
+        elif name == "secondlevel.SHARED_PAIRS":
+            pair = frozenset(_items(r["codes"]))
+            if len(pair) != 2:
+                raise ValueError(f"codes {r['codes']!r} is not two routes")
+            put(name, (r["country"], pair), why, where)
         else:
             put(name, r["code"], why, where)
     elif table == "code_repairs.tsv":

@@ -52,7 +52,10 @@ def test_duration_transcode_and_the_language_anomalies_refuse():
     assert audio.refusal(cand(duration=None)) == "no duration"
     assert audio.refusal(cand(code="NG-AK", spelling="Akwa Ibom", language="English", tie="tied",
                               file="LL-Q1860 (eng)-GideonEkam-Akwa Ibom.wav")) == "language anomaly"
-    assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX"}
+    # MA-SAL's two English fields: a file titled `Sale` says the English word, not Salé (ruled 2026-12-15)
+    assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX", "MA-SAL"}
+    assert {k for k in audio.REFUSED if k[0] == "MA-SAL"} == {
+        ("MA-SAL", f, "LL-Q1860 (eng)-BigDom-Sale.wav") for f in ("placeEng", "capitalEng")}
     # A file refused on one card by a ruling (2026-12-11): on Extremadura's capital and nowhere else, so the half
     # takes the one other recording that counts.
     merida = dict(field="capitalOri", spelling="Mérida", language="Spanish")
@@ -1210,3 +1213,98 @@ def test_catalan_and_galician_type_words_with_their_articles_are_ones_the_card_k
     assert wiktionary.less_type_word("Provincia da Coruña") == ("Coruña", "Provincia da ")
     assert wiktionary.less_type_word("Provincia de La Coruña") == ("La Coruña", "Provincia de ")
     assert wiktionary.less_type_word("Província de Girona") == ("Girona", "Província de ")
+
+
+# --- the second level of Italy, Bangladesh and Morocco (ruled 2026-12-15) --------------------------------------
+
+
+def test_the_second_levels_type_words_are_ones_the_card_keeps():
+    from src import wiktionary
+
+    assert wiktionary.less_type_word("Provincia di Alessandria") == ("Alessandria", "Provincia di ")
+    assert wiktionary.less_type_word("Provincia dell'Aquila") == ("Aquila", "Provincia dell'")
+    assert wiktionary.less_type_word("Provincia della Spezia") == ("Spezia", "Provincia della ")
+    assert wiktionary.less_type_word("Provincia del Sud Sardegna") == ("Sud Sardegna", "Provincia del ")
+    assert wiktionary.less_type_word("Città metropolitana di Bologna") == ("Bologna", "Città metropolitana di ")
+    assert wiktionary.less_type_word("Libero consorzio comunale di Agrigento") == (
+        "Agrigento", "Libero consorzio comunale di ")
+    assert wiktionary.less_type_word("Provincia de Burgos") == ("Burgos", "Provincia de ")      # Spain's, as it was
+    # a hill district loses both words, an ordinary one its one
+    assert wiktionary.less_type_word("বান্দরবান পার্বত্য জেলা") == ("বান্দরবান", " পার্বত্য জেলা")
+    assert wiktionary.less_type_word("সিলেট জেলা") == ("সিলেট", " জেলা")
+    assert wiktionary.less_type_word("عمالة فاس") == ("فاس", "عمالة ")
+    assert wiktionary.less_type_word("ⵜⴰⵙⴳⴰ ⵏ ⵓⵣⵉⵍⴰⵍ") == ("ⵓⵣⵉⵍⴰⵍ", "ⵜⴰⵙⴳⴰ ⵏ ")
+    assert wiktionary.less_type_word("ⵜⴰⵎⵏⴱⴰⴹⵜ ⵏ ⴼⴰⵙ") == ("ⴼⴰⵙ", "ⵜⴰⵎⵏⴱⴰⴹⵜ ⵏ ")
+    assert wiktionary.less_type_word("Provincia di") == ("", "")
+    assert not {"Provincia di ", " জেলা", "عمالة "} & audio.ENGLISH_TYPE_WORDS
+
+
+def test_lingua_libres_bengali_series_serves_bengali_halves():
+    assert audio.prefixes_for("bn") == ["LL-Q9610 (ben)-"]
+    assert audio.title_language("LL-Q9610 (ben)-Tahmid-সিলেট.wav") == "bn"
+
+
+def test_standard_moroccan_amazigh_is_searched_in_its_own_language():
+    from src import wikipedia
+
+    assert wikipedia.wikis_for_language("Standard Moroccan Amazigh", "MAR") == ("zgh",)
+    assert audio.prefixes_for("zgh") == ["LL-Q7598268 (zgh)-"]
+
+
+def test_a_batch_of_titles_stays_short_enough_for_commons_to_answer():
+    from urllib.parse import urlencode
+
+    tifinagh = [f"Zgh-ⵜⴰⵙⴳⴰ ⵏ ⵜⴰⵔⵓⴷⴰⵏⵜ{n}.ogg" for n in range(50)]      # 50 such were a `414 URI Too Long`
+    cut = audio.batches(tifinagh, "File:")
+    assert [t for b in cut for t in b] == tifinagh and len(cut) > 1
+    assert all(len(urlencode({"titles": "|".join("File:" + t for t in b)})) <= audio.TITLES_BYTES for b in cut)
+    # Latin titles are batched by count alone, as before
+    latin = [f"It-Agrigento{n}.ogg" for n in range(120)]
+    assert [len(b) for b in audio.batches(latin, "File:")] == [50, 50, 20]
+    assert audio.batches([]) == []
+
+
+def test_the_title_probe_asks_commons_in_batches_it_answers(tmp_path):
+    from urllib.parse import urlencode
+
+    from src import audio_eng
+
+    tifinagh = [f"Zgh-ⵜⴰⵙⴳⴰ ⵏ ⵜⴰⵔⵓⴷⴰⵏⵜ{n}.ogg" for n in range(50)]     # one batch by count alone
+    commons = _Commons(files={tifinagh[0]: "A"})
+    infos = audio_eng.videoinfo(_base_cache(tmp_path, commons), tifinagh, log=lambda *a: None)
+    assert set(infos) == set(tifinagh) and not infos[tifinagh[0]]["missing"]
+    assert commons.requests >= 2
+    assert all(len(urlencode({"titles": a["titles"]})) <= audio.TITLES_BYTES for a in commons.asked)
+
+
+def _capital_record(item, label, files, code="IT-FC"):
+    return {"item": item, "codes": [{"code": code, "role": "capital", "rank": "normal", "end": ""}],
+            "labels": {"it": label, "en": label}, "native_names": [{"value": label, "lang": "it", "prop": "P1448"}],
+            "audio": [{"file": f, "lang": "it", "lang_label": "Italian"} for f in files]}
+
+
+def test_a_capital_items_recording_joins_only_the_half_naming_its_city():
+    halves = [audio.Half("IT-FC", "capitalOri", 1, "Forlì", "", ("Italian",), (("it", "Italian"),)),
+              audio.Half("IT-FC", "capitalOri", 2, "Cesena", "", ("Italian",), (("it", "Italian"),))]
+    rows, _notes = audio.wikidata_candidates(halves, [_capital_record("Q13367", "Forlì", ["It-Forli.ogg"]),
+                                                      _capital_record("Q6662", "Cesena", [])])
+    assert [(r["half"], r["file"], r["tie"]) for r in rows] == [("1", "It-Forli.ogg", "tied")]
+    # an item that names neither half (a label spelled otherwise) still joins every half of its language
+    rows, _notes = audio.wikidata_candidates(halves, [_capital_record("Q1", "Forli", ["It-Forli.ogg"])])
+    assert sorted(r["half"] for r in rows) == ["1", "2"]
+
+
+def test_a_one_city_capital_in_two_languages_keeps_its_recording_by_language():
+    halves = [audio.Half("XX", "capitalOri", 1, "Helsinki", "", ("Finnish",), (("fi", "Finnish"),)),
+              audio.Half("XX", "capitalOri", 2, "Helsingfors", "", ("Swedish",), (("sv", "Swedish"),))]
+    record = {"item": "Q1757", "codes": [{"code": "XX", "role": "capital", "rank": "normal", "end": ""}],
+              "labels": {"fi": "Helsinki", "sv": "Helsingfors"}, "native_names": [],
+              "audio": [{"file": "Fi-Helsinki.ogg", "lang": "fi", "lang_label": "Finnish"},
+                        {"file": "Sv-Helsingfors.ogg", "lang": "sv", "lang_label": "Swedish"}]}
+    rows, _notes = audio.wikidata_candidates(halves, [record])
+    assert sorted((r["half"], r["file"]) for r in rows) == [("1", "Fi-Helsinki.ogg"), ("2", "Sv-Helsingfors.ogg")]
+    # an item whose names give one language's spelling only (LU-CL `Klierf / Clervaux`, labelled `Clierf`) still
+    # joins its recording in the other language to that language's half
+    record["labels"] = {"fi": "Helsinki"}
+    rows, _notes = audio.wikidata_candidates(halves, [record])
+    assert sorted((r["half"], r["file"]) for r in rows) == [("1", "Fi-Helsinki.ogg"), ("2", "Sv-Helsingfors.ogg")]

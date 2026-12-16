@@ -88,11 +88,14 @@ def test_every_iso_shaped_code_in_the_master_file_is_one_the_register_holds():
 
 
 def test_a_provisional_code_is_one_the_register_still_lacks():
-    """When ISO publishes, the entry must go - kept as is, or moved to RENAMED if ISO chose another."""
-    from src import iso3166_2
+    """When ISO publishes, the entry must go - kept as is, or moved to RENAMED if ISO chose another. **One code the
+    register holds for another unit**: `IT-SU` is Sud Sardegna there, abolished in 2025, and provisional here for
+    Sulcis Iglesiente (ruled 2026-12-14 by Jens Nordmark (@nordmarj)), the unit its row names."""
+    from src import iso3166_2, judgements
 
-    published = sorted(c for c in iso3166_2.PROVISIONAL if iso3166_2.holds(c))
-    assert not published, f"now in the register, remove from PROVISIONAL: {published}"
+    published = {c for c in iso3166_2.PROVISIONAL if iso3166_2.holds(c)}
+    assert published <= {"IT-SU"}, f"now in the register, remove from PROVISIONAL: {sorted(published - {'IT-SU'})}"
+    assert published <= set(judgements.provisional_units().values())
 
 
 def test_every_code_assigned_to_an_overture_region_is_provisional():

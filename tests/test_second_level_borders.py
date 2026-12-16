@@ -144,9 +144,9 @@ def test_only_a_country_listing_two_gaps_holds_the_divide_in_its_key(monkeypatch
     assert "between" not in secondlevel.gap_stamp("ESP")
 
 
-def test_the_tables_as_they_stand_give_spain_and_bosnia_a_divide():
+def test_the_tables_as_they_stand_give_spain_bosnia_and_the_philippines_a_divide():
     listing = {iso3: len(secondlevel.gaps_of(iso3)) for iso3 in {g.country for g in secondlevel.gaps().values()}}
-    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"BIH", "ESP"}
+    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"BIH", "ESP", "PHL"}
     assert "between" in secondlevel.gap_stamp("ESP") and "between" not in secondlevel.gap_stamp("BEL")
 
 
@@ -452,6 +452,7 @@ def test_the_hook_keeps_the_renderers_paint_and_adds_lines_on_a_second_level_car
     monkeypatch.setattr(engine.Card, "region_borders", lambda self, view, punched, rows: [border])
     card = engine.Card.__new__(engine.Card)
     card.spec = render.DEFAULT_SPEC
+    card.iso3 = "BEL"                                             # Belgium lists no gap that is no card
     # A first-level card, a country card and another country's card: the renderer's own paint, nothing more.
     for code in ("BE-VLG", "BE-BRU", "BEL", "NL-LI"):
         card.code = code

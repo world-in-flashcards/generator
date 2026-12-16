@@ -731,14 +731,30 @@ def widened_detail(store, cfg, code, overlays, main, detail) -> dict | None:
     return {"crs": crs, "extent": list(extent), "mpp": (extent[2] - extent[0]) / max(panel_px, 1.0)}
 
 
+def _claimant_units(store, country: str, area) -> list[tuple[str, object]]:
+    """``[(card, its frame)]``: a claimant's subdivision cards whose ground meets ``area`` - its first level's, then
+    its second level's where it has one (`secondlevel`, `BoundaryStore.second_level_frame`), each tier measured as its
+    own cards draw it - never a claimant-subdivision card."""
+    from . import secondlevel
+    from .boundaries import CLAIMANT_UNITS
+
+    frames = [store.subdivision_frame(country)]
+    if secondlevel.of_country(country):
+        frames.append(store.second_level_frame(country))
+    return [(code, frame) for frame in frames for code in frame.index[frame.geometry.intersects(area)]
+            if str(code) not in CLAIMANT_UNITS]
+
+
 def measure_units(store) -> list[tuple[str, str, str]]:
     """``[(key, card, #note)]``: every claimant's subdivision that is a claiming unit of a drawn area by
     the rule beside `UNIT_MIN_AREA_SHARE` - its drawn ground overlapping the area its state claims and does
-    not hold. Joined on codes: the area's claimants are card codes, their subdivisions their own frames.
-    A claimant-subdivision card (`boundaries.CLAIMANT_UNITS`) is never one: it draws its own ground."""
+    not hold. Joined on codes: the area's claimants are card codes, their subdivisions their own frames, the
+    second level's cards among them (`_claimant_units`): a second-level card is hatched as a claiming unit by the
+    same rule as a first-level one. A claimant-subdivision card (`boundaries.CLAIMANT_UNITS`) is never one: it draws
+    its own ground."""
     import geopandas as gpd
 
-    from .boundaries import CLAIMANT_UNITS
+    from . import secondlevel
     from .codes import Level, RegionCode
 
     def km2(geometry) -> float:
@@ -755,10 +771,7 @@ def measure_units(store) -> list[tuple[str, str, str]]:
         for country in codes(row["claimed_by"]):
             if country not in countries or country in store.no_subdivisions:
                 continue
-            frame = store.subdivision_frame(country)
-            for code in frame.index[frame.geometry.intersects(area)]:
-                if str(code) in CLAIMANT_UNITS:
-                    continue
+            for code, frame in _claimant_units(store, country, area):
                 unit = RegionCode(value=str(code), level=Level.ADM1, country=country)
                 ground = make_valid(store.drawn_geometry(unit, frame.loc[code].geometry))
                 overlap = make_valid(ground.intersection(area))
@@ -767,7 +780,10 @@ def measure_units(store) -> list[tuple[str, str, str]]:
                 o, u = km2(overlap), km2(ground)
                 if o < UNIT_MIN_KM2 or (o < UNIT_MIN_AREA_SHARE * area_km2 and o < UNIT_MIN_UNIT_SHARE * u):
                     continue
-                note = (f"{row['name']}: {store.drawn_by(unit)} draws {o:,.1f} km2 of it inside the unit "
+                drawer = store.drawn_by(unit)
+                if drawer == secondlevel.SOURCE:
+                    drawer = f"{secondlevel.units()[str(code)].dataset} (the second level)"
+                note = (f"{row['name']}: {drawer} draws {o:,.1f} km2 of it inside the unit "
                         f"({o / area_km2:.0%} of the area, {o / u:.0%} of the unit); {country} claims it and "
                         f"does not hold it, so the unit is a claiming unit by geometry (approved "
                         f"2026-10-08 by Jens Nordmark (@nordmarj)), measured {time.strftime('%Y-%m-%d')}")

@@ -184,6 +184,7 @@ LANGUAGE_WIKIS: dict[str, tuple[str, ...]] = {
     "tibetan": ("bo",), "cook islands māori": ("rar",), "cook islands maori": ("rar",),
     "comorian": ("zdj",), "cape verdean creole": ("kea",), "boa vista creole": ("kea",),
     "santiago creole": ("kea",), "tamazight": ("zgh",), "standard moroccan tamazight": ("zgh",),
+    "standard moroccan amazigh": ("zgh",),
     "standard algerian berber": ("kab",),                   # Kabyle, the Algerian Berber with an edition
     "asturian": ("ast",), "fijian": ("fj",), "fiji hindi": ("hif",), "occitan": ("oc",),
     "breton": ("br",), "corsican": ("co",), "faroese": ("fo",), "scots": ("sco",),

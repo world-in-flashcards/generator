@@ -73,7 +73,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 from urllib.robotparser import RobotFileParser
 
 from . import media, safewrite
@@ -146,6 +146,11 @@ API = "https://commons.wikimedia.org/w/api.php"
 PAUSE_SECONDS = 1.0
 BATCH = 50
 MAXLAG = "5"
+# A request's titles go in its URL, and Commons refuses one too long (`414 URI Too Long`, measured 2026-12-15 on 50
+# probe titles in Tifinagh, 7,684 bytes escaped, a letter nine bytes): a batch ends early where its `titles`, escaped,
+# would pass this, below the longest batch answered before then (7,419 bytes) and no shorter than any batch the
+# caches hold under its own key (7,000), so a rerun from the caches asks the same batches.
+TITLES_BYTES = 7000
 # Wikimedia's other published api.php endpoints (a Wiktionary's, Wikidata's), used under the same etiquette as
 # Commons' by the ruling of 2026-11-01 by Jens Nordmark (@nordmarj): robots.txt's `Disallow: /w/` binds page
 # fetches only.
@@ -587,13 +592,28 @@ class Http:
         raise RuntimeError(f"{url}: still lagged after 8 tries")
 
 
+def batches(titles: list[str], prefix: str = "") -> list[list[str]]:
+    """``titles`` in order, in lists of at most :data:`BATCH` whose `titles=` parameter, each title after
+    ``prefix`` and escaped as the URL carries it, is no longer than :data:`TITLES_BYTES`."""
+    out: list[list[str]] = []
+    size = 0
+    for title in titles:
+        n = len(quote_plus(prefix + title))
+        if out and len(out[-1]) < BATCH and size + 3 + n <= TITLES_BYTES:      # `|` escaped is three bytes
+            out[-1].append(title)
+            size += 3 + n
+        else:
+            out.append([title])
+            size = len("titles=") + n
+    return out
+
+
 def videoinfo(files: list[str], http: Http, cache_path: Path) -> dict[str, dict]:
     """file -> ``{"mp3": url, "licence", "author", "title"}`` from the API's `videoinfo` derivatives, cached in
     ``cache_path`` so a rerun asks only for files it has not seen."""
     cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
     todo = sorted(f for f in set(files) if f not in cache)
-    for i in range(0, len(todo), BATCH):
-        batch = todo[i:i + BATCH]
+    for batch in batches(todo, "File:"):
         data = http.get(API, params={
             "action": "query", "format": "json", "formatversion": "2", "redirects": "1", "maxlag": MAXLAG,
             "prop": "videoinfo", "viprop": "url|derivatives|extmetadata",
@@ -1098,8 +1118,8 @@ def entry_files(cache, wiki: str, titles: list[str]) -> dict[tuple[str, str], li
     for batch in dict.fromkeys(latest.values()):
         ask(list(batch), keep={nfc(t) for t in batch if latest.get(t) == batch})
     todo = [t for t in titles if t not in latest]
-    for i in range(0, len(todo), BATCH):
-        ask(todo[i:i + BATCH])
+    for batch in batches(todo):
+        ask(batch)
     return {k: v for k, v in out.items() if v}
 
 
@@ -1222,9 +1242,9 @@ def entry_wikitext(cache, titles: list[str], wiki: str = "en") -> dict[str, str]
     """exact title -> its entry's wikitext, redirects followed as :func:`entry_files` follows them."""
     api = f"https://{wiki}.wiktionary.org/w/api.php"
     out: dict[str, str] = {}
-    for i in range(0, len(titles), BATCH):
+    for batch in batches(titles):
         params = {"format": "json", "formatversion": "2", "action": "query", "prop": "revisions",
-                  "rvprop": "content", "rvslots": "main", "titles": "|".join(titles[i:i + BATCH]), "redirects": "1"}
+                  "rvprop": "content", "rvslots": "main", "titles": "|".join(batch), "redirects": "1"}
         data = cache.get(api, params)
         q = data.get("query") or {}
         back: dict[str, list[str]] = collections.defaultdict(list)
@@ -1372,7 +1392,8 @@ MEASURE_COLUMNS = ("code", "field", "half", "spelling", "language", "source", "f
                    "mp3_transcode", "match", "tie")
 LL_BODY = re.compile(r"^LL-Q\d+(?: \([a-z]{3}\))?-(?P<body>.+)\.\w+$")
 # Lingua Libre's file prefixes, `LL-Q<the language's Wikidata item> (<its ISO 639-3 code>)-`: those the measurement
-# of 2026-11-01 listed, and Catalan's and Basque's. A prefix serves the language its tag names (:func:`title_language`).
+# of 2026-11-01 listed, Catalan's and Basque's, and Bengali's (ruled 2026-12-15). A prefix serves the language its
+# tag names (:func:`title_language`).
 LINGUA_LIBRE_PREFIXES = (
     "LL-Q11059 (san)-", "LL-Q1321 (spa)-", "LL-Q13216 (zha)-", "LL-Q13263 (uig)-", "LL-Q13275 (som)-",
     "LL-Q13343 (mdf)-", "LL-Q13389 (bak)-", "LL-Q13955 (ara)-", "LL-Q1412 (fin)-", "LL-Q14196 (afr)-",
@@ -1398,6 +1419,7 @@ LINGUA_LIBRE_PREFIXES = (
     "LL-Q9211 (lao)-", "LL-Q9217 (tha)-", "LL-Q9228 (mya)-", "LL-Q9237 (msa)-", "LL-Q9240 (ind)-", "LL-Q9246 (mon)-",
     "LL-Q9252 (kaz)-", "LL-Q9255 (kir)-", "LL-Q9260 (tgk)-", "LL-Q9264 (uzb)-", "LL-Q9267 (tuk)-", "LL-Q9288 (heb)-",
     "LL-Q9292 (aze)-", "LL-Q9296 (mkd)-", "LL-Q9299 (srp)-", "LL-Q9301 (hbs)-", "LL-Q9307 (glg)-", "LL-Q9314 (gla)-",
+    "LL-Q9610 (ben)-",
 )
 # A variety with no ISO 639-3 code has a series whose prefix carries none (`LL-Q32641-Josep25535-València.wav`):
 # prefix -> (the edition of its language, the one language name of the `language` column it is in). Such a series is
@@ -1529,6 +1551,18 @@ def wikidata_candidates(halves: list[Half], records) -> tuple[list[dict[str, str
     def language(h: Half, entry: dict) -> str | None:
         return next((name for name in h.languages if pronunciation.entry_matches_language(entry, [name])), None)
 
+    def said_by(record: dict, a: dict, mine: list[Half], field: str) -> list[tuple[Half, str]]:
+        """``(half, language)`` for each half an item's own recording ``a`` may say: those in its language. A
+        capital of several halves in one language is two cities (`Forlì / Cesena`), each with its own item, and the
+        recording joins only the half the item names, by a label or a native name spelled as the half (ruled
+        2026-12-15); every one of them where it names none."""
+        said = [(h, lang) for h in mine if (lang := language(h, a))]
+        if field != "capitalOri" or len(said) < 2:
+            return said
+        names = ({nfc(v) for v in (record.get("labels") or {}).values()}
+                 | {nfc(n.get("value", "")) for n in record.get("native_names", [])})
+        return [(h, lang) for h, lang in said if h.spelling in names] or said
+
     def add(h: Half, lang: str, spelling: str, match: str, source: str, file: str) -> None:
         file = commons_title(file)
         tag = title_language(file)
@@ -1554,10 +1588,8 @@ def wikidata_candidates(halves: list[Half], records) -> tuple[list[dict[str, str
                 if not ((a.get("lang") or "").strip("?| ") or (a.get("lang_label") or "").strip("?| ")):
                     notes.append(f"{where}: {a['file']} has no language on its statement, not counted as a tie")
                     continue
-                for h in mine:
-                    lang = language(h, a)
-                    if lang:
-                        add(h, lang, h.spelling, "exact", "wikidata-P443-item", a["file"])
+                for h, lang in said_by(record, a, mine, key[1]):
+                    add(h, lang, h.spelling, "exact", "wikidata-P443-item", a["file"])
             for name in record.get("native_names", []):
                 for file in (name.get("qualifiers") or {}).get("P443") or []:
                     for h in mine:

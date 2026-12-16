@@ -205,21 +205,17 @@ class Engine(_engine.Engine):
         return self.today().added_lake(name)
 
     def gap_units(self, iso3: str) -> dict:
-        """``first-level card -> its dataset unit, or its units as one`` (longitude and latitude) for the gaps `second_level_gaps.tsv`
-        lists for a country, from today's store: the ground between two of them is where their border is drawn
-        (`Card.gap_divides`). Read once a process, and only for a country that lists two gaps or more."""
+        """``gap's key -> its dataset unit, or its units as one`` (longitude and latitude) for the gaps
+        `second_level_gaps.tsv` lists for a country, from today's store (`secondlevel.gap_ground`; the key is the
+        first-level card, or for ground that is no card its dataset and unit): the ground between two of them is where
+        their border is drawn (`Card.gap_divides`). Read once a process, and only for a country that lists two gaps or
+        more. **Raises LookupError** where a gap's unit is held by no dataset it names."""
         from . import secondlevel
 
         cache = self.__dict__.setdefault("_gap_units", {})
         if iso3 not in cache:
-            out = {}
-            for gap in secondlevel.gaps_of(iso3):
-                if (gap.dataset, gap.level) != ("gadm", 2):
-                    raise LookupError(f"{gap.card}: {secondlevel.GAPS_TABLE} names a unit of {gap.dataset} level "
-                                      f"{gap.level}; only GADM's second level is read for the border between two gaps")
-                ground = [self.today().adm2(iso3).loc[unit].geometry for unit in gap.units]
-                out[gap.card] = ground[0] if len(ground) == 1 else shapely.union_all(ground)
-            cache[iso3] = out
+            cache[iso3] = {gap.key: secondlevel.gap_ground(self.today(), iso3, gap)
+                           for gap in secondlevel.gaps_of(iso3)}
         return cache[iso3]
 
     def claimed_ground(self, card) -> dict:
@@ -331,8 +327,10 @@ class Card(_engine.Card):
         wherever the sea is.** The renderer drops a wide piece of a gap that touches the sea, as a coarser
         coastline's crescent that is really water; a listed gap is ground - Asturias, Cantabria, Murcia and the
         Balearic Islands on Spain's provinces - and is the grey gap the tier's maps show (ruled 2026-12-08 by Jens
-        Nordmark (@nordmarj): ground no second-level unit holds is a grey gap on their maps). Every other part of the
-        gap, and every other card, is decided by the renderer as before."""
+        Nordmark (@nordmarj): ground no second-level unit holds is a grey gap on their maps). So is a listed part that
+        is no card (`secondlevel.NO_CARD`: the Philippines' independent cities, 16 of them on the coast; ruled
+        2026-12-15 by Jens Nordmark (@nordmarj)). Every other part of the gap, and every other card, is decided by the
+        renderer as before."""
         from . import secondlevel
 
         keep = set(super().gap_keep(view, rows))
@@ -362,6 +360,10 @@ class Card(_engine.Card):
         if lines:
             draw_lines(ax, lines, self.spec.sibling_edge, secondlevel.REGION_BORDER_LINEWIDTH,
                        render._context_alpha(render.SIBLINGS, self.spec), z + REGION_BORDER_Z)
+        ordinary = self.no_card_divides(view)
+        if ordinary:
+            draw_lines(ax, ordinary, self.spec.sibling_edge, self.spec.sibling_linewidth,
+                       render._context_alpha(render.SIBLINGS, self.spec), z + REGION_BORDER_Z)
 
     def region_borders(self, view, punched, rows) -> list:
         """The first-level borders a second-level card's canvas draws heavier (`secondlevel.region_border_lines`), from
@@ -388,7 +390,7 @@ class Card(_engine.Card):
             own = self.target_drawn(view)
             own = self.punch(own, np.zeros(len(own), dtype=np.int64), self.water(view)["band"])
             groups.setdefault(units[self.code].parent, []).extend(own)
-        listed = self.listed_gap_rows()
+        listed = self.card_gap_rows()
         gaps = []
         if listed:
             polys, gap_rows = self.gap_polys(view)
@@ -405,20 +407,58 @@ class Card(_engine.Card):
 
         from . import secondlevel
 
-        if len(secondlevel.gaps_of(self.iso3)) < 2:
+        listed = secondlevel.gaps_of(self.iso3)
+        if len(listed) < 2:
             return []
-        units = self.eng.gap_units(self.iso3)
-        cards = sorted(units)
-        projected = P.project_geoms([P.heal(units[card])[0] for card in cards], view.crs)
+        cards = [gap.key for gap in listed if gap.is_card]
+        if not cards:
+            return []
+        projected = self._gap_units_projected(view)
         return secondlevel.gap_divide_lines(
-            {card: shapely.make_valid(geom) for card, geom in zip(cards, projected)},
+            {card: projected[card] for card in cards},
+            secondlevel.REGION_BORDER_TOLERANCE_PX * view.mpp, secondlevel.REGION_BORDER_MIN_PX * view.mpp,
+            secondlevel.GAP_DIVIDE_SIMPLIFY_PX * view.mpp,
+            other=[projected[gap.key] for gap in listed if not gap.is_card])
+
+    def no_card_divides(self, view) -> list:
+        """The borders between two listed gaps that are no card and touch (Cebu City and Mandaue), on this canvas,
+        drawn at the tier's own weight (ruled 2026-12-15 by Jens Nordmark (@nordmarj): "Grey, ordinary border";
+        `secondlevel.gap_divide_lines`); none, and nothing read, for a country that lists fewer than two."""
+        from . import secondlevel
+
+        others = [gap.key for gap in secondlevel.gaps_of(self.iso3) if not gap.is_card]
+        if len(others) < 2:
+            return []
+        projected = self._gap_units_projected(view)
+        return secondlevel.gap_divide_lines(
+            {key: projected[key] for key in others},
             secondlevel.REGION_BORDER_TOLERANCE_PX * view.mpp, secondlevel.REGION_BORDER_MIN_PX * view.mpp,
             secondlevel.GAP_DIVIDE_SIMPLIFY_PX * view.mpp)
 
+    def _gap_units_projected(self, view) -> dict:
+        """The listed gaps' ground (`Engine.gap_units`) projected as the canvas is, by key. Ground that is no card is
+        first cut to the tier's gap as it is drawn (`gap_full`): its dataset may draw it out into the sea (an Overture
+        locality), and only the gap's ground is grey on the map."""
+        from . import secondlevel
+
+        units = self.eng.gap_units(self.iso3)
+        keys = sorted(units)
+        no_card = {gap.key for gap in secondlevel.gaps_of(self.iso3) if not gap.is_card}
+        ground = None
+        if no_card:
+            ground = shapely.make_valid(shapely.union_all(list(self.sc.gap_full)))
+        lonlat = [shapely.make_valid(units[key]).intersection(ground) if key in no_card else units[key]
+                  for key in keys]
+        projected = P.project_geoms([P.heal(geom)[0] for geom in lonlat], view.crs)
+        return {key: shapely.make_valid(geom) for key, geom in zip(keys, projected)}
+
     def listed_gap_rows(self) -> frozenset:
-        """The rows of the tier's gap that are first-level cards: the parts holding a point `second_level_gaps.tsv`
+        """The rows of the tier's gap that are listed - first-level cards, and ground that is no card
+        (`secondlevel.NO_CARD`; `card_gap_rows` tells the cards'): the parts holding a point `second_level_gaps.tsv`
         lists for the card's country (`secondlevel.gap_parts_listed`), found on the gap at full detail, so no canvas's
-        simplification decides it; none, and no ground read, for a country the table lists no gap of. **Refuses** a
+        simplification decides it; none, and no ground read, for a country the table lists no gap of. Ground that is no
+        card may fall in several parts: every part whose representative point it covers is listed too
+        (`secondlevel.gap_parts_within`, its ground from `Engine.gap_units`). **Refuses** a
         listed point that no part of the gap holds: the table no longer matches the tier's ground, and its border would
         silently go undrawn."""
         from . import secondlevel
@@ -426,13 +466,36 @@ class Card(_engine.Card):
         if getattr(self, "_listed_gap_rows", None) is None:
             listed = secondlevel.gaps_of(self.iso3)
             found = secondlevel.gap_parts_listed(self.sc.gap_full, [gap.point for gap in listed]) if listed else []
-            lost = [gap.card for gap, part in zip(listed, found) if part is None]
+            lost = [gap.key for gap, part in zip(listed, found) if part is None]
             if lost:
                 raise LookupError(f"{self.code}: {secondlevel.GAPS_TABLE} no longer matches {self.iso3}'s second "
                                   f"level: no part of its gap holds the point of {', '.join(lost)} (measure the "
                                   f"tier again: python -m src.secondlevel --measure {self.iso3})")
-            self._listed_gap_rows = frozenset(found)
+            within = set()
+            if any(not gap.is_card for gap in listed):
+                units = self.eng.gap_units(self.iso3)
+                for gap in listed:
+                    if not gap.is_card:
+                        within |= secondlevel.gap_parts_within(self.sc.gap_full, shapely.make_valid(units[gap.key]))
+            self._card_gap_rows = frozenset(part for gap, part in zip(listed, found) if gap.is_card)
+            self._listed_gap_rows = frozenset(found) | frozenset(within - self._card_gap_rows)
         return self._listed_gap_rows
+
+    def card_gap_rows(self) -> frozenset:
+        """The rows of the tier's gap that are first-level cards, whose edge is heavy (`region_borders`): the parts
+        `listed_gap_rows` finds for a card's row. A part that holds only ground that is no card (`secondlevel.NO_CARD`)
+        is kept as a card's is, with the ordinary edge (ruled 2026-12-15 by Jens Nordmark (@nordmarj)); a part that
+        holds both a card's point and such ground is the card's."""
+        from . import secondlevel
+
+        listed = self.listed_gap_rows()
+        if getattr(self, "_card_gap_rows", None) is None:
+            gaps = secondlevel.gaps_of(self.iso3) if listed else []
+            cards = [gap for gap in gaps if gap.is_card]
+            self._card_gap_rows = listed if len(cards) == len(gaps) else frozenset(
+                part for part in secondlevel.gap_parts_listed(self.sc.gap_full, [gap.point for gap in cards])
+                if part is not None)
+        return self._card_gap_rows
 
 
 # --- one per process ----------------------------------------------------------------------------------------

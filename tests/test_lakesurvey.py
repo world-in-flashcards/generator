@@ -203,5 +203,6 @@ def test_the_rule_rows_are_what_the_survey_gives():
         ids = re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", row["evidence"])
         committed.add(key_of.get(ids[0], ids[0]))
     assert committed <= chosen
-    # A lake the rule chooses may be missing only where no point lies in its polygons alone.
-    assert len(chosen - committed) <= 5
+    # A lake the rule chooses may be missing only where no point lies in its polygons alone: six lakes, each inside
+    # another water polygon (Obersee, Lake Cohoha, Seno Moyano, the Golfe de Coudrée, Mohamed V Dam and one unnamed).
+    assert len(chosen - committed) <= 6

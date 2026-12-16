@@ -36,8 +36,10 @@ of one parent, and `--items-only` leaves the code cells empty where a tier's key
 and codes, never on a name. `--pull-codes` fills the empty code cells from the items' `P300`, under the same
 conditions, and lists every code the table has that Wikidata gives otherwise; `--pull-units` adds the units of
 one Wikidata class that the table lacks. Both ask Wikidata's query service, one query at a time, keep each
-answer as received, and write nothing without `--apply`. A row is only ever added, and only an empty cell is
-filled.
+answer as received, and write nothing without `--apply`. **Every run keeps its answers under names of its own**
+(`run_stem`: the date, the run's number and the batch, `codes-2026-12-15-r002-001.json`), and an answer kept is
+never overwritten, so a later run the same day leaves the earlier one's on disk. A row is only ever added, and only
+an empty cell is filled.
 """
 from __future__ import annotations
 
@@ -454,13 +456,24 @@ def _ask(query: str, http=None, sparql=None) -> list[dict]:
     return ask(http if http is not None or sparql is not None else wikipedia._session(), query)
 
 
+def run_stem(dest: Path | None, stem: str) -> str:
+    """``stem`` with the number of a new run: one past the highest run whose answers are kept under it in ``dest``
+    (``codes-2026-12-15-r002``), so that a run never takes another's file name. ``stem`` itself where nothing is kept."""
+    if dest is None:
+        return stem
+    taken = [int(m.group(1)) for path in Path(dest).glob(f"{stem}-r*.json")
+             if (m := re.match(rf"^{re.escape(stem)}-r(\d+)(?:-|$)", path.stem))]
+    return f"{stem}-r{max(taken, default=0) + 1:03d}"
+
+
 def _keep(dest: Path | None, name: str, query: str, bindings: list[dict], today: str) -> None:
+    """Keeps one answer as received under ``name``. **Never overwrites**: an answer kept under that name already
+    raises FileExistsError, and each run names its answers by `run_stem`."""
     if dest is None:
         return
     Path(dest).mkdir(parents=True, exist_ok=True)
-    (Path(dest) / f"{name}.json").write_text(
-        json.dumps({"asked": today, "query": query, "bindings": bindings}, ensure_ascii=False, indent=1),
-        encoding="utf-8", newline="\n")
+    with (Path(dest) / f"{name}.json").open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps({"asked": today, "query": query, "bindings": bindings}, ensure_ascii=False, indent=1))
 
 
 def pull_codes(table: Sequence[Unit], only: Iterable[str] | None = None, http=None, sparql=None,
@@ -478,10 +491,11 @@ def pull_codes(table: Sequence[Unit], only: Iterable[str] | None = None, http=No
     chosen = [u for u in select(table, only) if u.item]
     asked = [u for u in chosen if not u.code]
     found: dict[str, set[str]] = {}
+    run = run_stem(dest, f"codes-{today}")
     for start in range(0, len(chosen), SPARQL_BATCH):
         query = CODES_QUERY % " ".join(f"wd:{u.item}" for u in chosen[start:start + SPARQL_BATCH])
         bindings = _ask(query, http, sparql)
-        _keep(dest, f"codes-{today}-{start // SPARQL_BATCH + 1:03d}", query, bindings, today)
+        _keep(dest, f"{run}-{start // SPARQL_BATCH + 1:03d}", query, bindings, today)
         for b in bindings:
             found.setdefault(b["item"]["value"].rsplit("/", 1)[-1], set()).add(b["code"]["value"].strip().upper())
         (sleep or time.sleep)(PAUSE_SECONDS)
@@ -532,7 +546,7 @@ def pull_units(iso3: str, cls: str, country_item: str, note: str = "", http=None
     cards = card_codes() if cards is None else cards
     query = (UNITS_LIKE_QUERY if like else UNITS_QUERY) % {"cls": cls, "country": country_item}
     bindings = _ask(query, http, sparql)
-    _keep(dest, f"units-{iso3}-{'like-' if like else ''}{cls}-{today}", query, bindings, today)
+    _keep(dest, run_stem(dest, f"units-{iso3}-{'like-' if like else ''}{cls}-{today}"), query, bindings, today)
     rows: dict[str, dict] = {}
     for b in bindings:
         row = rows.setdefault(b["item"]["value"].rsplit("/", 1)[-1], {"label": "", "codes": set()})
