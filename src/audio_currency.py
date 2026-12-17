@@ -94,7 +94,11 @@ def attach(note, table: dict, directory: Path, sources: dict[str, dict[str, str]
     directory = Path(directory)
     paths, problems, stale, missing, credits, tags, played = [], [], [], [], [], [], set()
     line = []                              # the answer line: each currency, then its button where it has one
-    for match in unitcodes.CURRENCY_RE.finditer(note.fields.get(TABLE_FIELD, "")):
+    for part in note.fields.get(TABLE_FIELD, "").split(unitcodes.SEPARATOR):
+        match = unitcodes.CURRENCY_RE.fullmatch(part.strip())
+        if match is None:                  # a currency with no code (ruled 2026-12-17) keeps its place, unplayed
+            line.append(part.strip())
+            continue
         code, name = match["code"], match["name"].strip()
         line.append(f"{name} ({code})")
         row = table.get(code)

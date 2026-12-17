@@ -292,12 +292,22 @@ def _committed() -> tuple[list[str], list[dict[str, str]]]:
     return header, [dict(zip(header, r + [""] * (len(header) - len(r)))) for r in rows if r and r[0].strip()]
 
 
+def test_a_currency_without_a_code_passes_only_on_the_card_it_was_ruled_for():
+    # Ruled 2026-12-17 by Jens Nordmark (@nordmarj): ISO 4217 assigns the Transnistrian ruble no code.
+    assert ("XTR", "Transnistrian ruble") in unitcodes.CODELESS_CURRENCIES
+    assert unitcodes.value_problems("currency", "Transnistrian ruble", "XTR") == []
+    assert unitcodes.value_problems("currency", "Transnistrian ruble", "MDA") != []
+    assert unitcodes.value_problems("currency", "Transnistrian ruble") != []
+    assert unitcodes.value_problems("currency", "Swedish krona", "SWE") != []
+    assert unitcodes.value_problems("currency", "Transnistrian ruble / Russian ruble (RUB)", "XTR") == []
+
+
 def test_the_master_files_read_cells_have_the_right_shape():
     # Empty in every row on 2026-09-29, when the columns arrived; a reading of the registries' pages fills
     # them, and this is what holds each value it writes to the ruling.
     _, rows = _committed()
     bad = [(row["code"], name, row.get(name, ""), p) for row in rows for name in unitcodes.READ
-           for p in unitcodes.value_problems(name, row.get(name, ""))]
+           for p in unitcodes.value_problems(name, row.get(name, ""), row["code"])]
     assert bad == [], f"cells of the wrong shape: {bad}"
 
 

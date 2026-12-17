@@ -66,6 +66,13 @@ def test_attach_plays_each_recording_once_in_the_cells_order_and_credits_it(tmp_
     ac.attach(bhutan, {"INR": _row("rupee.wav", "rupee")}, tmp_path,
               {"INR-cu1.mp3": {"commons_file": "rupee.wav", "source": "https://c/INR"}})
     assert bhutan.fields["currencyAudio"] == "Indian rupee (INR) [sound:INR-cu1.mp3] / Bhutanese ngultrum (BTN)"
+    # A currency with no code keeps its place on the answer line, with no button (ruled 2026-12-17).
+    mixed = _note("XTR", "Transnistrian ruble / Indian rupee (INR)")
+    ac.attach(mixed, {"INR": _row("rupee.wav", "rupee")}, tmp_path,
+              {"INR-cu1.mp3": {"commons_file": "rupee.wav", "source": "https://c/INR"}})
+    assert mixed.fields["currencyAudio"] == "Transnistrian ruble / Indian rupee (INR) [sound:INR-cu1.mp3]"
+    alone = _note("XTR", "Transnistrian ruble")
+    assert not ac.attach(alone, {}, tmp_path, {}).problems and alone.fields["currencyAudio"] == ""
 
 
 def test_attach_leaves_out_a_stale_row_a_none_and_refuses_an_unattributed_file(tmp_path):

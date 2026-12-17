@@ -560,7 +560,7 @@ def _shape_problems(r: Ruling) -> list[str]:
     elif r.ruling in PROPOSE and r.field in unitcodes.READ:
         # The shape tests/test_unit_codes.py holds every committed cell to, checked here so
         # a value of the wrong shape is refused with the rest of the file rather than committed.
-        out += [f"{r.field}: {p}" for p in unitcodes.value_problems(r.field, r.value)]
+        out += [f"{r.field}: {p}" for p in unitcodes.value_problems(r.field, r.value, r.code)]
     if r.ruling in PROPOSE + (RENDER,) and not r.quote:
         out.append("no quote - a value is written only with the text that supports it")
     if r.ruling == RENDER:

@@ -20,7 +20,7 @@ person ruled, and why some cards have no passing source (`level0_rulings.tsv`); 
 country lists several modules read - no capital, a withheld capital, twin towns, capital affixes and scripts, refused
 recordings, regions coextensive with their capital, the feature-tag lists, the IPA and masking country lists, PCGN's
 romanisation notes, the register's glosses, refused FOTW cites, the detail panels drawing only the polygon parts of
-their water or the line parts of their lake edges (`card_rulings.tsv`); the seed's no-image rulings
+their water or the line parts of their lake edges, the currencies written without an ISO 4217 code (`card_rulings.tsv`); the seed's no-image rulings
 dropped on evidence (`no_image_overturned.tsv`); and the lakes the lake rule gets wrong (`excluded_lakes.tsv`).
 
 One more holds the question maps' measured lists: the maps and cards each question-map rule applies to,
@@ -136,6 +136,7 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                          ("cjk-lettering",): "textmask.CJK_COUNTRIES", ("pcgn-name-is-bgn",): "pcgn.NAME_IS_BGN",
                          ("pcgn-heading-not-bgn",): "pcgn.HEADING_NOT_BGN", ("register-glossed",): "iso3166_2.GLOSSED",
                          ("fotw-cite-refused",): "fotw.WIKI_CITES_REFUSED",
+                         ("currency-without-code",): "unitcodes.CODELESS_CURRENCIES",
                          ("panel-own-water",): "engine.PANEL_OWN_WATER_CARDS",
                          ("panel-lake-edge",): "engine.PANEL_LAKE_EDGE_CARDS"},
     "no_image_overturned.tsv": {(): "noimage.OVERTURNED"},
@@ -521,6 +522,10 @@ def _one(table, name, r, put, out, where) -> None:
             put(name, (code, key), value, where)
         elif name == "fotw.WIKI_CITES_REFUSED":
             put(name, (code, key), why, where)
+        elif name == "unitcodes.CODELESS_CURRENCIES":
+            if key != "currency":
+                raise ValueError(f"{name} {code}: the key is `currency`, not {key!r}")
+            put(name, (code, value), why, where)
         else:
             put(name, code, why, where)
     elif table == "no_image_overturned.tsv":

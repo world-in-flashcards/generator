@@ -84,6 +84,12 @@ CC_TLD_RE = re.compile(r"\.[a-z]{2}")
 CALLING_CODE_RE = re.compile(r"\+[1-9][0-9]{0,2}(?: [0-9]{1,4})*")
 # A name, then an ISO 4217-shaped code: three capital letters in brackets.
 CURRENCY_RE = re.compile(r"(?P<name>[^()/]*[^()/\s]) \((?P<code>[A-Z]{3})\)")
+# A currency ISO 4217 assigns no code is written by its English Wikipedia article title alone, on the card a person
+# ruled it for (ruled 2026-12-17 by Jens Nordmark (@nordmarj)): (card code, name) -> why. A name with no code is
+# refused anywhere else, so a reading that forgets a code is still caught. It has no origin or recording, both of
+# which are keyed on the code.
+# The rows: assets/notes/card_rulings.tsv, rows `currency-without-code`.
+CODELESS_CURRENCIES: dict[tuple[str, str], str] = _judgements.loaded()['unitcodes.CODELESS_CURRENCIES']
 
 SHAPES = {CC_TLD: CC_TLD_RE, CALLING_CODE: CALLING_CODE_RE, CURRENCY: CURRENCY_RE}
 EXAMPLES = {CC_TLD: "`.se`", CALLING_CODE: "`+46` or `+599 7`", CURRENCY: "`Swedish krona (SEK)`"}
@@ -230,8 +236,9 @@ def _latin(text: str) -> bool:
                for ch in text)
 
 
-def value_problems(field: str, value: str) -> list[str]:
-    """Every way ``value`` breaks ``field``'s shape; empty and `-` are always fine."""
+def value_problems(field: str, value: str, code: str = "") -> list[str]:
+    """Every way ``value`` breaks ``field``'s shape; empty and `-` are always fine. ``code`` is the card's: a
+    currency with no code is fine only on the card it was ruled for (:data:`CODELESS_CURRENCIES`)."""
     if field not in SHAPES:
         raise ValueError(f"{field!r} is not one of {', '.join(READ)}")
     value = value or ""
@@ -245,7 +252,10 @@ def value_problems(field: str, value: str) -> list[str]:
         problems.append(f"values must be separated by exactly {SEPARATOR!r}")
     for part in parts:
         match = SHAPES[field].fullmatch(part)
-        if not match:
+        if not match and field == CURRENCY and (code, part) in CODELESS_CURRENCIES:
+            if not _latin(part):
+                problems.append(f"{part!r}: the currency's name is written in English")
+        elif not match:
             problems.append(f"{part!r} is not of the shape {EXAMPLES[field]}")
         elif field == CURRENCY and not _latin(match.group("name")):
             problems.append(f"{part!r}: the currency's name is written in English")
