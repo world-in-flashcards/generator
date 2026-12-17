@@ -341,7 +341,7 @@ requires-dist = [
     { name = "pypdf", specifier = ">=7.4.1" },
     { name = "requests", specifier = ">=2.34.2" },
     { name = "resvg-py", specifier = ">=0.1.5" },
-    { name = "wif-deck-writer", git = "https://github.com/world-in-flashcards/deck-writer?tag=v0.6.0" },
+    { name = "wif-deck-writer", git = "https://github.com/world-in-flashcards/deck-writer?tag=v0.7.0" },
     { name = "wif-map-renderer", git = "https://github.com/world-in-flashcards/map-renderer?tag=v0.3.0" },
 ]
 
@@ -1023,8 +1023,8 @@ wheels = [
 
 [[package]]
 name = "wif-deck-writer"
-version = "0.6.0"
-source = { git = "https://github.com/world-in-flashcards/deck-writer?tag=v0.6.0#dbe2a2dca04fa359cd8706af2405b0a4c0820f03" }
+version = "0.7.0"
+source = { git = "https://github.com/world-in-flashcards/deck-writer?tag=v0.7.0#d96cf83f32970f3ab4f52952eb5276394ac8e8aa" }
 dependencies = [
     { name = "genanki" },
 ]
