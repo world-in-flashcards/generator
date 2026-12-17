@@ -840,6 +840,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.cards:
         if args.canvases:
             record = json.loads(args.canvases.read_text(encoding="utf-8"))
+            if not any(isinstance(v, dict) and "main" in v for v in record.values()):
+                # A render's file record (`build/media/canvases.json`, keyed `<code>-m.svg`) is not this: read as one,
+                # no card would match, and written, the table would be emptied.
+                raise SystemExit(f"{args.canvases} is not a code -> main/detail record "
+                                 "(`lakesurvey --canvases` writes one: reports/lake_canvases.json)")
         else:
             import tempfile
 

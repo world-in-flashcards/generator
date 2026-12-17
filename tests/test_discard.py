@@ -756,6 +756,64 @@ def test_the_staged_file_a_person_chose_for_the_slot_stays_and_is_not_rejected(r
     assert row["filename"] == "Flag of Gyeonggi Province.svg"
 
 
+def stage_replacement(directory: Path, name: str, source: str) -> None:
+    """A replacement staged in a later layer: its row names its own source, not the ruled file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_bytes(b"replacement")
+    with io.open(directory / "sources.tsv", "w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+        writer.writerow(SOURCES)
+        writer.writerow([name, source, "a licence", "a credit", "web:0123456789abcdef", ""])
+
+
+def test_a_staged_replacement_in_another_layer_survives_a_checked_reject(repo):
+    # 2026-12-17, Treinta y Tres: `--reject --checked` took FOTW's drawing waiting in fotw_images
+    # along with the two copies of the rejected flag. A reject removes only the rejected files
+    # (ruled 2026-12-17 by Jens Nordmark (@nordmarj)).
+    _, checked, staging, notes = repo
+    fotw, government = datasets.path("fotw_images"), datasets.path("government")
+    stage_replacement(fotw, "KR-41-f1.gif", "https://www.crwflags.com/fotw/images/k/kr-41.gif")
+    stage_replacement(government, "KR-41-f1.png", "https://www.gg.go.kr/flag.png")
+    cite(notes, "KR-41", "flag1", note=OWNER)
+    existing = questions_mod.load(notes / questions_mod.FILE)
+    decision = discard.decide(
+        discard.Ruling("KR-41", "flag1", reason="x", checked=True),
+        layers=[checked, staging, government, fotw], staging=[staging, government, fotw],
+        verdicts={q.key: q.verdict for q in existing if q.verdict},
+        cited=discard.cites_ruling(existing), copies=discard.local_copies([staging]))
+    assert decision.state == discard.STATE_REMOVE
+    assert [p.parent.name for p in decision.files] == [staging.name]     # the staged copy only
+    assert {p.parent.name for p in decision.kept} == {"fotw_images", "government"}
+    table = carry_out_checked(repo, decision)
+    assert not (checked / "KR-41-f1.png").exists() and not (staging / "KR-41-f1.png").exists()
+    assert (fotw / "KR-41-f1.gif").exists() and rows(fotw) == ["KR-41-f1.gif"]
+    assert (government / "KR-41-f1.png").exists() and rows(government) == ["KR-41-f1.png"]
+    [row] = infobox.load_rejected(table, None)
+    assert row["filename"] == "Flag of Gyeonggi Province.svg"
+
+
+def test_a_staged_replacement_in_another_layer_survives_a_staged_reject(repo):
+    # The same without --checked: the verdict reaches the file the card draws, the first staged,
+    # and a later layer's file naming another file stays.
+    _, checked, staging, notes = repo
+    government = datasets.path("government")
+    stage(staging, {"KR-50-f1.png": "Flag of Somewhere.svg"})
+    stage_replacement(government, "KR-50-f1.png", "https://www.example.go.kr/flag.png")
+    cite(notes, "KR-50", "flag1", note=OWNER)
+    existing = questions_mod.load(notes / questions_mod.FILE)
+    decision = discard.decide(
+        discard.Ruling("KR-50", "flag1", reason="x"),
+        layers=[checked, staging, government], staging=[staging, government],
+        verdicts={q.key: q.verdict for q in existing if q.verdict},
+        cited=discard.cites_ruling(existing))
+    assert decision.state == discard.STATE_REMOVE and decision.filename == "Flag of Somewhere.svg"
+    assert [p.parent.name for p in decision.files] == [staging.name]
+    assert [p.parent.name for p in decision.kept] == ["government"]
+    discard.remove_files([decision])
+    assert not (staging / "KR-50-f1.png").exists()
+    assert (government / "KR-50-f1.png").exists() and rows(government) == ["KR-50-f1.png"]
+
+
 def test_a_checked_flag2_is_reachable_and_unreject_restores_only_that_slot(repo):
     root, checked, _, notes = repo
     picture(checked / "KR-41-f2.png", (200, 0, 0, 255))

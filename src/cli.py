@@ -975,6 +975,18 @@ def main(argv: list[str] | None = None) -> int:
         audio_sources = audio_mod.load_sources(cfg.audio_dir)
         currency_dir = Path(cfg.audio_dir).parent / audio_currency_mod.AUDIO_DIR.name
         currency_sources = audio_mod.load_sources(currency_dir)
+    # What each currency is named after (src/currency_origin.py; ruled 2026-12-17 by Jens Nordmark (@nordmarj)): one
+    # sentence per ISO 4217 code in assets/notes/currency_origin.tsv beside the notes file, as the recordings are keyed.
+    from . import currency_origin as currency_origin_mod
+
+    origin_table: dict = {}
+    origin_tally: collections.Counter = collections.Counter()
+    if cfg.notes_file is not None:
+        try:
+            origin_table = currency_origin_mod.load(Path(cfg.notes_file).parent / currency_origin_mod.TABLE.name)
+        except ValueError as exc:
+            print(f"currency origins: {exc}", file=sys.stderr)
+            return 2
     # The sources each card's `#why` cites, listed under `source`'s "Values" (ruled 2026-11-15 by Jens Nordmark
     # (@nordmarj)); the prose itself stays off the card.
     cite_resolver = citations.Resolver.load()
@@ -1124,6 +1136,11 @@ def main(argv: list[str] | None = None) -> int:
             audio_tally["currency stale spelling"] += len(attached.stale)
             for line in attached.stale:
                 print(f"  audio: {line}", file=sys.stderr)
+        origin = currency_origin_mod.attach(note, origin_table)
+        origin_tally["cards with a currency origin"] += bool(origin.shown)
+        origin_tally["stale"] += len(origin.stale)
+        for line in origin.stale:
+            print(f"  currency origin: {line}", file=sys.stderr)
         # `source` under its headings: what the map is drawn from, then the pictures' and the recordings' credits
         # (everything else the note's lines hold, appended by `build_note` and the two `attach`es), then the values'.
         lines = [s for s in note.fields["source"].split("<br>") if s]
@@ -1132,7 +1149,8 @@ def main(argv: list[str] | None = None) -> int:
             ("Map", [s for s in lines if s in map_sources]),
             ("Pictures", [s for s in lines if s in picture_sources]),
             ("Audio", [s for s in lines if s not in map_sources and s not in picture_sources]),
-            (citations.HEADING, citations.values_lines(entered.why(code.value), note.fields, cite_resolver)),
+            (citations.HEADING, citations.values_lines(entered.why(code.value), note.fields, cite_resolver)
+             + [currency_origin_mod.values_line(origin, cite_resolver)]),
         ])
         note.fields["mapCredit"] = citations.map_credit(note.fields["source"])
 
@@ -1145,6 +1163,8 @@ def main(argv: list[str] | None = None) -> int:
         print("capital dots: " + ", ".join(f"{v} {k}" for k, v in sorted(dot_tally.items())))
     if audio_tally:
         print("audio: " + ", ".join(f"{v} {k}" for k, v in sorted(audio_tally.items()) if v))
+    if origin_tally:
+        print("currency origins: " + ", ".join(f"{v} {k}" for k, v in sorted(origin_tally.items()) if v))
     cache.flush()
     defunct_cache.flush()
     print(f"rendered {rendered}, reused {reused} from cache.")
@@ -6022,6 +6042,9 @@ def _reject(cfg: RunConfig, words: list[str], *, reason, evidence, source, no_im
         if d.files:
             print(f"{d.code:<12} {d.field:<8} remove "
                   f"{', '.join(discard.short(p) for p in d.files)}   ({d.filename})")
+        for path in d.kept:
+            print(f"{'':21} keep {discard.short(path)}: it names another file, not the one "
+                  "the verdict reaches")
         print(f"{'':21} drop its sources.tsv row; add {infobox_mod.REJECTED_FILE} row: "
               f"{d.ruling.reason[:90]}")
         if d.ruling.no_image:

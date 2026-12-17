@@ -95,11 +95,34 @@ def catalogue(root: Path = MIRROR) -> tuple[dict, dict]:
     return pages, by_country
 
 
+# The tags taken out before anything else, in one left-to-right pass, as MediaWiki's preprocessor
+# reads them: whichever opens first is taken whole, so a ref inside a comment goes with the comment
+# and a comment inside a ref with the ref. A self-closing tag is tried before the open form at the
+# same place: `<ref name="x" />` read as an opening tag would take everything up to the next
+# `</ref>` with it, often whole sections. `\b` keeps `<ref` from matching `<references`, which has
+# alternatives of its own. A nowiki span is literal text, kept as it stands, so that a ref or a
+# comment written inside one is not taken for a real one. Tag names are case-insensitive, as in
+# MediaWiki.
+_TAGS = re.compile(
+    r"(?P<keep><nowiki\b[^>]*?/\s*>|<nowiki\b[^>]*>.*?</nowiki\s*>)"
+    r"|<!--.*?-->"
+    r"|<ref\b[^>]*?/\s*>"
+    r"|<ref\b[^>]*>.*?</ref\s*>"
+    r"|<references\b[^>]*?/\s*>"
+    r"|<references\b[^>]*>.*?</references\s*>"
+    r"|<ref\b[^>]*>",                  # an opening ref never closed: the tag alone
+    re.S | re.I)
+
+
+def _drop_tag(m: re.Match) -> str:
+    return m.group("keep") or " "
+
+
 def clean_wikitext(text: str) -> str:
-    """Wikitext knocked back to readable prose. Refs go before templates, because a ref is full
-    of them; templates take five passes, because an infobox nests and one pass strips only the
-    innermost."""
-    text = re.sub(r"<ref[^>]*>.*?</ref>|<ref[^>]*/?>|<!--.*?-->", " ", text, flags=re.S)
+    """Wikitext knocked back to readable prose. Refs and comments go before templates, because a
+    ref is full of them; templates take five passes, because an infobox nests and one pass strips
+    only the innermost."""
+    text = _TAGS.sub(_drop_tag, text)
     for _ in range(5):
         text = re.sub(r"\{\{[^{}]*\}\}", " ", text)
     text = re.sub(r"\{\|.*?\|\}", " ", text, flags=re.S)

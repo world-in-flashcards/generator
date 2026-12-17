@@ -146,6 +146,30 @@ def test_pictures_come_from_their_source_the_data_repository_or_a_cut(home, gif)
         f"file\tsource\tlicence\tcredit\tnote\tkeyline\nNOR-f1.png\t{COMMONS}Norway.png\tCC0\tA\t\t\n"
 
 
+def test_a_page_disc_is_cut_from_the_page_its_address_names(home, gif):
+    """The PDF is asked for without its `#page=N`, and the disc is cut from that page's picture."""
+    pages = [Image.new("RGB", (30, 20), (0, 0, 200)), Image.new("RGB", (30, 20), (200, 30, 40))]
+    pages[1].paste((255, 255, 255), (8, 6, 20, 14))
+    pdf = io.BytesIO()
+    pages[0].save(pdf, "PDF", save_all=True, append_images=pages[1:])
+    pdf = pdf.getvalue()
+    address = "https://gov.example/ViewDocument?id=7"
+    held = home[0] / "notification.pdf"
+    held.write_bytes(pdf)
+    piece = picturelist.cut(held, (4, 4, 16, 16), picturelist.PAGE_DISC, 2)
+    table = home[0] / "tables/pictures.tsv"
+    row = {**{c: "" for c in picturelist.COLUMNS}, "file": "data/government/EST-e1.png", "how": "page-disc",
+           "address": f"{address}#page=2", "box": "4,4,16,16", "bytes": str(len(piece)), "sha256": sha(piece),
+           "source": address, "licence": "Free reproduction", "credit": "Government", "note": "page web:3333333333333333"}
+    with table.open("a", encoding="utf-8", newline="") as out:
+        out.write("\t".join(row[c] for c in picturelist.COLUMNS) + "\n")
+    client, web = net({**everything(gif), address: pdf})
+    code, missing = run(home, client, "--pictures")
+    assert (code, missing) == (0, [])
+    assert (home[0] / "media/government/EST-e1.png").read_bytes() == piece
+    assert address in web.asked and not any("#page" in url for url in web.asked)
+
+
 def test_what_cannot_be_got_is_listed_and_the_rest_is_fetched(home, gif):
     pages = {**everything(gif), f"{UPLOAD}/2/Norway.png": b"n0rway"}
     del pages["https://gadm.example/gadm.gpkg"]

@@ -856,9 +856,47 @@ def gaps(found: list[Candidate]) -> list[tuple[str, str, list[Candidate]]]:
 
 
 def _clean(text: str) -> str:
-    """Commons returns credit as HTML. A TSV cell wants one line of plain text."""
-    text = re.sub(r"<[^>]+>", " ", str(text or ""))
-    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+    """Commons returns credit as HTML. A TSV cell wants one line of plain text.
+
+    Text the page hides is not part of it: `{{Unknown|author}}` answers
+    ``Unknown author<span style="display: none;">Unknown author</span>``, which read
+    "Unknown author Unknown author" on 261 rows (measured 2026-12-17).
+
+    A talk-page signature pasted as the author (``~~~~``) is the user, not the signature: Croatian
+    recordings by User:Aradic-es answered ``Añtó| Àntó ( talk ) 10:10, 2 March 2010 (UTC)``.
+    The user link's label is kept, after its last ``|`` (a label with a pipe in it is the
+    signature's own markup slip), with the account where the two differ: ``Àntó (User:Aradic-es)``.
+    Text already cleaned keeps the label alone, since the account went with the markup.
+    """
+    text = _SIGNATURE_HTML.sub(_signed, str(text or ""))
+    text = re.sub(r"<(\w+)\b[^>]*\bstyle\s*=\s*\"[^\"]*display\s*:\s*none[^\"]*\"[^>]*>.*?</\1\s*>", " ",
+                  text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", html.unescape(text)).strip()
+    return _SIGNATURE_TEXT.sub(lambda m: m.group(1), text).strip()
+
+
+_TIMESTAMP = r"\d{1,2}:\d{2},\s*\d{1,2}\s+[A-Za-z]+\s+\d{4}\s*\(UTC\)"
+_SIGNATURE_HTML = re.compile(
+    r'<a\b[^>]*?\btitle="User:([^"]+)"[^>]*>((?:(?!</a>).)*)</a>\s*\(\s*<a\b[^>]*?\btitle="User talk:[^"]*"[^>]*>(?:(?!</a>).)*</a>'
+    r'(?:\s*(?:·|&#183;|&middot;)\s*<a\b[^>]*>(?:(?!</a>).)*</a>)*\s*\)\s*(?:' + _TIMESTAMP + ")?",
+    re.DOTALL | re.IGNORECASE)
+_SIGNATURE_TEXT = re.compile(
+    r"(?:[^|;,()]*\|\s*)?([^|;,()]*?)\s*\(\s*talk(?:\s*·\s*contribs)?\s*\)\s*(?:" + _TIMESTAMP + ")?",
+    re.IGNORECASE)
+
+
+def _signed(found) -> str:
+    account = re.sub(r"\s*\(page does not exist\)$", "", html.unescape(found.group(1)).strip())   # a red link
+    label = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", found.group(2)))).split("|")[-1].strip()
+    if not label or label.replace("_", " ") == account.replace("_", " "):
+        return f" {account} "
+    return f" {label} (User:{account}) "
+
+
+def signature_text(text: str) -> bool:
+    """Whether cleaned text still holds a talk-page signature (its user link lost with the markup)."""
+    return bool(_SIGNATURE_TEXT.search(str(text or "")))
 
 
 # --- the author, where the API's `Artist` is silent --------------------------------------------
@@ -874,18 +912,96 @@ def _clean(text: str) -> str:
 
 CREDIT_KEYS = ("Artist", "Attribution")
 CREDIT_FILTER = "|".join(CREDIT_KEYS)
-AUTHOR_CELLS = {"coainformation": "artist"}     # template (lower case) -> the cell naming the author
+# template (lower case) -> the cell naming the author. `{{Information}}`'s is the one `Artist`
+# reads; it is read here only for a page whose `Artist` was silent or template text (below).
+# `{{COAInformation}}` is also met with `|author=` (Bergamo's and Lecco's arms).
+AUTHOR_CELLS = {"coainformation": ("artist", "author"), "information": ("author",)}
 USER_TEMPLATES = ("u", "uwt")                   # `{{U|name}}`, `{{U|name|label}}`: a link to a user
 _USER_PREFIX = re.compile(r"^:?(?:[a-z-]+:)*user:", re.IGNORECASE)
 
+# --- template text is not an author --------------------------------------------------------------
+#
+# `Artist` is the author cell as the page renders it, and an author cell often holds more than
+# the author: a derived-from notice (`{{Attrib}}`, `{{attribSVG}}`), a tool badge (`{{Created with
+# Inkscape}}`, `{{Valid SVG}}`), even a licence or `{{Insignia}}` tag. Their text then came back as
+# the credit - measured 2026-12-17 over the 5,055 files the checked and Commons layers cite: 43
+# rows credited "This vector image includes elements that have been taken or adapted from this
+# file:", the derived-from notice alone, with the author the same cell names lost (Hamburg's flag:
+# `{{U|MaxxL}}; reworking {{U|Perhelion}} {{attribSVG|...}}` answers only the notice). So a credit
+# carrying such text is read again from the page's own author cell, those templates dropped; where
+# the cell gives nothing, what is left of `Artist` once the text is cut out stands.
+
+TEMPLATE_TEXT = re.compile("|".join([
+    # the derived-from notices, `part=` naming what was taken in place of "elements"
+    r"This (?:[\w-]+ ){0,4}includes .{0,300}? that have been taken or adapted from (?:this|these) [\w ]{1,40}?\s*:",
+    r"This (?:[\w-]+ ){0,4}includes elements from (?:this|these) [\w ]{1,40}?\s*:",
+    # the tool and validity badges
+    r"(?:\bi\s+)?The source code of (?:this|the previous) SVG (?:is|was) (?:valid|invalid)[^.]*\.",
+    r"The SVG code is valid\s*\.",
+    r"This (?:W3C-\w+ )?(?:vector|raster) image was created with [^.]*?\.(?=\s|$)",
+    r"This flag was created with [^.]*?\.(?=\s|$)",
+    # a licence or insignia tag inside the author cell: its text runs to the end
+    r"(?:Public domain Public domain false false )?This work has been released into the public domain .*",
+    r"Insignia This image shows a flag .*",
+    r"I, the copyright holder of this work, hereby publish it .*",
+    r"This work (?:is in the public domain in|created by the) .*",
+    r"This logo image consists only of simple geometric shapes .*",
+    r"Comment – This license tag .*",
+]), re.DOTALL)
+
+# Templates that stand in an author cell and name no author (lower case; a name ending in a
+# space or "-" is a prefix): derived-from notices, tool badges, licence and insignia tags.
+NOT_AUTHOR_TEMPLATES = (
+    "attrib", "attribsvg", "derived from", "extracted from", "image extracted",
+    "created with ", "inkscape", "inkscape-hand", "adobe illustrator", "illustrator",
+    "validsvg", "valid svg", "invalidsvg", "invalid svg", "handsvg", "simplsvg",
+    "attribs", "igen", "image generation", "insignia", "coa blazon", "self",
+    "pd-", "cc-", "gfdl", "clear",
+)
+# A host is not an author: `{{self|...|attribution=Wikimedia Commons}}` answers it as `Attribution`.
+HOSTS = {"wikimedia commons", "commons", "wikipedia", "wikimedia"}
+
+
+def template_text(value: str) -> bool:
+    """Whether a credit carries text a template printed rather than an author's name."""
+    return bool(TEMPLATE_TEXT.search(_clean(value)))
+
+
+def _without_template_text(value: str) -> str:
+    return re.sub(r"\s+", " ", TEMPLATE_TEXT.sub(" ", _clean(value))).strip(" ;,")
+
 
 def credit_of(meta: dict) -> str:
-    """The author an `extmetadata` answer names: its `Artist`, else its `Attribution`."""
+    """The author an `extmetadata` answer names: its `Artist`, else its `Attribution`.
+
+    Template text is cut out (:data:`TEMPLATE_TEXT`), and a host's name is no author; whether the
+    page must be read for the author instead is :func:`needs_page`.
+    """
     for key in CREDIT_KEYS:
-        value = _clean((meta.get(key) or {}).get("value", ""))
-        if value:
+        raw = (meta.get(key) or {}).get("value", "")
+        value = _without_template_text(raw)
+        if not value:
+            # `{{PD-self}}` standing in the author cell still names the author in its text.
+            released = _RELEASED_BY.search(_clean(raw))
+            value = released.group(1).strip() if released else ""
+        if value and value.lower() not in HOSTS:
             return value
     return ""
+
+
+_RELEASED_BY = re.compile(r"released into the public domain by its author, (.+?)\s*\.(?:\s|$)")
+
+
+def needs_page(meta: dict) -> bool:
+    """Whether the author must be read from the file page: no credit, or one with template text in it."""
+    for key in CREDIT_KEYS:
+        raw = (meta.get(key) or {}).get("value", "")
+        if template_text(raw):
+            return True
+        value = _clean(raw)
+        if value and value.lower() not in HOSTS:
+            return False
+    return True
 
 
 def _split_top(text: str) -> list[str]:
@@ -927,14 +1043,81 @@ def author_cell(wikitext: str) -> str:
     """The author cell of a file page's own template (:data:`AUTHOR_CELLS`), as wikitext, or ``""``."""
     text = re.sub(r"<!--.*?-->", "", str(wikitext or ""), flags=re.DOTALL)
     for found in re.finditer(r"\{\{\s*([^|{}\n]+?)\s*(?=\||\}\})", text):
-        cell = AUTHOR_CELLS.get(found.group(1).replace("_", " ").lower())
-        if cell is None:
+        cells = AUTHOR_CELLS.get(found.group(1).replace("_", " ").lower())
+        if cells is None:
             continue
+        values = {}
         for part in _split_top(_template_body(text, found.start()))[1:]:
             name, equals, value = part.partition("=")
-            if equals and name.strip().lower() == cell and value.strip():
-                return value.strip()
+            if equals and value.strip():
+                values.setdefault(name.strip().lower(), value.strip())
+        for cell in cells:
+            if cell in values:
+                return values[cell]
     return ""
+
+
+def _not_author(name: str) -> bool:
+    name = name.replace("_", " ").strip().lower()
+    return any(name.startswith(t) if t.endswith((" ", "-")) else name == t for t in NOT_AUTHOR_TEMPLATES)
+
+
+def author_text(cell: str) -> str:
+    """An author cell without the templates that name no author (:data:`NOT_AUTHOR_TEMPLATES`).
+
+    What the cell lists on separate lines or behind ``<br>`` is joined with "; ", so two names do
+    not run into one: ``{{U|A}}<br />{{Attrib|x.svg|by=B}}`` is ``{{U|A}}``.
+    """
+    text = re.sub(r"<ref\b[^>]*/>|<ref\b.*?</ref\s*>", " ", str(cell or ""), flags=re.DOTALL | re.IGNORECASE)
+    # `{{Creator:X}}`, at any depth, is X: the box it renders is not a credit.
+    text = re.sub(r"\{\{\s*(?:Creator|Institution)\s*:\s*([^|{}]+?)\s*(?:\|[^{}]*)?\}\}", r"\1", text, flags=re.IGNORECASE)
+    # A line that opens a parameter is the next cell, its `|` lost: `...\npermission={{insignia}}`.
+    text = re.sub(r"\n\s*\|?\s*[A-Za-z_][\w ]*=.*", "", text, flags=re.DOTALL)
+    text += "}}" * max(text.count("{{") - text.count("}}"), 0)      # and the template it was in closes
+    out, i = [], 0
+    while i < len(text):
+        if text.startswith("{{", i):
+            found = re.match(r"\{\{\s*([^|{}\n]+?)\s*(?=\||\}\})", text[i:])
+            body = _template_body(text, i)
+            end = i + len(body) + 4
+            name = found.group(1).replace("_", " ").strip().lower() if found else ""
+            if _not_author(name):
+                out.append(" ")
+            elif name == "unknown" and _split_top(body)[1:2] in ([], ["author"]):
+                out.append("Unknown author")       # what `{{Unknown|author}}` shows
+            elif name.startswith("creator:"):
+                out.append(found.group(1).split(":", 1)[1].strip())    # a creator box: its name, not the box
+            else:
+                out.append(text[i:end])
+            i = end
+            continue
+        out.append(text[i])
+        i += 1
+    text = re.sub(r"<br\s*/?>|\n\s*[*#:]*", "; ", "".join(out), flags=re.IGNORECASE)
+    text = re.sub(r"^\s*[*#:]+", "", text)
+    text = re.sub(r"\s*;(?:\s*;)+", ";", re.sub(r"[ \t]+", " ", text))
+    text = re.sub(r";\s*\(", " (", text)          # a bracket goes with what it follows
+    text = re.sub(r"\s*,\s*;", ";", text)           # a list's comma before a line break
+    return text.strip(" ;,")
+
+
+def credit_from_cell(cell: str, render) -> str:
+    """The credit an author cell gives: links read here, anything else by ``render(cell)``, the wiki's own rendering."""
+    cell = author_text(cell)
+    if not cell:
+        return ""
+    credit = plain_credit(cell)
+    if credit is None:
+        credit = render(cell)
+    credit = _CREATOR_BOX.sub("", _without_template_text(credit))
+    return re.sub(r"\(\s+", "(", re.sub(r"\s+([;,.)])", r"\1", credit)).strip()
+
+
+# What a `{{Creator}}` or `{{Institution}}` box adds to the name it shows, as the wiki renders it nested in
+# another template: "Yevgeny Ukhnalyov (1931-2015) Alternative names ... Authority file : Q4479179 VIAF : ...
+# creator QS:P170,Q4479179". The name stays; the box goes.
+_CREATOR_BOX = re.compile(r"\s*(?:\(\d{3,4}[–-]\d{3,4}\)\s*)?(?:Alternative names|Description|Date of birth/death|"
+                          r"Authority file)\b.*?(?:creator QS:P170,Q\d+|WorldCat|(?=Vector:)|$)", re.DOTALL)
 
 
 def plain_credit(cell: str) -> str | None:
@@ -955,6 +1138,7 @@ def plain_credit(cell: str) -> str | None:
         return parts[2] if len(parts) > 2 and parts[2] else parts[1]
 
     text = re.sub(r"\[\[([^\[\]]+)\]\]", link, str(cell or ""))
+    text = re.sub(r"\[(?:https?:)?//[^\s\]]+\s+([^\]]+)\]", r"\1", text)       # `[url label]` is its label
     text = re.sub(r"\{\{([^{}]+)\}\}", template, text)
     if "{{" in text or "}}" in text:
         return None
@@ -1001,10 +1185,12 @@ def template_credits(filenames, session: requests.Session | None = None, api: st
             cell = author_cell(slot.get("content", slot.get("*", "")))
             if not cell:
                 continue
-            credit = plain_credit(cell)
-            if credit is None:
+
+            def render(text, title=title):
                 time.sleep(PAUSE_SECONDS)
-                credit = _rendered(http, api, title, cell)
+                return _rendered(http, api, title, text)
+
+            credit = credit_from_cell(cell, render)
             if credit:
                 out[back.get(title, title).removeprefix("File:")] = credit
         time.sleep(PAUSE_SECONDS)
@@ -1027,6 +1213,7 @@ def metadata(filenames, session: requests.Session | None = None,
     """
     http = session or requests.Session()
     out: dict[str, dict] = {}
+    reread: set[str] = set()
     names = list(dict.fromkeys(filenames))
     for start in range(0, len(names), METADATA_BATCH):
         batch = names[start:start + METADATA_BATCH]
@@ -1046,9 +1233,12 @@ def metadata(filenames, session: requests.Session | None = None,
                 "licence": _clean(meta.get("LicenseShortName", {}).get("value", "")),
                 "credit": credit_of(meta),
             }
+            if needs_page(meta):
+                reread.add(original)
         time.sleep(PAUSE_SECONDS)
-    # A licensed file the API names no author for: its page may still state one in a template.
-    uncredited = [n for n in names if out.get(n, {}).get("licence") and not out[n]["credit"]]
+    # A licensed file the API names no author for, or names in template text: its page may
+    # still state one in a template's author cell.
+    uncredited = [n for n in names if out.get(n, {}).get("licence") and n in reread]
     if uncredited:
         for name, credit in template_credits(uncredited, http).items():
             if name in out:
@@ -1071,6 +1261,7 @@ def local_metadata(filenames, session: requests.Session | None = None) -> dict[s
     """
     http = session or requests.Session()
     out: dict[str, dict] = {}
+    reread: set[str] = set()
     names = list(dict.fromkeys(filenames))
     for start in range(0, len(names), METADATA_BATCH):
         batch = names[start:start + METADATA_BATCH]
@@ -1098,8 +1289,10 @@ def local_metadata(filenames, session: requests.Session | None = None) -> dict[s
                 "repository": LOCAL,
                 "nonfree": _clean(meta.get("NonFree", {}).get("value", "")).lower() == "true",
             }
+            if needs_page(meta):
+                reread.add(original)
         time.sleep(PAUSE_SECONDS)
-    uncredited = [n for n in names if n in out and not out[n]["credit"]]
+    uncredited = [n for n in names if n in out and n in reread]
     if uncredited:
         for name, credit in template_credits(uncredited, http, EN_API).items():
             if name in out:

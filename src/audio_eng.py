@@ -597,6 +597,8 @@ def listing(cache: Cache, name: str, category: bool = False, directory: Path | N
 
 def videoinfo(cache: Cache, files: list[str], log=print) -> dict[str, dict]:
     """file -> ``{missing, duration, mp3, licence, author, description}``, the 2026-11-01 answers reused per file."""
+    from . import commons
+
     out: dict[str, dict] = {}
 
     def take(data: dict, asked: list[str]) -> None:
@@ -617,7 +619,8 @@ def videoinfo(cache: Cache, files: list[str], log=print) -> dict[str, dict]:
                 return " ".join(re.sub(r"<[^>]+>", " ", str((meta.get(k) or {}).get("value", ""))).split())
             out[f] = {"missing": bool(page.get("missing")), "duration": info.get("duration"),
                       "mp3": any(d.get("transcodekey") == "mp3" for d in info.get("derivatives") or []),
-                      "licence": clean("LicenseShortName"), "author": clean("Artist"),
+                      "licence": clean("LicenseShortName"),
+                      "author": commons.credit_of({"Artist": meta.get("Artist") or {}}),
                       "description": clean("ImageDescription")[:300]}
 
     want = set(files)

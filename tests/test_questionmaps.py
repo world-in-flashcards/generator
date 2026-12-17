@@ -16,7 +16,8 @@ def test_question_map_is_field_50_appended_last():
     assert FIELD_NAMES[55:] == ["flagMeaning1", "flagMeaning2", "flagMeaning3", "flagMeaning4", "flagMeaning5",
                                 "emblemMeaning1", "emblemMeaning2",      # fields 56-62 (ruled 2026-12-01)
                                 "currencyAudio",                         # field 63 (ruled 2026-12-06)
-                                "callingCodeShared"]                     # field 64 (ruled 2026-12-06)
+                                "callingCodeShared",                     # field 64 (ruled 2026-12-06)
+                                "currencyOrigin"]                        # field 65 (ruled 2026-12-17)
 
 
 def test_place_to_map_is_ord_9_and_never_repeats_its_front():

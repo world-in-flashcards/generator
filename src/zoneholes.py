@@ -108,9 +108,11 @@ def measure(store, cfg, record: dict, t0: float) -> dict[str, dict[str, str]]:
     print(f"[{time.time() - t0:6.0f}s] {len(added)} countries' waters gain holes", flush=True)
     a2 = store.alpha2_to_alpha3()
     hits: dict[str, list[tuple[str, float]]] = defaultdict(list)
+    maps = 0
     for name, entry in sorted(record.items()):
-        if not name.endswith("-m.png"):
+        if not name.endswith(("-m.svg", "-m.png")):     # the maps are SVG since 2026-11-11; PNG in older records
             continue
+        maps += 1
         value = name[:-6]
         if re.fullmatch(r"[A-Z]{3}", value):
             country, level = value, 0
@@ -131,6 +133,9 @@ def measure(store, cfg, record: dict, t0: float) -> dict[str, dict[str, str]]:
             best = max(best, make_valid(g).intersection(box(*c["extent"])).area / c["mpp"] ** 2)
         if best >= MIN_PX2:
             hits[country].append((value, best))
+    if not maps:
+        # A record naming no main map measures nothing; written, it would empty the list.
+        raise SystemExit("the canvases record holds no main map (`<code>-m.svg`): nothing was measured")
     day = time.strftime("%Y-%m-%d")
     return {c: {"country": c, "cards": str(len(v)), "max_px2": f"{max(px for _, px in v):.0f}", "measured": day}
             for c, v in sorted(hits.items())}

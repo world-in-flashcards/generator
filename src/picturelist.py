@@ -12,6 +12,9 @@ One row per picture, ``file`` being its name under ``assets/media/`` or one of t
     ``cut``    the rectangle ``box`` (left, top, right, bottom) of the picture at ``address``, saved as an RGBA PNG;
                ``cut-small`` the same, its PNG optimised; ``cut-plain`` in the original's own colours, not RGBA
     ``disc``   a ``cut`` with everything outside the circle in that rectangle made transparent
+    ``page-disc``  a ``disc`` cut from the one picture on a page of the PDF at ``address``, the page named by its
+               ``#page=N``: the circle's edge smoothed (drawn at four times the size and scaled down with Lanczos),
+               the PNG optimised
     ``own``    the file ``address`` of the data repo
     =========  ======================================================================================================
 
@@ -49,7 +52,13 @@ LIST = "pictures.tsv"
 OWN = "redraws"
 COLUMNS = ("file", "how", "address", "version", "box", "bytes", "sha256", "source", "licence", "credit", "keyline", "note")
 URL, OURS = "url", "own"
-CUT, CUT_SMALL, CUT_PLAIN, DISC = CUTS = ("cut", "cut-small", "cut-plain", "disc")
+CUT, CUT_SMALL, CUT_PLAIN, DISC = IMAGE_CUTS = ("cut", "cut-small", "cut-plain", "disc")
+#: The cuts from a page of a PDF: the address names the page as ``#page=N`` (ruled 2026-12-17 by Jens Nordmark
+#: (@nordmarj), for Jharkhand's emblem, cut from the scan of the notification that adopted it).
+PAGE_DISC = "page-disc"
+PAGE_CUTS = (PAGE_DISC,)
+CUTS = IMAGE_CUTS + PAGE_CUTS
+_PAGE = re.compile(r"#page=(\d+)$")
 CARRIED = ("source", "licence", "credit", "keyline")          # what the list repeats from `sources.tsv`
 
 #: The layers in the order `config.toml` reads them.
@@ -124,18 +133,48 @@ def box_of(recipe: dict) -> tuple[int, int, int, int] | None:
     return tuple(int(v) for v in found.groups()) if found else None
 
 
-def cut(original: Path, box: tuple[int, int, int, int], how: str = CUT) -> bytes:
-    """The PNG one of :data:`CUTS` describes, to the byte: `masks.tsv` is keyed on a file's hash."""
+def split_page(address: str) -> tuple[str, int | None]:
+    """``(the address without its fragment, the page its #page=N names)``; no page where there is none."""
+    found = _PAGE.search(address)
+    return (address[:found.start()], int(found.group(1))) if found else (address, None)
+
+
+def page_picture(pdf: Path, page: int) -> bytes:
+    """The bytes of the one picture on ``page`` (counted from 1) of a PDF, as the PDF holds them."""
+    from pypdf import PdfReader
+
+    pages = PdfReader(pdf).pages
+    if not 1 <= page <= len(pages):
+        raise OSError(f"the PDF has {len(pages)} page(s), not a page {page}")
+    pictures = pages[page - 1].images
+    if len(pictures) != 1:
+        raise OSError(f"page {page} of the PDF holds {len(pictures)} pictures, not one")
+    return pictures[0].data
+
+
+def cut(original: Path, box: tuple[int, int, int, int], how: str = CUT, page: int | None = None) -> bytes:
+    """The PNG one of :data:`CUTS` describes, to the byte: `masks.tsv` is keyed on a file's hash. A
+    :data:`PAGE_CUTS` cut reads ``page`` of the PDF ``original``."""
     from PIL import Image, ImageDraw
 
-    with Image.open(original) as image:
+    if how in PAGE_CUTS:
+        if page is None:
+            raise OSError(f"a {how} cut names a page")
+        source = io.BytesIO(page_picture(original, page))
+    else:
+        source = original
+    with Image.open(source) as image:
         piece = (image if how == CUT_PLAIN else image.convert("RGBA")).crop(box)
         if how == DISC:
             circle = Image.new("L", piece.size, 0)
             ImageDraw.Draw(circle).ellipse((0, 0, piece.width - 1, piece.height - 1), fill=255)
             piece.putalpha(circle)
+        elif how == PAGE_DISC:
+            big = Image.new("L", (piece.width * 4, piece.height * 4), 0)
+            ImageDraw.Draw(big).ellipse((0, 0, big.width - 1, big.height - 1), fill=255)
+            piece.putalpha(big.resize(piece.size, Image.LANCZOS))
         out = io.BytesIO()
-        piece.save(out, "PNG", optimize=how == CUT_SMALL)
+        piece.save(out, "PNG", optimize=how in (CUT_SMALL, PAGE_DISC))
         return out.getvalue()
 
 
@@ -230,13 +269,18 @@ def origin(label: str, path: Path, row: dict, versions: dict, stored: dict[str, 
         raise Unlisted(f"{label}: no version of {page[1]} at {page[0]} has its bytes")
     address = recipe.get("original") or row["source"].split()[0]
     original, box = stored.get(address), box_of(recipe)
+    page = int(recipe["page"]) if recipe.get("page", "").isdigit() else None
     if original is not None:
         data = path.read_bytes()
-        if box is None and original.read_bytes() == data:
+        if box is None and page is None and original.read_bytes() == data:
             return {"how": URL, "address": address}
-        for how in CUTS if box else ():
-            if cut(original, box, how) == data:
-                return {"how": how, "address": address, "box": ",".join(map(str, box))}
+        for how in (PAGE_CUTS if page else IMAGE_CUTS) if box else ():
+            try:
+                if cut(original, box, how, page) == data:
+                    return {"how": how, "address": f"{address}#page={page}" if page else address,
+                            "box": ",".join(map(str, box))}
+            except OSError:
+                break
     raise Unlisted(f"{label}: no stored copy of {address} gives its bytes")
 
 
@@ -249,6 +293,10 @@ def is_changed_copy(row: dict) -> bool:
 STORES = ("fotw/images/index.tsv", "government_store/index.tsv")
 
 
+#: The stored pages (`src.snapshot`), each kept as `<sha>.raw`: a picture cut from a stored document is found here.
+WEB_STORE = "web/index.tsv"
+
+
 def stored_originals() -> dict[str, Path]:
     """``address -> the fetched file``, from the stores' own indexes."""
     out = {}
@@ -257,6 +305,10 @@ def stored_originals() -> dict[str, Path]:
         for row in read_table(path)[1] if path.exists() else ():
             if row.get("file") and row["url"] not in out and (path.parent / row["file"]).exists():
                 out[row["url"]] = path.parent / row["file"]
+    path = datasets.path(WEB_STORE)
+    for row in read_table(path)[1] if path.exists() else ():
+        if row.get("sha") and row["url"] not in out and (path.parent / f"{row['sha']}.raw").exists():
+            out[row["url"]] = path.parent / f"{row['sha']}.raw"
     return out
 
 

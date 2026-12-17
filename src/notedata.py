@@ -79,6 +79,9 @@ GENERATED_FIELDS = frozenset(
     # The other places of a shared calling code follow from every note's `callingCode` (src/unitcodes.py), as
     # `descCapital` follows from the whole deck's capitals (ruled 2026-12-06).
     | {unitcodes.CALLING_SHARED}
+    # What a currency is named after follows from `assets/notes/currency_origin.tsv`, one row per ISO 4217 code, as
+    # `currencyAudio` follows from the currency recordings' table (src/currency_origin.py; ruled 2026-12-17).
+    | {"currencyOrigin"}
 )
 
 EDITABLE_FIELDS = tuple(f for f in FIELD_NAMES if f not in GENERATED_FIELDS)

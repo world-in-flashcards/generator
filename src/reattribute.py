@@ -318,11 +318,12 @@ def file_pages(filenames, session, hosts=None) -> dict[str, dict]:
     is where a local upload - a US state seal on English Wikipedia - lives. ``page`` is the
     file's own description page, so the URL written is the one that states the licence.
     """
-    from .commons import CREDIT_FILTER, _clean, _get, credit_of, template_credits
+    from .commons import CREDIT_FILTER, _clean, _get, credit_of, needs_page, template_credits
     from .infobox import normalise
 
     hosts = hosts or {}
     out: dict[str, dict] = {}
+    reread: set[str] = set()
     pending = sorted(set(filenames))
     for host in ["commons.wikimedia.org"] + sorted({h for h in hosts.values()
                                                     if h and "wikipedia.org" in h}):
@@ -350,10 +351,13 @@ def file_pages(filenames, session, hosts=None) -> dict[str, dict]:
                     "licence": _clean(meta.get("LicenseShortName", {}).get("value", "")),
                     "credit": credit_of(meta),
                 }
+                if needs_page(meta):
+                    reread.add(name)
             time.sleep(PAUSE_SECONDS)
-        # A file whose page names its author in a template of its own, not where the API reads it.
+        # A file whose page names its author in a template of its own, not where the API reads it,
+        # or whose `Artist` is template text.
         uncredited = [n for n in names if out.get(normalise(n), {}).get("licence")
-                      and not out[normalise(n)]["credit"]]
+                      and normalise(n) in reread]
         if uncredited:
             for name, credit in template_credits(uncredited, session, f"https://{host}/w/api.php").items():
                 if normalise(name) in out:

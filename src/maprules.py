@@ -174,8 +174,10 @@ def _batch(args) -> list:
         try:
             card = engine.Card(eng, rc)
             with engine._centroid_memo():
-                if grow:
-                    card.card["frame_growth"] = True
+                if grow is not None:
+                    # The growth pass decides the card with the rule on; the base pass with it off, for a card the
+                    # table lists, whose first-pass canvas has already grown.
+                    card.card["frame_growth"] = grow
                     plan = card.decide()
                     main = plan["main"]
                     rows = {"_canvas": round((main.extent[2] - main.extent[0]) / 1000.0, 3)}
@@ -188,7 +190,7 @@ def _batch(args) -> list:
     return out
 
 
-def _run(cfg, codes: list, day: str, jobs: int, grow: bool) -> tuple[dict, list]:
+def _run(cfg, codes: list, day: str, jobs: int, grow: bool | None) -> tuple[dict, list]:
     batches: dict = {}
     for rc in codes:
         batches.setdefault(rc.country, []).append(rc)
@@ -201,7 +203,8 @@ def _run(cfg, codes: list, day: str, jobs: int, grow: bool) -> tuple[dict, list]
                 if error:
                     errors.append((code, error))
                 found[code] = rows
-            print(f"  {done}/{len(codes)} cards measured{' (growth)' if grow else ''}", flush=True)
+            mode = {True: " (growth)", False: " (without growth)"}.get(grow, "")
+            print(f"  {done}/{len(codes)} cards measured{mode}", flush=True)
     return found, errors
 
 
@@ -216,7 +219,7 @@ def disagreeing(codes: list, canvases: dict) -> list:
 
 def measure(cfg, codes: list, jobs: int) -> tuple[dict, list]:
     day = time.strftime("%Y-%m-%d")
-    first, errors = _run(cfg, codes, day, jobs, grow=False)
+    first, errors = _run(cfg, codes, day, jobs, grow=None)
     found = {t: {} for t in TABLES}
     canvases = {}
     for code, rows in first.items():
@@ -225,6 +228,18 @@ def measure(cfg, codes: list, jobs: int) -> tuple[dict, list]:
                 found[t][code] = rows[t]
         if "_canvas" in rows:
             canvases[code] = rows["_canvas"]
+    # The first pass decides each card as a render does, so a card the table lists has its grown canvas already: its
+    # country would look settled and the card would drop out. Its canvas without the rule is the one compared.
+    listed = set(load(table_path(cfg, FRAME_GROWTH)))
+    base_codes = [rc for rc in codes if rc.value in listed]
+    if base_codes:
+        base, errors_base = _run(cfg, base_codes, day, jobs, grow=False)
+        errors += errors_base
+        for code, rows in base.items():
+            if "_canvas" in rows:
+                canvases[code] = rows["_canvas"]
+            else:
+                canvases.pop(code, None)
     countries = disagreeing(codes, canvases)
     print(f"countries whose frame's cards differ in canvas: {countries}", flush=True)
     grow_codes = [rc for rc in codes if rc.country in countries and rc.value in canvases]

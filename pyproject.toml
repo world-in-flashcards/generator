@@ -17,6 +17,7 @@ dependencies = [
     "pyogrio>=0.13.0",
     "requests>=2.34.2",
     "pyoxipng>=9.1.1",
+    "pypdf>=7.4.1",
     "wif-deck-writer",
     "wif-map-renderer",
 ]

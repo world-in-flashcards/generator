@@ -518,7 +518,7 @@ KEYLINED_GEOSIWK_FLAGS = frozenset({
     "UA-56-f1.svg", "UA-65-f1.svg", "UA-74-f1.svg", "UKR-f3.svg", "URY-f1.svg", "US-AL-f1.svg", "US-CO-f1.svg",
     "US-DC-f1.svg", "US-GA-f1.svg", "US-HI-f1.svg", "US-MA-f1.svg", "US-MD-f1.svg", "US-MO-f1.svg", "US-NC-f1.svg",
     "US-RI-f1.svg", "US-TX-f1.svg", "US-UT-f1.svg", "USA-f1.svg", "UY-AR-f1.svg", "UY-CA-f1.svg", "UY-CL-f1.svg",
-    "UY-CO-f1.svg", "UY-MA-f1.png", "UY-PA-f1.svg", "UY-RN-f1.svg", "UY-SO-f1.svg", "UY-TT-f1.svg", "UZB-f1.svg",
+    "UY-CO-f1.svg", "UY-MA-f1.png", "UY-PA-f1.svg", "UY-RN-f1.svg", "UY-SO-f1.svg", "UZB-f1.svg",
     "VAT-f1.svg", "VE-E-f1.svg", "VE-J-f1.svg", "VE-K-f1.svg", "VE-L-f1.svg", "VE-R-f1.svg", "VE-T-f1.svg",
     "VE-U-f1.svg", "VE-W-f1.svg", "VE-X-f1.svg", "VGB-f1.svg", "VIR-f1.svg", "VNM-f3.svg", "VUT-f2.svg", "YEM-f1.svg",
     "ZAF-f1.svg", "ZAF-f3.svg", "ZWE-f1.svg",

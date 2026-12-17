@@ -1294,9 +1294,148 @@ def test_a_cell_that_is_a_template_is_rendered_by_the_wiki(no_pause):
 
 def test_an_empty_author_cell_or_another_template_gives_no_credit():
     assert commons.author_cell(COA_PAGE % "") == ""
-    assert commons.author_cell("{{Information |description = arms |author = [[User:X]] |source = own}}") == ""
+    assert commons.author_cell("{{Artwork |description = arms |author = [[User:X]] |source = own}}") == ""
     assert commons.author_cell("{{COAInformation |artist = <!-- unknown --> |source = {{Own}}}}") == ""
     assert commons.author_cell("") == "" and commons.author_cell(None) == ""
+    # `{{Information}}`'s cell is read too, for a page whose `Artist` was silent or template text.
+    assert commons.author_cell("{{Information |description = arms |author = [[User:X]] |source = own}}") == "[[User:X]]"
+
+
+# --- template text is not an author ---------------------------------------------------------------
+# Hamburg's flag as Commons served it on 2026-12-17 (revision 1291262691): the author cell names
+# two users and then `{{attribSVG}}`, and the API's `Artist` answers the derived-from notice alone.
+# The credit cell said "This vector image includes elements that have been taken or adapted from
+# this file:" on 43 rows of the checked and Commons layers.
+
+HAMBURG = "Flagge Hamburg.svg"
+HAMBURG_ARTIST = ('This <a href="https://en.wikipedia.org/wiki/vector_image" class="extiw" '
+                  'title="w:vector image">vector image</a> includes elements that have been taken '
+                  'or adapted from this file:')
+HAMBURG_PAGE = """== {{int:filedesc}} ==
+{{Information
+|Description={{de|1=Staatsflagge der Freien und Hansestadt Hamburg.}}
+|Source={{own}}
+*http://www.hamburg.de/wappen/
+|Author=*{{U|MaxxL}}; reworking {{U|Perhelion}}
+*{{attribSVG|Wappen der Hamburgischen Bürgerschaft.svg}}
+|Date=2013-03-02; Sie wurde 1897 zur Einweihung des Rathauses geschaffen.
+|Permission= Die Staatsflagge darf nur vom Senat in seiner Eigenschaft als Staatsoberhaupt geführt werden.
+|other versions= {{other|Flag of the Senate of Hamburg.png|PNG}}
+*[[:Category:Flags of Hamburg]]
+|other fields={{Image generation|I||+|s=f|gd}}
+}}
+
+== {{int:license-header}} ==
+{{PD-GermanGov}}
+{{DEFAULTSORT:Hamburg, Staatsflagge}}
+[[Category:SVG flags of Hamburg]]
+"""
+
+# Udine's provincial flag (revision 1317475338): `{{Attrib|part=...}}` puts what was taken in place
+# of "elements", and the API answers that notice for the author.
+UDINE = "Provincia di Udine-Bandiera.svg"
+UDINE_ARTIST = ('This <a href="https://en.wikipedia.org/wiki/vector_image" class="extiw" '
+                'title="w:vector image">vector image</a> includes aquila, corona ducale e corona '
+                'provinciale, adattate allo scudo senza bordura del bozzetto that have been taken or '
+                'adapted from this file:')
+UDINE_PAGE = """=={{int:filedesc}}==
+{{Information
+|description={{it|1=Bandiera della provincia di Udine, Friuli Venezia Giulia}}
+|date=2026-12-15
+|source=[https://presidenza.governo.it/onorificenze_araldica/araldica/emblemi/2006/province/udine.html Presidenza del Consiglio dei ministri, Ufficio Onorificenze e Araldica], bozzetto e descrizione della bandiera.
+|author={{U|Jilligate}}<br />
+{{Attrib|1=Provincia di Udine-Stemma2.svg|by=Ashoppio|part=aquila, corona ducale e corona provinciale, adattate allo scudo senza bordura del bozzetto}}
+|permission= {{ITA-Civ-CoA|attribution=y}}
+{{Coa blazon}}
+|other versions=
+}}
+
+=={{int:license-header}}==
+{{Cc-by-sa-4.0}}
+"""
+
+# East Java's flag (revision 1120902117): two users, then two tool badges.
+EAST_JAVA = "Flag of East Java.svg"
+EAST_JAVA_ARTIST = ('<a href="//commons.wikimedia.org/wiki/User:Fred_the_Oyster" title="User:Fred the Oyster">'
+                    'Fred the Oyster</a><br><a href="//commons.wikimedia.org/wiki/User:Muffin_Wizard" '
+                    'title="User:Muffin Wizard">Muffin Wizard</a><br><div style="display:table"><span>'
+                    'This W3C-unspecified <a href="//en.wikipedia.org/wiki/Vector_images">vector image</a> '
+                    'was created with <a href="//en.wikipedia.org/wiki/Adobe_Illustrator">Adobe Illustrator</a>.'
+                    '</span></div>')
+EAST_JAVA_PAGE = """== {{int:filedesc}} ==
+{{Information
+|Description    ={{en|1=Flag of East Java}}
+|Source         =[[File:East Java Flag.png|100px]]
+|Author         =[[User:Fred the Oyster|Fred the Oyster]]<br/>[[User:Muffin Wizard|Muffin Wizard]]<br/>{{Created with Adobe Illustrator}}{{Created with Inkscape}}
+|Date           =2014-10-07
+|Permission     ={{self|GFDL|cc-by-sa-all|migration=redundant}}
+|other_versions =
+}}
+"""
+
+
+def test_a_derived_from_notice_is_not_the_author(no_pause):
+    wiki = FilePages({HAMBURG: {"LicenseShortName": "Public domain", "Artist": HAMBURG_ARTIST},
+                      UDINE: {"LicenseShortName": "CC BY-SA 4.0", "Artist": UDINE_ARTIST},
+                      EAST_JAVA: {"LicenseShortName": "CC BY-SA 3.0", "Artist": EAST_JAVA_ARTIST}},
+                     wikitext={HAMBURG: HAMBURG_PAGE, UDINE: UDINE_PAGE, EAST_JAVA: EAST_JAVA_PAGE})
+    got = commons.metadata([HAMBURG, UDINE, EAST_JAVA], wiki, fallback=False)
+    # Before the fix the first two credited "This vector image includes elements that have been ...".
+    assert got[HAMBURG]["credit"] == "MaxxL; reworking Perhelion"
+    assert got[UDINE]["credit"] == "Jilligate"
+    assert got[EAST_JAVA]["credit"] == "Fred the Oyster; Muffin Wizard"      # the badges dropped
+    # Every name is read from the links in the cell: nothing is sent to the wiki to render.
+    assert not [a for a in wiki.asked if a[0] == "parse"]
+
+
+@pytest.mark.parametrize("artist, credit", [
+    (HAMBURG_ARTIST, ""),
+    (UDINE_ARTIST, ""),
+    ("This image includes elements that have been taken or adapted from this file:", ""),
+    ("This vector image includes elements from this file:", ""),
+    ("This SVG coat of arms includes elements that have been taken or adapted from this coat of arms :", ""),
+    ('King John of Bohemia (vectorized by <a href="//x/User:Gothika">Gothika</a>)<div>This W3C-unspecified '
+     '<a href="//x">vector image</a> was created with <a href="//y">Adobe Illustrator</a>.</div>',
+     "King John of Bohemia (vectorized by Gothika )"),
+    ('<a href="//x/User:Zirland">Zirland</a> <div>i The source code of this SVG is valid . '
+     'This vector image was created with Inkscape by v .</div>', "Zirland"),
+    ("Guilherme Paula , Mike Rohsopht Insignia This image shows a flag , a coat of arms , a seal or some "
+     "other official insignia . The use of such symbols is restricted in many countries.", "Guilherme Paula , Mike Rohsopht"),
+    # Flevoland's flag: `{{PD-self}}` in the author cell, which still names the author.
+    ("Public domain Public domain false false This work has been released into the public domain by its author, "
+     "GeeKaa . This applies worldwide.", "GeeKaa"),
+])
+def test_template_text_is_cut_out_of_the_artist(artist, credit):
+    meta = {"Artist": {"value": artist}}
+    assert commons.credit_of(meta) == credit
+    assert commons.needs_page(meta)                     # and the page is read for the author
+
+
+def test_a_clean_artist_does_not_send_for_the_page():
+    assert not commons.needs_page({"Artist": {"value": '<a href="//x/User:A">Ana</a>'}})
+    assert not commons.needs_page({"Attribution": {"value": "Willtron"}})
+    assert commons.needs_page({})
+
+
+def test_a_host_is_not_an_author(no_pause):
+    # Palermo's arms: `{{self|...|attribution=Wikimedia Commons}}` answers the host as `Attribution`,
+    # while `{{COAInformation |artist = {{u|Ruthven}}}}` names the author.
+    arms = "Provincia di Palermo-Stemma.svg"
+    wiki = FilePages({arms: {"LicenseShortName": "CC BY-SA 4.0", "Attribution": "Wikimedia Commons"}},
+                     wikitext={arms: COA_PAGE % "{{u|Ruthven}}"})
+    assert commons.metadata([arms], wiki, fallback=False)[arms]["credit"] == "Ruthven"
+
+
+@pytest.mark.parametrize("cell, text", [
+    ("*{{U|MaxxL}}; reworking {{U|Perhelion}}\n*{{attribSVG|W.svg}}", "{{U|MaxxL}}; reworking {{U|Perhelion}}"),
+    ("{{U|Jilligate}}<br />\n{{Attrib|1=X.svg|by=Ashoppio|part=a {{lang|it|b}}}}", "{{U|Jilligate}}"),
+    ("Government of Adamawa State {{Attrib|Coat of arms of Nigeria}}", "Government of Adamawa State"),
+    ("{{U|Zirland}} {{Inkscape|v}}", "{{U|Zirland}}"),
+    ("{{attribSVG|W.svg}}", ""),                                   # nothing but the notice
+    ("{{Author|vectorization|[[User:Arch|Arch]]}}", "{{Author|vectorization|[[User:Arch|Arch]]}}"),
+])
+def test_an_author_cell_loses_only_the_templates_that_name_nobody(cell, text):
+    assert commons.author_text(cell) == text
 
 
 def test_a_local_upload_takes_its_credit_the_same_way(no_pause):
@@ -1306,3 +1445,82 @@ def test_a_local_upload_takes_its_credit_the_same_way(no_pause):
     got = commons.local_metadata(["Seal.svg", "Arms.svg"], wiki)
     assert got["Seal.svg"]["credit"] == "Ana" and got["Arms.svg"]["credit"] == "Bo"
     assert got["Arms.svg"]["repository"] == commons.LOCAL
+
+
+# --- a pasted talk-page signature is the user -----------------------------------------------------
+# Hr-Livno.ogg's `Artist` as Commons serves it (cached by the native-recordings search): the
+# uploader signed the author cell with `~~~~`, and the credit read the signature, timestamp and all.
+
+LIVNO_ARTIST = ('<a href="//commons.wikimedia.org/wiki/User:Aradic-es" class="mw-redirect" title="User:Aradic-es">'
+                'A\u00f1t\u00f3| \u00c0nt\u00f3</a> (<a href="//commons.wikimedia.org/wiki/User_talk:Aradic-es" '
+                'title="User talk:Aradic-es"><span class="signature-talk">talk</span></a>) 10:10, 2 March 2010 (UTC)')
+
+
+def test_a_signature_is_read_as_its_user():
+    assert commons.credit_of({"Artist": {"value": LIVNO_ARTIST}}) == "\u00c0nt\u00f3 (User:Aradic-es)"
+    # The same signature already flattened to text keeps the label; the account went with the markup.
+    flat = "A\u00f1t\u00f3| \u00c0nt\u00f3 ( talk ) 10:10, 2 March 2010 (UTC)"
+    assert commons.signature_text(flat) and commons._clean(flat) == "\u00c0nt\u00f3"
+    # A signature whose label is the account is just the account.
+    gibraltar = ('this version uploaded by <a href="//x/wiki/User:Denelson83" title="User:Denelson83">Denelson83</a> '
+                 '(<a href="//x/wiki/User_talk:Denelson83" title="User talk:Denelson83">talk</a> \u00b7 '
+                 '<a href="//x/wiki/Special:Contributions/Denelson83" title="Special:Contributions/Denelson83">contribs</a>)')
+    assert commons._clean(gibraltar) == "this version uploaded by Denelson83"
+    assert not commons.signature_text("Roland zh (talk page archive)")
+
+
+def test_a_recording_credit_is_read_the_same_way(tmp_path):
+    from src import audio
+
+    class Http:
+        def __init__(self):
+            self.asked = []
+
+        def get(self, url, params=None):
+            titles = params["titles"].split("|")
+            self.asked += titles
+            return Answer({"query": {"pages": [
+                {"title": t, "videoinfo": [{"derivatives": [{"transcodekey": "mp3", "src": "https://x/a.mp3"}],
+                                            "extmetadata": {"LicenseShortName": {"value": "Public domain"},
+                                                            "Artist": {"value": LIVNO_ARTIST}}}]}
+                for t in titles]}})
+
+    cache = tmp_path / "videoinfo.json"
+    # One answer stored with the signature as it used to be read, one stored clean.
+    cache.write_text(json.dumps({
+        "Hr-Livno.ogg": {"author": "A\u00f1t\u00f3| \u00c0nt\u00f3 ( talk ) 10:10, 2 March 2010 (UTC)",
+                         "licence": "Public domain", "missing": False, "mp3": "https://x/a.mp3",
+                         "title": "File:Hr-Livno.ogg"},
+        "Fi-Helsinki.ogg": {"author": "Ana", "licence": "CC0", "missing": False, "mp3": "https://x/b.mp3",
+                            "title": "File:Fi-Helsinki.ogg"}}), encoding="utf-8")
+    http = Http()
+    got = audio.videoinfo(["Hr-Livno.ogg", "Fi-Helsinki.ogg"], http, cache)
+    assert http.asked == ["File:Hr-Livno.ogg"]                 # the signed answer is asked again, the clean one not
+    assert got["Hr-Livno.ogg"]["author"] == "\u00c0nt\u00f3 (User:Aradic-es)"
+    assert got["Fi-Helsinki.ogg"]["author"] == "Ana"
+
+
+def test_a_signature_never_takes_an_earlier_users_link():
+    # A derived file names the original's author, then signs: the signature is the second user's alone.
+    artist = ('<a href="//x/File:A.svg">A.svg</a> : <a href="//x/wiki/User:Sodacan" title="User:Sodacan">Sodacan</a> '
+              'derivative work: <a href="//x/wiki/User:Fry1989" title="User:Fry1989">Fry1989</a> '
+              '(<a href="//x/wiki/User_talk:Fry1989" title="User talk:Fry1989">talk</a>)')
+    assert commons._clean(artist) == "A.svg : Sodacan derivative work: Fry1989"
+
+
+def test_more_author_cells_are_read():
+    # Bergamo's arms (revision 1236316155): `{{COAInformation}}` with `|author=`; the credit was empty.
+    page = "{{COAInformation\n |blazon = x\n |author = {{U|Gb89.2}}\n |source = {{own based}}\n{{Attrib|File:A.svg|Mnemoc}}\n}}"
+    assert commons.author_cell(page) == "{{U|Gb89.2}}"
+    assert commons.credit_from_cell(commons.author_cell(page), render=None) == "Gb89.2"
+    # A creator box gives its name, an external link its label.
+    assert commons.author_text("{{Creator:Yevgeny Ukhnalyov}}") == "Yevgeny Ukhnalyov"
+    assert commons.plain_credit("[http://katyshev.livejournal.com Katyshev]") == "Katyshev"
+
+
+def test_a_creator_box_rendered_inside_another_template_leaves_its_name():
+    rendered = ("Original: Tibor Piros (1922–2010) Description Hungarian graphic artist Date of birth/death "
+                "27 January 1922 28 July 2010 Authority file : Q62648253 creator QS:P170,Q62648253 Vector: Thommy")
+    cell = "{{AutVec|{{Creator|Wikidata=Q62648253}}|Thommy}}"
+    assert commons.credit_from_cell(cell, lambda text: rendered) == "Original: Tibor Piros Vector: Thommy"
+    assert commons.author_text("{{AutVec|{{Creator:Tibor Piros}}|Thommy}}") == "{{AutVec|Tibor Piros|Thommy}}"

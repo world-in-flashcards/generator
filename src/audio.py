@@ -611,8 +611,12 @@ def batches(titles: list[str], prefix: str = "") -> list[list[str]]:
 def videoinfo(files: list[str], http: Http, cache_path: Path) -> dict[str, dict]:
     """file -> ``{"mp3": url, "licence", "author", "title"}`` from the API's `videoinfo` derivatives, cached in
     ``cache_path`` so a rerun asks only for files it has not seen."""
+    from . import commons
+
     cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
-    todo = sorted(f for f in set(files) if f not in cache)
+    # An answer stored before the author was read through `commons.credit_of` may hold a pasted talk-page
+    # signature whose user link is gone with the markup: it is asked again, not trusted.
+    todo = sorted(f for f in set(files) if f not in cache or commons.signature_text(cache[f].get("author", "")))
     for batch in batches(todo, "File:"):
         data = http.get(API, params={
             "action": "query", "format": "json", "formatversion": "2", "redirects": "1", "maxlag": MAXLAG,
@@ -633,7 +637,8 @@ def videoinfo(files: list[str], http: Http, cache_path: Path) -> dict[str, dict]
                 return " ".join(re.sub(r"<[^>]+>", " ", str((meta.get(k) or {}).get("value", ""))).split())
             mp3 = next((d.get("src", "") for d in info.get("derivatives") or [] if d.get("transcodekey") == "mp3"), "")
             cache[f] = {"title": title, "missing": bool(page.get("missing")) or not page, "mp3": mp3,
-                        "licence": clean("LicenseShortName"), "author": clean("Artist")}
+                        "licence": clean("LicenseShortName"),
+                        "author": commons.credit_of({"Artist": meta.get("Artist") or {}})}
         safewrite.write_text(cache_path, json.dumps(cache, ensure_ascii=False, indent=1, sort_keys=True) + "\n")
     return {f: cache[f] for f in files if f in cache}
 

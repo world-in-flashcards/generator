@@ -103,6 +103,60 @@ def test_the_list_is_the_live_cards_pictures_each_with_a_way_to_get_it(home, mon
     assert picturelist.check() == []
 
 
+PDF = "https://gov.example/ViewDocument?id=7"
+
+
+def pdf_of(*pictures: Image.Image) -> bytes:
+    """A PDF of one picture per page, each stored as a JPEG, as a scanned notification is."""
+    out = io.BytesIO()
+    pictures[0].save(out, "PDF", save_all=True, append_images=list(pictures[1:]))
+    return out.getvalue()
+
+
+def scan(tmp_path) -> tuple[bytes, object]:
+    second = Image.new("RGB", (30, 20), (200, 30, 40))
+    second.paste((255, 255, 255), (8, 6, 20, 14))
+    held = tmp_path / "scan.pdf"
+    held.write_bytes(pdf_of(Image.new("RGB", (30, 20), (0, 0, 200)), second))
+    return held.read_bytes(), held
+
+
+def test_a_page_disc_is_cut_from_the_one_picture_on_its_page_with_a_smooth_edge(tmp_path):
+    _pdf, held = scan(tmp_path)
+    second = picturelist.cut(held, (4, 4, 16, 16), picturelist.PAGE_DISC, 2)
+    assert second != picturelist.cut(held, (4, 4, 16, 16), picturelist.PAGE_DISC, 1)
+    with Image.open(io.BytesIO(second)) as piece:
+        assert piece.size == (12, 12) and piece.mode == "RGBA"
+        alpha = piece.getchannel("A").histogram()
+    # Not the hard circle of `disc`: the edge takes values between none and all.
+    assert sum(1 for level, n in enumerate(alpha) if n and 0 < level < 255) > 2
+    with pytest.raises(OSError, match="not a page 3"):
+        picturelist.cut(held, (4, 4, 16, 16), picturelist.PAGE_DISC, 3)
+    with pytest.raises(OSError, match="names a page"):
+        picturelist.cut(held, (4, 4, 16, 16), picturelist.PAGE_DISC)
+    assert picturelist.split_page(f"{PDF}#page=2") == (PDF, 2)
+    assert picturelist.split_page(PDF) == (PDF, None)
+
+
+def test_a_picture_cut_from_a_stored_pdf_is_listed_with_its_page(home, monkeypatch):
+    tables, media = home
+    data = tables.parent / "datasets"
+    pdf, held = scan(tables.parent)
+    (data / "web").mkdir(parents=True)
+    (data / "web/3333333333333333.raw").write_bytes(pdf)
+    (data / "web/index.tsv").write_text(f"sha\turl\n3333333333333333\t{PDF}\n", encoding="utf-8")
+    (media / "government/EST-e1.png").write_bytes(picturelist.cut(held, (4, 4, 16, 16), picturelist.PAGE_DISC, 2))
+    with (media / "government/sources.tsv").open("a", encoding="utf-8") as out:
+        out.write(f"EST-e1.png\t{PDF}\tFree reproduction\tGovernment\tthe emblem as notified (web:3333333333333333); "
+                  f"recipe: kind=cropped-from-publication ;; box=4,4,16,16 ;; original={PDF} ;; "
+                  f"original_cite=web:3333333333333333 ;; page=2 ;; size=12x12\t\n")
+    with (tables / "entities.tsv").open("a", encoding="utf-8") as out:
+        out.write("T9\tEST\tg9\tlive\t\n")
+    row = written(home, monkeypatch)["data/government/EST-e1.png"]
+    assert (row["how"], row["address"], row["box"]) == ("page-disc", f"{PDF}#page=2", "4,4,16,16")
+    assert picturelist.check() == []
+
+
 def test_only_our_own_pictures_are_copied_into_the_data_repo(home, monkeypatch):
     tables, media = home
     (tables / "redraws").mkdir()

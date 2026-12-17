@@ -432,3 +432,20 @@ def test_a_part_too_small_for_its_hatch_is_drawn_as_its_outline():
     hatched, bare = render._hatchable_parts(scrap.union(strip).union(thin), spacing)
     assert hatched.equals(strip)
     assert bare.equals(scrap.union(thin))
+
+
+def test_cards_refuse_a_render_file_record(tmp_path, monkeypatch):
+    """`--cards --canvases` reads a code -> main/detail record (`lakesurvey --canvases`). Given a render's file record
+    (`build/media/canvases.json`, keyed `<code>-m.svg`), no card would match and `--apply` would empty the table: the
+    run stops instead."""
+    import json
+
+    from src import workers
+
+    record = tmp_path / "canvases.json"
+    record.write_text(json.dumps({"FIN-m.svg": {"key": "0", "canvases": {"main": {}}}}), encoding="utf-8")
+    monkeypatch.setattr(disputed, "_config", lambda: SimpleNamespace())
+    monkeypatch.setattr(workers, "store_for", lambda cfg: SimpleNamespace())
+    monkeypatch.setattr(disputed, "measure_cards", lambda *a, **k: pytest.fail("measured a file record"))
+    with pytest.raises(SystemExit, match="not a code -> main/detail record"):
+        disputed.main(["--cards", "--canvases", str(record), "--apply"])

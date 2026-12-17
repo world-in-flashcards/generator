@@ -328,8 +328,9 @@ def get(item: Item, net: Net, originals: Originals) -> None:
         _unpack(item)
     elif item.how in picturelist.CUTS:
         box = tuple(int(v) for v in item.row["box"].split(","))
+        address, page = picturelist.split_page(item.address)
         try:
-            data = picturelist.cut(originals(item.address), box, item.how)
+            data = picturelist.cut(originals(address), box, item.how, page)
         except OSError as exc:
             raise NotFetched(f"no picture at the address: {exc}") from exc
         _keep(data, item)

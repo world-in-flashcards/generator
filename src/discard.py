@@ -104,10 +104,16 @@ was sourced by a person, and the one ruling that lets a command remove one is th
   cell is refused, and listed, unless they are the same picture at
   :data:`reattribute.MATCH_AT` or closer. No local copy is a refusal too: unverified is not
   verified.
-- **A staged file in the same slot goes with it**, each with its own `rejected.tsv` row, since
+- **A staged copy of the same file goes with it**, each with its own `rejected.tsv` row, since
   otherwise the staged copy of the same logotype would supply the role the moment the checked
   one left. And without ``checked``, a ruling citing :data:`SCRIPT_RULING` whose checked file
   still fills the slot is refused rather than half carried out.
+- **A reject removes only the rejected files** (ruled 2026-12-17 by Jens Nordmark (@nordmarj)):
+  a staged file in the slot whose attribution row names another file - the replacement waiting
+  in `fotw_images` or `government` for the checked file to leave, a person's choice - is not the
+  file the verdict names, so it stays, and the decision lists it as kept (:attr:`Decision.kept`).
+  The same holds without ``checked``: of the staged files in the slot, only those naming the
+  file the verdict reaches go.
 
 **A second warrant: a verdict a person gave on the cell itself** (ruled 2026-10-03 by Jens
 Nordmark (@nordmarj), so that his `reject` on a checked picture is carried out).
@@ -233,6 +239,10 @@ class Decision:
     # Where the file went some other way than this command - by hand, with no rejected.tsv row
     # possible - the stamp in the question's note that says so (:data:`STATE_ALREADY`).
     carried: str = ""
+    # Staged files in the slot that name another file than the one the verdict reaches - a
+    # replacement waiting to ship - and so stay (ruled 2026-12-17: a reject removes only the
+    # rejected files).
+    kept: tuple[Path, ...] = ()
 
     @property
     def code(self) -> str:
@@ -705,6 +715,7 @@ def decide(ruling: Ruling, *, layers, staging, rejected=(), ruled_no_image=(), v
     under = _warrant_of(phrase)
     cites = bool(under)
     checked: list[Checked] = []
+    kept: list[Path] = []
     if protected and ruling.standing:
         # A standing verdict already carried out on the file it was about - a staged copy, gone,
         # its rejected.tsv row written - says nothing about the checked file in the slot, a
@@ -749,6 +760,14 @@ def decide(ruling: Ruling, *, layers, staging, rejected=(), ruled_no_image=(), v
         if wanted:
             found = [p for p in found
                      if infobox.normalise(_attribution(p.parent, p.name)[0]) != wanted]
+        # Only a staged copy of the checked file itself goes with it (ruled 2026-12-17: a reject
+        # removes only the rejected files). A staged file naming another file - FOTW's drawing in
+        # `fotw_images`, a government file, waiting for the checked file to leave - is the
+        # replacement, and stays.
+        named = {infobox.normalise(item.filename) for item in checked}
+        kept = [p for p in found
+                if infobox.normalise(_attribution(p.parent, p.name)[0]) not in named]
+        found = [p for p in found if p not in kept]
     if not found and not checked:
         if drawn:
             return Decision(ruling, STATE_ALREADY, role=role, filename=drawn_from,
@@ -804,6 +823,12 @@ def decide(ruling: Ruling, *, layers, staging, rejected=(), ruled_no_image=(), v
         if ruling.standing and not checked and ruled and filename not in ruled:
             return Decision(ruling, STATE_ALREADY, role=role, filename=sorted(ruled)[0],
                             provenance=provenance, other=filename)
+        if not checked:
+            # The verdict reaches the file the card draws, the first staged; a file in a later
+            # staging layer naming another file is a replacement, not that file, and stays.
+            same = [p for p in found if _attribution(p.parent, p.name)[0] == filename]
+            kept += [p for p in found if p not in same]
+            found = same
 
     # What the deck actually draws from this file, so the right render is pruned: a lone `-e2`
     # is promoted to emblem1 by `find_layered`, and asking for `-e2`'s basename would miss it.
@@ -823,7 +848,8 @@ def decide(ruling: Ruling, *, layers, staging, rejected=(), ruled_no_image=(), v
     return Decision(ruling, STATE_REMOVE, role=role, files=tuple(found), filename=filename,
                     provenance=provenance, renders=tuple(renders), rule_no_image=rule,
                     outranked_by=survivor if ruling.no_image else None, checked=tuple(checked),
-                    under=under if checked else "", cited=phrase if checked else "")
+                    under=under if checked else "", cited=phrase if checked else "",
+                    kept=tuple(kept))
 
 
 # --- carrying it out ---------------------------------------------------------------

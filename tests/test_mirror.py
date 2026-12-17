@@ -101,6 +101,85 @@ def test_clean_wikitext_strips_nested_templates_refs_and_file_links():
     assert "shown" in text and "Target" not in text and "bold" in text and "'''" not in text
 
 
+def test_a_self_closing_ref_is_not_read_as_an_open_one():
+    # The defect: `<ref name="x" />` matched as an opening tag, so everything up to the next
+    # `</ref>` went with it - in the stored currency articles, whole Etymology sections. The
+    # shape here is theirs: a named ref reused in the lead, then a section, then a full ref.
+    text = mirror.clean_wikitext(
+        'The som is the currency of the country.<ref name="ISO61"/> It is divided into 100 tyiyn.\n\n'
+        '==Etymology==\nThe word som means "pure" in several Turkic languages.<ref>{{cite web|x}}</ref>\n'
+        'A later sentence.<ref name=short/> And one more.<ref name="b" >{{cite|y}}</ref> End.')
+    assert "divided into 100 tyiyn" in text
+    assert "==Etymology==" in text and 'means "pure"' in text
+    assert "A later sentence." in text and "And one more." in text and "End." in text
+    assert "ref" not in text and "cite" not in text
+
+
+@pytest.mark.parametrize("wikitext, kept, gone", [
+    # a slash inside an attribute does not make a tag self-closing
+    ('a<ref name="x/y">{{cite|z}}</ref> b', ["a", "b"], ["cite", "x/y", "ref"]),
+    # `<references/>` and a block of list-defined refs, the block taken whole
+    ("prose\n==Notes==\n<references />\nafter", ["prose", "==Notes==", "after"], ["references"]),
+    ('prose<ref name=a/>\n<references>\n<ref name="a">{{cite|n}}</ref>\n</references>\nafter',
+     ["prose", "after"], ["references", "cite", "ref"]),
+    # a ref inside a comment goes with the comment; a comment inside a ref with the ref
+    ("a <!-- <ref>hidden</ref> --> b<ref>c <!-- note --></ref> d", ["a", "b", "d"], ["hidden", "note", "ref"]),
+    # a comment holding a lone self-closing ref, then prose and a real ref
+    ("a <!-- <ref name=q/> --> b <ref>{{cite}}</ref> c", ["a", "b", "c"], ["ref", "cite"]),
+    # a tag name in another case is the same tag
+    ("a<REF NAME=x/> b <Ref>{{cite}}</Ref> c", ["a", "b", "c"], ["REF", "Ref", "cite"]),
+    # an opening ref never closed: the tag alone goes
+    ('a<ref name="lost"> b c', ["a", "b c"], ["lost"]),
+    # a nowiki span is literal: a ref written inside one is not a real ref
+    ("write <nowiki><ref></nowiki> for a note; then prose<ref>{{cite}}</ref> ends",
+     ["<nowiki><ref></nowiki> for a note; then prose", "ends"], ["cite"]),
+])
+def test_refs_comments_references_and_nowiki_are_each_taken_as_whole_tags(wikitext, kept, gone):
+    text = mirror.clean_wikitext(wikitext)
+    for piece in kept:
+        assert piece in text, (piece, text)
+    for piece in gone:
+        assert piece not in text.replace("<nowiki><ref></nowiki>", ""), (piece, text)
+
+
+def test_a_page_with_no_self_closing_ref_cleans_as_before():
+    # The fix moves only what the old cleaner lost: plain refs, comments and templates as before.
+    text = ("{{Infobox|a={{b}}}}\nThe '''X''' is a place.<ref>{{cite|1}}</ref> <!-- c -->It has "
+            "[[Y|a river]].<ref name=n>z</ref>\n\n\n\n==History==\nText.")
+    # the old cleaner's output for this text, byte for byte
+    assert mirror.clean_wikitext(text) == " \nThe X is a place.   It has a river. \n\n==History==\nText."
+
+
+# The three stored currency articles the defect was found in (2026-12-17): each lost its Etymology
+# section, and with it the sentence its `currency_origin.tsv` row quotes.
+CURRENCY_PAGES = [("1227470", "1382576354", "Kyrgyz som", 'means "pure"'),
+                  ("636476", "1390972734", "Moldovan leu", 'means "lion"'),
+                  ("57196", "1388962801", "Malawian kwacha", 'meaning "it has dawned"')]
+
+
+def _stored(pageid, revid):
+    from src import datasets
+    base = datasets.path("wikipedia") / "en"
+    for path in (base / f"{pageid}@{revid}.json", base / f"{pageid}.json"):
+        if path.exists():
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            if str(stored.get("revid")) == revid:
+                return stored
+    return None
+
+
+@pytest.mark.parametrize("pageid, revid, title, phrase", CURRENCY_PAGES)
+def test_the_stored_currency_articles_keep_their_etymology(pageid, revid, title, phrase):
+    stored = _stored(pageid, revid)
+    if stored is None:
+        pytest.skip("the Wikipedia mirror is not on this disk (data/ is not committed)")
+    assert stored["title"] == title
+    text = mirror.clean_wikitext(stored["wikitext"])
+    assert "Etymology" in text
+    assert phrase in " ".join(text.split())
+    assert "<ref" not in text.lower() and "</ref" not in text.lower()
+
+
 def test_serve_passes_only_the_schemas_arguments(root, tmp_path_factory):
     # A model must not be able to point the reader at another directory.
     elsewhere = tmp_path_factory.mktemp("elsewhere")
