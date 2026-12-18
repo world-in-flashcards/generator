@@ -14,10 +14,12 @@ running Anki: its whole interface is files on disk. Prebuilt decks are published
 
 ## Status
 
-The code is published as it is used, before it can run on its own. From a fresh clone you can read it, check a list of
-region codes, run the offline tests and fetch the pictures, the recordings and the map data other than Overture's. **A
-map or a deck cannot be built from the public repositories alone yet**: the maps use a release of Overture Maps that its
-server no longer holds, until this project moves to a newer one. To use the cards, take a prebuilt deck from
+The code is published as it is used. From a fresh clone you can read it, check a list of region codes, run the
+offline tests and fetch the pictures, the recordings and the map data other than Overture's. **A map or a deck
+cannot be built from the public repositories alone**: the maps use Overture Maps release 2026-09-23.1, which its
+server no longer holds, and a few files have to be downloaded by hand (see [Fetching the data](#fetching-the-data)).
+Getting those is up to whoever rebuilds; this project does not host them. Moving to a newer Overture release has
+not been tried, and its maps would differ from the published deck's. To use the cards, take a prebuilt deck from
 [decks](https://github.com/world-in-flashcards/decks).
 
 ## The parts
