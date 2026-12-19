@@ -1,5 +1,5 @@
-"""Heraldry of the World's pages on the deck's countries and their first-level units, stored as text a
-reading can cite.
+"""Heraldry of the World's pages on the deck's countries and their units, at each level the deck has, stored as
+text a reading can cite.
 
 Approved 2026-10-06 by Jens Nordmark (@nordmarj): *"Use heraldry of the world. save relevant pages
 similarly as flags of the world"* - so this is :mod:`src.fotw`'s design, and reuses its machinery
@@ -10,6 +10,8 @@ similarly as flags of the world"* - so this is :mod:`src.fotw`'s design, and reu
     uv run python -m src.hotw --store --titles FILE      # ... the titles of a table's `page` column, in its order
     uv run python -m src.hotw --plan [ISO3 ...]          # country pages and their lists; plan.tsv; the count
     uv run python -m src.hotw --fetch [ISO3 ...]         # ... then every planned page; resumable
+    uv run python -m src.hotw --fetch --level 2 [ISO3 ...]          # ... only the second level's lists and pages
+    uv run python -m src.hotw --plan --offline --level 2 [ISO3 ...] # the second level sized; asks and writes nothing
     uv run python -m src.hotw --remap                    # re-derive codes offline; unmapped.tsv
     uv run python -m src.hotw --status                   # what is stored, and how many planned pages wait
     uv run python -m src.hotw --terms                    # the wiki's stated rights and its copyright page, stored
@@ -64,8 +66,21 @@ What is fetched
    :func:`list_allowance` of the level's cards gives only the pages a code join names, the rest left
    ``over-cap``.
 
+4. **One level down**, for a country with second-level cards (``second_level_units.tsv``): the lists each
+   first-level page the plan holds offers in its **own** text, under a label carrying the noun of the country's
+   second-level cards, judged by the second-level cards that lie in that first-level card where a code join says
+   which card the page is (:func:`_descend`). A first-level page not yet held is read once a fetch has stored it:
+   ``--fetch`` plans again after storing one, in the same run. A second-level list the country page offers is
+   read as any of its lists. ``--level N`` makes a run request only that level's lists and unit pages; the plan
+   it writes still holds every level, so a run of one level never drops the other's rows.
+
 Nothing further is followed: no link a template adds (the site's navigation, its stamps and postcards
-pages), no town or municipality list, no list below the levels the deck has.
+pages), no membership category (``[[Category:Abruzzo]]``, every page filed under a unit), no town or
+municipality list, no list below the levels the deck has. A planned second-level unit
+(``second_level_planned.tsv``) is no card, so no plan row names it: its pages are the titles its own Wikipedia
+pages cite (``--wikipedia-ids --planned``, then ``--store --titles``). ``--plan --offline --level 2`` sizes the
+second level from the stored pages, cards and planned units both (:func:`size_second_level`): it asks nothing,
+takes no lock and writes nothing.
 
 A page's codes: never by name
 -----------------------------
@@ -158,6 +173,7 @@ import re
 import sys
 import os
 import time
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from html import unescape
@@ -1062,12 +1078,24 @@ def list_allowance(cards: int) -> int:
     return cards + max(5, cards // 2)
 
 
-def list_tier(label: str, tiers: list[tuple[frozenset, int]]) -> list[int]:
-    """The card counts of the deck's levels whose noun the label carries; none for a label that marks a
-    historical or thematic list (:data:`NOT_LIST`)."""
+def fold(text: str) -> str:
+    """The text without its diacritics (``Préfectures`` -> ``Prefectures``), for matching a label's words."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(ch))
+
+
+def list_levels(label: str, tiers: list[tuple[frozenset, int]]) -> list[int]:
+    """The deck's levels (1 the first) whose noun the label carries, its diacritics aside; none for a label that
+    marks a historical or thematic list (:data:`NOT_LIST`)."""
+    label = fold(label)
     if NOT_LIST.search(label):
         return []
-    return [cards for nouns, cards in tiers if cards and (pattern := noun_pattern(nouns)) and pattern.search(label)]
+    return [n for n, (nouns, cards) in enumerate(tiers, 1)
+            if cards and (pattern := noun_pattern(nouns)) and pattern.search(label)]
+
+
+def list_tier(label: str, tiers: list[tuple[frozenset, int]]) -> list[int]:
+    """The card counts of the deck's levels whose noun the label carries (:func:`list_levels`)."""
+    return [tiers[n - 1][1] for n in list_levels(label, tiers)]
 
 
 def plan_subdivisions(iso3: str, country: str, lists: list[tuple[str, str, list[str]]],
@@ -1109,13 +1137,53 @@ def country_titles(countries: list[str], wiki0: dict[str, set[str]], read0: dict
     return titles, how, missing
 
 
+LEVELS = frozenset({1, 2})                # the levels of units a plan reaches below the country
+
+
+class _HeldOnly:
+    """A network that is never asked, for a list a run reads only where it is already held: one at a level
+    the run does not fetch (``--level``)."""
+    offline = True
+    requests = 0
+
+    def __init__(self, log) -> None:
+        self.log = log
+
+
+@dataclass
+class Below:
+    """What a plan reaches of one country's second level: the nouns and number of its second-level cards, the
+    first-level pages read for lists of them (``parents``) and those not yet held (``unread``: their lists are
+    known once they are fetched), the second-level lists planned, and the unit pages they give."""
+    iso3: str
+    country: str
+    nouns: frozenset
+    cards: int
+    parents: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
+    lists: list[str] = field(default_factory=list)
+    pages: list[str] = field(default_factory=list)
+    over: list[str] = field(default_factory=list)
+
+
+def second_level(regions: fotw.Regions, iso3: str) -> tuple[set[str], Counter]:
+    """``(the country's second-level cards, how many lie in each first-level card)``, from
+    `second_level_units.tsv` as :func:`src.fotw.load_regions` read it."""
+    codes = {c for c in regions.by_country.get(iso3, []) if c in regions.second}
+    return codes, Counter(regions.second_parent.get(c, "") for c in codes)
+
+
 def discover(net, store: Store, countries: list[str], regions: fotw.Regions, wiki: dict[str, set[str]],
              reading: dict[str, set[str]], refresh: bool = False, health: fotw.Health | None = None,
-             tiers: dict[str, list[tuple[frozenset, int]]] | None = None, pictures: "PictureStore | None" = None
+             tiers: dict[str, list[tuple[frozenset, int]]] | None = None, pictures: "PictureStore | None" = None,
+             levels: frozenset = LEVELS, below: dict[str, Below] | None = None
              ) -> tuple[list[fotw.Candidate], list[str], bool]:
     """Fetch each country's page and the lists of its units; return every planned page, the countries no
     code join gives a page, and whether the run's cap on requests stopped it (the country it stopped in is
-    left out of the plan whole, so its earlier rows stand)."""
+    left out of the plan whole, so its earlier rows stand).
+
+    A country with second-level cards is planned one level down as well (:func:`_descend`), and what that
+    reaches is recorded in ``below``. A list at a level ``levels`` leaves out is read only where it is held."""
     from . import notedata
 
     tiers = load_tiers(regions) if tiers is None else tiers
@@ -1123,24 +1191,29 @@ def discover(net, store: Store, countries: list[str], regions: fotw.Regions, wik
     read0, read1 = split_levels(reading)
     titles, how, missing = country_titles(countries, wiki0, read0)
     named: dict[str, set[str]] = {}
+    named_codes: dict[str, dict[str, set[str]]] = {}
     for joined in (wiki1, read1):
         for t, codes in joined.items():
             for c in codes:
                 named.setdefault(notedata.country_of(c), set()).add(t)
+                named_codes.setdefault(notedata.country_of(c), {}).setdefault(t, set()).add(c)
     all_country_titles = set(titles.values()) | set(wiki0) | set(read0)
     plan: list[fotw.Candidate] = []
     for n, (iso3, title) in enumerate(sorted(titles.items()), 1):
         net.log(f"[plan {n}/{len(titles)}] {iso3} {title}")
         try:
             plan.extend(_discover_country(net, store, iso3, title, how[iso3], tiers.get(iso3, []),
-                                          named.get(iso3, set()), all_country_titles, refresh, health, pictures))
+                                          named.get(iso3, set()), all_country_titles, refresh, health, pictures,
+                                          levels, named_codes.get(iso3, {}), second_level(regions, iso3), below))
         except CapReached:
             return plan, missing, True
     return plan, missing, False
 
 
 def _discover_country(net, store: Store, iso3: str, title: str, how: str, tiers, named: set[str],
-                      skip: set[str], refresh: bool, health, pictures=None) -> list[fotw.Candidate]:
+                      skip: set[str], refresh: bool, health, pictures=None, levels: frozenset = LEVELS,
+                      named_codes: dict[str, set[str]] | None = None, second=None,
+                      below: dict[str, Below] | None = None) -> list[fotw.Candidate]:
     plan = [fotw.Candidate(iso3, title, COUNTRY, how)]
     row = fetch_title(net, store, title, iso3, COUNTRY, refresh, health, pictures=pictures)
     if row is None:
@@ -1148,26 +1221,117 @@ def _discover_country(net, store: Store, iso3: str, title: str, how: str, tiers,
     country = row["title"]
     text = store.wikitext(country)
     lists: list[tuple[str, str, list[str]]] = []
+    targets: list[tuple[str, list[int]]] = []                  # each list asked for, and its levels
     if not is_country_page(text):
         net.log(f"  {country} is not a country's own page (a national-arms page, or one with no division "
                 f"heading): no list is read from it; the country's own page needs a join of its own")
         text = ""
     for source in page_lists(text):
-        if not list_tier(source.label, tiers):
+        found = list_levels(source.label, tiers)
+        if not found:
             continue
         if source.kind == INLINE:
             lists.append((country, source.label, source.titles))
             continue
         plan.append(fotw.Candidate(iso3, source.target, SUBDIVISION_INDEX, country))
-        if source.kind == CATEGORY_LIST:
-            got = fetch_list(net, store, source.target, iso3, refresh, health)
-            members = store.links(got["title"]) if got else []
-        else:
-            got = fetch_title(net, store, source.target, iso3, SUBDIVISION_INDEX, refresh, health, pictures=pictures)
-            members = own_links(store.wikitext(got["title"])) if got else []
+        targets.append((source.target, found))
+        got, members = _read_list(net if levels & set(found) else _HeldOnly(net.log), store, source, iso3,
+                                  refresh, health, pictures)
         if got is not None:
             lists.append((got["title"], source.label, members))
-    return plan + plan_subdivisions(iso3, country, lists, tiers, named, skip)
+    plan += plan_subdivisions(iso3, country, lists, tiers, named, skip)
+    if len(tiers) > 1 and second is not None:
+        info = Below(iso3, country, *tiers[1])
+        info.lists = [t for t, found in targets if 2 in found and 1 not in found]
+        plan = _descend(net, store, iso3, country, plan, lists, tiers, skip, refresh, health, pictures, levels,
+                        named_codes or {}, second, info)
+        if below is not None:
+            below[iso3] = info
+    return plan
+
+
+def _read_list(net, store: Store, source: ListSource, iso3: str, refresh: bool, health, pictures):
+    """``(the list's row, its member titles)``: a category's members, or the pages a list page's own text links.
+    A network that is never asked reads a held list as it is, whatever ``refresh`` says."""
+    refresh = refresh and not getattr(net, "offline", False)
+    if source.kind == CATEGORY_LIST:
+        got = fetch_list(net, store, source.target, iso3, refresh, health)
+        return got, (store.links(got["title"]) if got else [])
+    got = fetch_title(net, store, source.target, iso3, SUBDIVISION_INDEX, refresh, health, pictures=pictures)
+    return got, (own_links(store.wikitext(got["title"])) if got else [])
+
+
+def _descend(net, store: Store, iso3: str, country: str, plan: list[fotw.Candidate], lists, tiers, skip: set[str],
+             refresh: bool, health, pictures, levels: frozenset, named_codes: dict[str, set[str]], second,
+             info: Below) -> list[fotw.Candidate]:
+    """The plan one level down: the second-level lists each first-level page's **own** text offers, read as a
+    country page's are, and the unit pages they give.
+
+    The first-level pages are the plan's own: the pages it fetches from a list whose label carries the first
+    level's noun, and the pages a code join names for a first-level card. Only a held page is read (one not
+    yet held is ``unread``: its lists are known once it is fetched). A list counts only where its label carries
+    the noun of the country's second-level cards, and is judged by the cards that lie in that first-level card
+    where a code join says which card the page is, by all the country's second-level cards where none does; a
+    page of a first-level card that holds no second-level card is not read. A membership category
+    (``[[Category:Abruzzo]]``), a template's links and anything else the page's own text does not offer as a
+    list are never read, so no page is found by its name and none by the site's navigation."""
+    codes2, per_parent = second
+    nouns2, cards2 = tiers[1]
+    by_level: dict[int, set[str]] = {1: set(), 2: set()}
+    for _, label, titles in lists:
+        found = list_levels(label, tiers)
+        for t in titles:
+            if 1 in found:
+                by_level[1].add(t)
+            elif 2 in found:
+                by_level[2].add(t)
+    subdivisions = [c for c in plan if c.kind == SUBDIVISION]
+    parents = [c.page for c in subdivisions if c.decision == fotw.FETCH and
+               (c.page in by_level[1] or named_codes.get(c.page, set()) - codes2)]
+    level2 = {c.page for c in subdivisions if c.page not in parents and
+              (c.page in by_level[2] or named_codes.get(c.page, set()) & codes2)}
+    at = {c.page: n for n, c in enumerate(plan)}
+    first = set(parents)
+    for parent in parents:
+        row = store.find(parent)
+        joined = (named_codes.get(parent, set()) | set((row or {}).get("codes", "").split())) - codes2
+        joined = {c for c in joined if "-" in c or "." in c}
+        cards = sum(per_parent.get(c, 0) for c in joined) if joined else cards2
+        if not cards:
+            continue                                   # a first-level card with no second-level card in it
+        if not store.held(parent) or not row or row.get("http_status") != "200":
+            info.unread.append(parent)
+            continue
+        page = row["title"]
+        tier = [(nouns2, cards)]
+        found_lists: list[tuple[str, str, list[str]]] = []
+        for source in page_lists(store.wikitext(page)):
+            if not list_tier(source.label, tier):
+                continue
+            if source.kind == INLINE:
+                found_lists.append((page, source.label, source.titles))
+                continue
+            if source.target not in at:
+                at[source.target] = len(plan)
+                plan.append(fotw.Candidate(iso3, source.target, SUBDIVISION_INDEX, page))
+            if source.target not in info.lists:
+                info.lists.append(source.target)
+            got, members = _read_list(net if 2 in levels else _HeldOnly(net.log), store, source, iso3,
+                                      refresh, health, pictures)
+            if got is not None:
+                found_lists.append((got["title"], source.label, members))
+        info.parents.append(page)
+        for c in plan_subdivisions(iso3, page, found_lists, tier, set(), skip | first | {country}):
+            level2.add(c.page)
+            if c.page not in at:
+                at[c.page] = len(plan)
+                plan.append(c)
+            elif plan[at[c.page]].decision == fotw.OVER_CAP and c.decision == fotw.FETCH:
+                plan[at[c.page]] = c
+    for c in plan:
+        if c.kind == SUBDIVISION and c.page in level2:
+            (info.pages if c.decision == fotw.FETCH else info.over).append(c.page)
+    return plan
 
 
 def waiting(store: Store, titles: dict[str, str], plan_rows: list[dict]) -> dict[str, int]:
@@ -1307,7 +1471,7 @@ def summarise(store: Store) -> str:
 README_TEXT = """# data/hotw - Heraldry of the World's pages, as text
 
 What: the pages Heraldry of the World (HotW, https://www.heraldry-wiki.com/heraldrywiki/) publishes on
-the deck's countries and their first-level units, written by `python -m src.hotw` (approved
+the deck's countries and their units at the levels the deck has, written by `python -m src.hotw` (approved
 2026-10-06 by Jens Nordmark (@nordmarj), stored like Flags of the World). Not committed: the text is
 HotW's contributors'. **One compiler's evidence, not an authority.**
 
@@ -1779,6 +1943,111 @@ def status(args) -> str:
             f"{pictures_summary(store, PictureStore.open(args.look_root))}")
 
 
+# ---------------------------------------------------------------------------- the second level, sized offline
+
+def planned_units(countries: list[str] | None = None) -> list:
+    """The planned second-level units (`second_level_planned.tsv`) that are not yet cards, of the named
+    countries or of every country."""
+    from . import planned
+
+    return planned.select(planned.waiting(planned.load()), countries or None)
+
+
+def pictures_per_page(store: Store) -> float:
+    """How many pictures of its own a stored unit page shows, on average: measured over the store's
+    ``subdivision`` pages the API served (:func:`page_pictures`)."""
+    counts = [len(page_pictures(store.wikitext(r["title"]), store.html(r["title"]), r["title"]))
+              for r in store.rows.values()
+              if r.get("http_status") == "200" and r["kind"] == SUBDIVISION and store.wikitext(r["title"])]
+    return sum(counts) / len(counts) if counts else 0.0
+
+
+def size_second_level(store: Store, regions: fotw.Regions, wiki: dict[str, set[str]], reading: dict[str, set[str]],
+                      countries: list[str], units: list, pause: float, tiers=None, log=lambda m: None) -> dict:
+    """What the second level needs, from the stored pages alone: **asks nothing and writes nothing**.
+
+    For each country with second-level cards or planned units: its units; how many have a stored page (a
+    card's by a code join, a planned unit's by the title its own Wikipedia page cites); the plan one level down
+    (:func:`discover` over an offline network); the lists still to request; the first-level pages not yet held,
+    each a request and then perhaps a list; the unit pages known to wait, and at most a level's
+    :func:`list_allowance` more from each country's lists not yet read; the pictures those pages would bring
+    at :func:`pictures_per_page`; and the time at ``pause`` seconds a request. The bounds are the planner's own
+    rules, not a forecast of the wiki."""
+    tiers = load_tiers(regions) if tiers is None else tiers
+    by_country: dict[str, list] = {}
+    for u in units:
+        by_country.setdefault(u.country, []).append(u)
+    wanted = countries or sorted({c for c, t in tiers.items() if len(t) > 1} | set(by_country))
+    below: dict[str, Below] = {}
+    discover(fotw.Offline(log), store, wanted, regions, wiki, reading, tiers=tiers, below=below)
+    titles, _, _ = country_titles(wanted, split_levels(wiki)[0], split_levels(reading)[0])
+    cited = fotw.read_rows(Path(store.root) / PLANNED_TITLES)
+    joined = {c for r in store.rows.values() if r.get("http_status") == "200" and r["kind"] == SUBDIVISION
+              for c in r.get("codes", "").split()}
+    per_page = pictures_per_page(store)
+    out: dict[str, dict] = {}
+    for iso3 in wanted:
+        codes2, _ = second_level(regions, iso3)
+        mine = by_country.get(iso3, [])
+        keys = {u.key for u in mine} | {u.item for u in mine if u.item}
+        cites = [r for r in cited if r.get("key") in keys or r.get("item") in keys]
+        b = below.get(iso3)
+        country = store.find(titles[iso3]) if iso3 in titles else None
+        text = store.wikitext(country["title"]) if country and country.get("http_status") == "200" else ""
+        row = {"iso3": iso3, "country_page": titles.get(iso3, ""),
+               "country_page_held": bool(country and country.get("http_status") == "200"),
+               "is_country_page": is_country_page(text), "cards": len(codes2), "planned": len(mine),
+               "cards_with_a_page": len(codes2 & joined),
+               "planned_cited": len({r["page"] for r in cites}),
+               "planned_cited_held": len({r["page"] for r in cites if store.held(r["page"])}),
+               "planned_with_a_page": len({r["key"] for r in cites if store.held(r["page"])}),
+               "lists": list(b.lists) if b else [],
+               "lists_to_request": [t for t in (b.lists if b else []) if not store.held(t)],
+               "parents_read": len(b.parents) if b else 0, "parents_unread": list(b.unread) if b else [],
+               "pages": list(b.pages) if b else [], "over": len(b.over) if b else 0,
+               "pages_held": sum(1 for t in (b.pages if b else []) if store.held(t)),
+               "other_lists": [] if b and (b.lists or b.pages) else
+               [s.label for s in page_lists(text)
+                if not list_levels(s.label, tiers.get(iso3, [])) and not NOT_LIST.search(fold(s.label))]}
+        row["pages_to_fetch"] = len(row["pages"]) - row["pages_held"] + row["planned_cited"] - row["planned_cited_held"]
+        unknown = bool(row["lists_to_request"] or row["parents_unread"])
+        row["pages_bound"] = row["pages_to_fetch"] + (list_allowance(b.cards) if b and unknown else 0)
+        row["pictures"] = round(row["pages_bound"] * per_page)
+        row["requests"] = (len(row["lists_to_request"]) + 2 * len(row["parents_unread"]) + row["pages_bound"]
+                           + row["pictures"])
+        out[iso3] = row
+    total = sum(r["requests"] for r in out.values())
+    return {"countries": out, "pictures_per_page": per_page, "requests": total + (1 if total else 0),
+            "hours": (total + (1 if total else 0)) * pause / 3600, "pause": pause}
+
+
+def sizing_text(got: dict) -> str:
+    """The sizing as lines a person reads: a line a country, then the lists, then the total."""
+    lines = [f"Second level, from the stored pages only (nothing asked, nothing written); "
+             f"{got['pictures_per_page']:.1f} pictures a unit page, measured on the stored unit pages."]
+    for iso3, r in got["countries"].items():
+        page = (f"{r['country_page']}" + ("" if r["country_page_held"] else " (not held)")
+                + ("" if r["is_country_page"] or not r["country_page_held"] else " (no division heading: no list read)")
+                if r["country_page"] else "no country page joined")
+        lines.append(
+            f"{iso3}: {r['cards']} second-level cards ({r['cards_with_a_page']} with a joined page), {r['planned']} "
+            f"planned units ({r['planned_with_a_page']} with a page held of the {r['planned_cited']} titles their "
+            f"Wikipedia pages cite); country page {page}; {len(r['lists'])} second-level lists "
+            f"({len(r['lists_to_request'])} to request), {r['parents_read']} first-level pages read, "
+            f"{len(r['parents_unread'])} not yet held; {len(r['pages'])} unit pages planned ({r['pages_held']} held), "
+            f"{r['over']} over-cap; at most {r['pages_bound']} pages and about {r['pictures']} pictures to fetch: "
+            f"{r['requests']} requests")
+        for t in r["lists_to_request"]:
+            lines.append(f"    list to request: {t}")
+        for t in r["parents_unread"]:
+            lines.append(f"    first-level page not yet held: {t}")
+        for label in r["other_lists"]:
+            lines.append(f"    a list whose label carries no noun of the deck's levels: {label}")
+    lines.append(f"In all at most {got['requests']} requests (robots.txt included), "
+                 f"{got['hours']:.1f} h at {got['pause']:g} s a request.")
+    return "\n".join(lines)
+
+
 def run(args, log, net=None) -> int:
     store = Store.open(args.root)
     wiki_path = Path(args.root) / WIKI_IDS
@@ -1845,26 +2114,42 @@ def run(args, log, net=None) -> int:
                 print(f"web:{row['sha16']}  {row['title']} (revid {row['revid']})  {row['url']}" if row
                       else f"NOT STORED  {title}")
             return 0
-        plan, missing, capped = discover(net, store, countries, regions, wiki, reading, args.refresh, health,
-                                         pictures=pictures)
-        fotw.write_plan(args.root, plan, replan=True)
-        to_fetch = [c for c in plan if c.kind == SUBDIVISION and c.decision == fotw.FETCH]
-        new = [c for c in to_fetch if not store.held(c.page) or args.refresh]
-        over = [c for c in plan if c.decision == fotw.OVER_CAP]
-        log(f"plan: {sum(1 for c in plan if c.kind == COUNTRY)} country pages, "
-            f"{sum(1 for c in plan if c.kind == SUBDIVISION_INDEX)} lists; {len(to_fetch)} subdivision "
-            f"pages ({sum(1 for c in to_fetch if c.mapped)} named by a code join), {len(new)} not yet held - "
-            f"about {len(new) * net.delay / 3600:.1f} h; {len(over)} over-cap")
-        if missing:
-            log(f"no code join gives a country page for {len(missing)}: {' '.join(missing)}")
-        if args.fetch and not capped and not offline:
+        levels = frozenset({args.level}) if getattr(args, "level", None) else LEVELS
+        for _ in range(len(LEVELS)):                    # a first-level page fetched in a round is read in the next
+            below: dict[str, Below] = {}
+            plan, missing, capped = discover(net, store, countries, regions, wiki, reading, args.refresh, health,
+                                             pictures=pictures, levels=levels, below=below)
+            fotw.write_plan(args.root, plan, replan=True)
+            second = {(b.iso3, p) for b in below.values() for p in b.pages + b.over}
+            to_fetch = [c for c in plan if c.kind == SUBDIVISION and c.decision == fotw.FETCH
+                        and (1 if (c.iso3, c.page) not in second else 2) in levels]
+            new = [c for c in to_fetch if not store.held(c.page) or args.refresh]
+            over = [c for c in plan if c.decision == fotw.OVER_CAP]
+            log(f"plan: {sum(1 for c in plan if c.kind == COUNTRY)} country pages, "
+                f"{sum(1 for c in plan if c.kind == SUBDIVISION_INDEX)} lists; {len(to_fetch)} subdivision "
+                f"pages{' of level ' + str(args.level) if getattr(args, 'level', None) else ''} "
+                f"({sum(1 for c in to_fetch if c.mapped)} named by a code join), {len(new)} not yet held - "
+                f"about {len(new) * net.delay / 3600:.1f} h; {len(over)} over-cap")
+            for b in below.values():
+                log(f"  second level {b.iso3}: {len(b.lists)} lists ({sum(1 for t in b.lists if not store.held(t))} "
+                    f"not held), {len(b.pages)} unit pages ({sum(1 for t in b.pages if not store.held(t))} not held), "
+                    f"{len(b.over)} over-cap; {len(b.parents)} first-level pages read, {len(b.unread)} not yet held")
+            if missing:
+                log(f"no code join gives a country page for {len(missing)}: {' '.join(missing)}")
+            if not args.fetch or capped or offline:
+                break
+            unread = {(b.iso3, p) for b in below.values() for p in b.unread}
+            read_again = False
             try:
                 for n, c in enumerate(to_fetch, 1):
                     if not store.held(c.page) or args.refresh:
                         log(f"[{n}/{len(to_fetch)}] {c.iso3} {c.page}")
                     fetch_title(net, store, c.page, c.iso3, SUBDIVISION, args.refresh, health, pictures=pictures)
+                    read_again |= (c.iso3, c.page) in unread and store.held(c.page)
             except CapReached:
                 capped = True
+            if capped or not read_again or args.refresh:
+                break
         if capped:
             titles, _, _ = country_titles(countries, split_levels(wiki)[0], split_levels(reading)[0])
             wait = waiting(store, titles, fotw.read_rows(Path(args.root) / PLAN))
@@ -1937,6 +2222,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--refresh", action="store_true", help="re-request stored pages")
     ap.add_argument("--offline", action="store_true",
                     help="with --plan or --terms TITLE: work from the stored pages, ask nothing")
+    ap.add_argument("--level", type=int, choices=sorted(LEVELS), default=None,
+                    help="with --plan or --fetch: request the lists and unit pages of this level only (the plan "
+                         "still holds every level); with --plan --offline --level 2: size the second level from "
+                         "the stored pages, asking nothing and writing nothing")
     ap.add_argument("--pause", type=float, default=fotw.DELAY_SECONDS, metavar="SECONDS",
                     help="the least time between two requests (default: %(default)g; robots.txt's Crawl-delay if longer)")
     ap.add_argument("--max-requests", type=int, default=None, metavar="N",
@@ -1963,8 +2252,19 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--store needs a TITLE or --titles FILE")
     if args.planned is not None and not args.wikipedia_ids:
         ap.error("--planned goes with --wikipedia-ids")
+    if args.level is not None and not (args.plan or args.fetch):
+        ap.error("--level goes with --plan or --fetch")
+    if args.level == 1 and args.offline:
+        ap.error("--plan --offline sizes the second level only: --level 2")
     if args.status:
         print(status(args))
+        return 0
+    if args.plan and args.offline and args.level == 2:  # asks nothing and writes nothing: no lock
+        store = Store.open(args.root)
+        regions, wiki, reading = joins(args, store)
+        countries = [c.upper() for c in args.countries]
+        print(sizing_text(size_second_level(store, regions, wiki, reading, countries, planned_units(countries),
+                                            args.pause)))
         return 0
     if args.planned is not None:                      # offline, and no table of the cards' is written: no lock
         return _planned_command(args)
