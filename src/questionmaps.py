@@ -227,7 +227,9 @@ ZOOM_OUT_RING_SHARE = 1 / 3
 # The island countries' subdivision maps whose cards zoom out as country cards do (ruled 2026-11-28 by Jens Nordmark
 # (@nordmarj), "All cards, 15 maps", on a measurement of that day: the countries whose cards came out weak on
 # deep tiles; with the rule 57 of their 78 weak cards gain at least two alternatives in view, and no card is asked
-# deeper; Japan left off the same day, "Drop Japan", the rule making Okinawa an unringed speck). The rows: assets/notes/question_map_lists.tsv, rows `island-zoom-out`.
+# deeper; Japan left off the same day, "Drop Japan", the rule making Okinawa an unringed speck). The Philippine provinces joined them on 2026-12-19 (ruled by Jens
+# Nordmark (@nordmarj), "The island rule"): Batanes and Tawi-Tawi had sat nearly alone on tiles of their own. The
+# rows: assets/notes/question_map_lists.tsv, rows `island-zoom-out`, by the question map's stem.
 ISLAND_ZOOM_OUT_MAPS = _judgements.loaded()['questionmaps.ISLAND_ZOOM_OUT_MAPS']
 
 
@@ -983,7 +985,7 @@ def plan_question(job: QuestionJob, eng=None, card=None, measure: dict | None = 
                                                       asked=frozenset(job.cards),
                                                       edge_rule=job.stem in EDGE_RING_MAPS, edge_dropped=edge_off,
                                                       painted_rule=job.stem in PAINTED_OVER_MAPS, painted=painted,
-                                                      remnant_px=remnant_px(job))
+                                                      remnant_px=remnant_px(job), near_floor=near_floor_cards(job))
             if measure is None:
                 sharedmaps.check_listed_rules(whole.name, job.stem in DASH_RULE_MAPS, undashed,
                                               job.stem in EDGE_RING_MAPS, edge_off, sharedmaps.tagged_codes(drawn),
@@ -1467,6 +1469,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 
+def near_floor_cards(job: QuestionJob) -> frozenset:
+    """The cards ``job``'s whole map shows as readable from just under the floor (`sharedmaps.NEAR_FLOOR_CARDS`): those
+    listed, on their country's own map."""
+    return sharedmaps.NEAR_FLOOR_CARDS & frozenset(job.cards) if job.country_map else frozenset()
+
+
 def job_key(job: QuestionJob, keys: dict) -> str:
     """A question job's cache key: this module's and the question layer's versions, its stem, host, members, names
     and cards, and ``keys`` (the render keys of the cards its frame is drawn from - the host, a region's members, or a
@@ -1513,6 +1521,10 @@ def job_key(job: QuestionJob, keys: dict) -> str:
     if job.country_map:
         # Only a tiny country's own map (`sharedmaps.COUNTRY_MAP_COUNTRIES`), new with the rule.
         parts += [sharedmaps.COUNTRY_MAP_SHARE, sharedmaps.COUNTRY_MAP_MIN_EXTENT_M]
+    near = sorted(near_floor_cards(job))
+    if near:
+        # Only a country's own map asking a card listed just under the floor (ruled 2026-12-19).
+        parts += [sharedmaps.NEAR_FLOOR_VERSION, sharedmaps.NEAR_FLOOR_SHARE, near]
     if job.stem in CUT_REMNANT_MAPS and Level(job.level) == Level.COUNTRY:
         # Only the region maps whose moved-land cut leaves remnants (`CUT_REMNANT_MAPS`).
         parts += [CUT_REMNANT_VERSION, CUT_REMNANT_PX]

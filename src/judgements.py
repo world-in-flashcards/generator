@@ -162,6 +162,7 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                                ("host-ground",): "sharedmaps.HOST_GROUND_UNDER",
                                ("speck-no-ring",): "sharedmaps.SPECK_RING_CARDS",
                                ("country-map",): "sharedmaps.COUNTRY_MAP_COUNTRIES",
+                               ("near-floor",): "sharedmaps.NEAR_FLOOR_CARDS",
                                ("speck-marker",): "sharedmaps.SPECK_MARKER_CARDS"},
 }
 # The columns a row's kind is read from.
@@ -200,6 +201,7 @@ SETS = frozenset({"NON_ISO_LEVEL0", "SUBDIVISION_OWN_ZONES", "GADM_COMPLETE_AT_3
                   "sharedmaps.EDGE_ASKED_CARDS",
                   "sharedmaps.SPECK_RING_CARDS",
                   "sharedmaps.COUNTRY_MAP_COUNTRIES",
+                  "sharedmaps.NEAR_FLOOR_CARDS",
                   "sharedmaps.SPECK_MARKER_CARDS"})
 # Built as sets and kept mutable, as their readers expect; and the tuple-valued ones, in the table's row order.
 PLAIN_SETS = frozenset({"g2p.DISTINCION", "g2p.MESOAMERICA", "g2p.SWAHILI_COUNTRIES"})

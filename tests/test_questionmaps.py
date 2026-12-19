@@ -423,7 +423,45 @@ def test_a_card_whose_own_ring_lies_mostly_off_the_map_asks_on_a_tile(monkeypatc
     assert sharedmaps.base_key(frame, "k", q) == unlisted                 # a base naming no listed card: as before
     assert sharedmaps.base_key(frame, "k", {**q, "A-9": "Nine"}) != listed
     monkeypatch.undo()
-    assert sharedmaps.EDGE_ASKED_CARDS == {"NZ-CIT"} and "NZL" in questionmaps.ANSWERED_RING_MAPS
+    # "One map for all" (ruled 2026-12-19 by Jens Nordmark (@nordmarj)): that tile held the Chatham Islands nearly
+    # alone, so New Zealand's cards ask on one map framed on their own land, and no card is listed here.
+    assert not sharedmaps.EDGE_ASKED_CARDS and "NZL" in sharedmaps.COUNTRY_MAP_COUNTRIES
+
+
+def test_a_card_just_under_the_floor_stays_on_its_countrys_own_map(monkeypatch):
+    """"The shared map" (ruled 2026-12-19 by Jens Nordmark (@nordmarj)): Auckland, 290 phone px2 on New Zealand's own
+    map, would be alone on a tile that holds it in the middle. A listed card reads as whole from `NEAR_FLOOR_SHARE` of
+    the floor, on a country's own map alone; below that share, or unlisted, a card is as before, and only a map asking
+    a listed card takes a new key."""
+    import dataclasses
+    from types import SimpleNamespace
+
+    from src.codes import Level
+
+    plan = {"main": SimpleNamespace(extent=(-1e6, -1e6, 1e6, 1e6), crs="+proj=laea +lat_0=0 +lon_0=0"),
+            "width_px": 768, "height_px": 768}
+    s = sharedmaps.PHONE_WIDTH_PX / 768
+
+    def side(px2):                                  # degrees at the map's centre for a square of px2 phone px
+        return (px2 ** 0.5 / s) * (2e6 / 768) / 111_000
+
+    for px2, unlisted, listed in ((330, "whole", "whole"), (285, "tile", "whole"), (240, "tile", "tile")):
+        d = side(px2)
+        shapes = {"A-1": box(-5, -5, 0, 5), "A-2": box(0, 0, d, d)}
+        store, names = _layer_store(shapes), {c: c for c in shapes}
+        _, how = sharedmaps.question_layer(store, plan, "A", names, whole_map=True)
+        assert how["A-2"] == unlisted, px2
+        _, how = sharedmaps.question_layer(store, plan, "A", names, whole_map=True, near_floor=frozenset({"A-2"}))
+        assert how["A-2"] == listed and how["A-1"] == "whole", px2
+
+    assert sharedmaps.NEAR_FLOOR_CARDS == {"NZ-AUK"}
+    own = questionmaps.QuestionJob("NZL", "NZ-AUK", "NZL", Level.ADM1.value, {"NZ-AUK": "A"}, ("NZ-AUK",), "out", None,
+                                   country_map=True)
+    assert questionmaps.near_floor_cards(own) == {"NZ-AUK"}
+    assert not questionmaps.near_floor_cards(dataclasses.replace(own, country_map=False))
+    other = dataclasses.replace(own, names={"NZ-STL": "S"}, cards=("NZ-STL",))
+    assert _key_moves(monkeypatch, own, sharedmaps, "NEAR_FLOOR_VERSION", -1)
+    assert not _key_moves(monkeypatch, other, sharedmaps, "NEAR_FLOOR_VERSION", -1)
 
 
 def test_a_speck_is_asked_with_no_ring():
@@ -834,6 +872,8 @@ def test_a_listed_island_countrys_subdivisions_zoom_out_and_only_its_key_moves(m
     from src.codes import Level
 
     assert {"MHL", "MDV", "TUV"} <= questionmaps.ISLAND_ZOOM_OUT_MAPS and "NGA" not in questionmaps.ISLAND_ZOOM_OUT_MAPS
+    # The Philippine provinces, by their map's stem (ruled 2026-12-19 by Jens Nordmark (@nordmarj), "The island rule").
+    assert "PHL-l2" in questionmaps.ISLAND_ZOOM_OUT_MAPS and "PHL" not in questionmaps.ISLAND_ZOOM_OUT_MAPS
     island = questionmaps.QuestionJob("MHL", "MH-ENI", "MHL", Level.ADM1.value, {"MH-ENI": "E"}, ("MH-ENI",), "out", None)
     other = questionmaps.QuestionJob("NGA", "NG-LA", "NGA", Level.ADM1.value, {"NG-LA": "L"}, ("NG-LA",), "out", None)
     assert questionmaps.zoom_out_applies(island) and not questionmaps.zoom_out_applies(other)

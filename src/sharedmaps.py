@@ -140,6 +140,9 @@ class DashRuleUnlisted(ValueError):
 # ``ringed`` (110, on their whole maps as built): only NZ-CIT (32% on; the next lowest, Wallis and Futuna on
 # Polynesia's map, 55%). Only a map naming a card `EDGE_ASKED_CARDS` lists carries `EDGE_ASKED_VERSION` in its key
 # (`base_key`, `questionmaps.job_key`); an unlisted card the rule would move raises (`EdgeAskedUnlisted`).
+# **No subdivision card is listed since 2026-12-19** (ruled that day by Jens Nordmark (@nordmarj), "One map for all"):
+# the Chatham Islands' tile held them nearly alone, so its framing gave the answer away. A country with such a card asks
+# all its cards on one map framed on their own land instead (`COUNTRY_MAP_COUNTRIES`), which holds every ring.
 EDGE_ASKED_VERSION = 1
 # The rows: assets/notes/question_map_lists.tsv, rows `edge-asked`.
 EDGE_ASKED_CARDS = _judgements.loaded()['sharedmaps.EDGE_ASKED_CARDS']
@@ -314,13 +317,26 @@ class AnsweredRingsUnlisted(ValueError):
 # frames (`questionmaps.region_view`), `<ISO3>-q.svg`, as a country whose cards share no base does; the backs keep
 # their maps. The measure: the box of all its cards' land on the base's main map, as a share of the main map's width
 # (`country_share`); under `COUNTRY_MAP_SHARE` the country is listed in `COUNTRY_MAP_COUNTRIES` (measured 2026-11-19),
-# and an unlisted one under it raises (`render_frame`).
+# and an unlisted one under it raises (`render_frame`). **A country with a card whose own ring lies mostly off its base is
+# listed too** (ruled 2026-12-19 by Jens Nordmark (@nordmarj), "One map for all", on New Zealand: the Chatham Islands at
+# its base's edge; `EDGE_RING_MAX_OFF`), whatever its share.
 COUNTRY_MAP_SHARE = 0.05
 # Its map is framed on the cards' own land with `questionmaps.REGION_PAD`, floored at this extent instead of a card's
 # `RenderSpec.min_extent_m` (40 km, which left Nauru's 6 km a speck in the middle of its map).
 COUNTRY_MAP_MIN_EXTENT_M = 1_000.0
 # The rows: assets/notes/question_map_lists.tsv, rows `country-map`.
 COUNTRY_MAP_COUNTRIES = _judgements.loaded()['sharedmaps.COUNTRY_MAP_COUNTRIES']
+
+
+# **A card just under the readable floor that would be alone on a tile stays on its country's own map** (ruled 2026-12-19
+# by Jens Nordmark (@nordmarj), "The shared map", on Auckland: 290 phone px2 on New Zealand's, and its own tile held it
+# in the middle, which gives the answer away): on a map of `COUNTRY_MAP_COUNTRIES` a listed card counts as ``whole``
+# from this share of `VISIBLE_AREA_PX`. Measured that day over all 15 such maps: Auckland, and three districts of
+# Anguilla (270-291 px2) which share a tile with four other cards, so are not listed. Only a map asking a listed card
+# carries `NEAR_FLOOR_VERSION` in its key. The rows: assets/notes/question_map_lists.tsv, rows `near-floor`.
+NEAR_FLOOR_VERSION = 1
+NEAR_FLOOR_SHARE = 0.9
+NEAR_FLOOR_CARDS = _judgements.loaded()['sharedmaps.NEAR_FLOOR_CARDS']
 
 
 class CountryMapUnlisted(ValueError):
@@ -820,7 +836,8 @@ def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset 
                    dash_rule: bool = False, undashed: list | None = None, whole_map: bool = False,
                    asked: frozenset | None = None, edge_rule: bool = False,
                    edge_dropped: list | None = None, painted_rule: bool = False,
-                   painted: list | None = None, remnant_px: float | None = None) -> tuple[str, dict]:
+                   painted: list | None = None, remnant_px: float | None = None,
+                   near_floor: frozenset = frozenset()) -> tuple[str, dict]:
     """The click card's layer of a country's question base: ``(svg fragment, {code: how})``.
 
     The base's drawing holds each region's own fill, tagged with its card code (``tagged``: `Card.tag_regions`,
@@ -854,6 +871,7 @@ def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset 
     (``asked``, the cards whose question is this map, else every one of ``names``; shown ``whole`` or ``ringed``) more
     than `EDGE_RING_MAX_OFF` off the map is dropped where ``edge_rule``; ``edge_dropped`` receives ``(code, share off)``
     for each, applied or not.
+    ``near_floor``: the cards ``whole`` from `NEAR_FLOOR_SHARE` of the readable floor (`NEAR_FLOOR_CARDS`).
     ``painted_rule`` (a subdivision map with ``drawn_svg``): where the claimed-ground paint covers a tagged card
     (`painted_over`), a speck's floor is measured on the land the paint leaves visible, and a card whose shown land
     lies at least `DASH_OTHER_SHARE` under it is outlined dashed (`PAINTED_OVER_VERSION`); ``painted`` receives
@@ -993,7 +1011,8 @@ def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset 
             ringed = shapely.union_all([p.convex_hull for p in shapely.get_parts(merged)])
             rings.append((code, ringed))
         x0, y0, x1, y1 = shown.bounds
-        if shown.area * s * s >= VISIBLE_AREA_PX and min(x1 - x0, y1 - y0) * s >= VISIBLE_SIDE_PX:
+        floor = VISIBLE_AREA_PX * (NEAR_FLOOR_SHARE if code in near_floor else 1)
+        if shown.area * s * s >= floor and min(x1 - x0, y1 - y0) * s >= VISIBLE_SIDE_PX:
             how[code] = "whole"
         elif ringed is not None and g.difference(ringed).area <= 1e-6 * max(g.area, 1e-9):
             how[code] = "ringed"
@@ -1003,7 +1022,8 @@ def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset 
                 if code not in EDGE_ASKED_CARDS:
                     raise EdgeAskedUnlisted(
                         f"sharedmaps: {code}'s own ring lies {ringed.difference(view).area / ringed.area:.0%} off its "
-                        "whole question map; measure it and add a row to question_map_lists.tsv (edge-asked)")
+                        "whole question map; measure it and add a row to question_map_lists.tsv (country-map for a "
+                        "subdivision's country, edge-asked for a region map's card)")
                 how[code] = "tile"
         elif min_on_map is not None and on_map.get(code, 1.0) < min_on_map:
             if off_map_cards is not None and code not in off_map_cards:

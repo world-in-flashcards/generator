@@ -407,18 +407,20 @@ def card_rows(qmap: QuestionMap, file: str, cards: dict, clusters: frozenset = f
         fails, info = [], []
         if own.is_empty and code not in rings and code not in marks:
             fails.append("not-on-map")
-        # How it is asked.
+        # How it is asked. A card listed just under the floor reads as whole on its country's own map.
+        near = kind == "country-map" and code in sharedmaps.NEAR_FLOOR_CARDS
+        floor = whole_area * (sharedmaps.NEAR_FLOOR_SHARE if near else 1)
         if code in qmap.insets and code in in_inset:
             how = "inset"
         elif tile:
             how = "cluster" if code in clusters else "tile"
-        elif mark == "-" and area >= whole_area and short >= whole_side:
+        elif mark == "-" and area >= floor and short >= whole_side:
             how = "whole"           # readable whole, whatever its small parts' rings (`sharedmaps.question_layer`)
         elif ring:
             how = "ringed"
         else:
             how = "speck"
-        readable = area >= whole_area and short >= whole_side
+        readable = area >= floor and short >= whole_side
         # Its tappable land: what is not drawn under another card's land.
         top = own
         if tree is not None and not own.is_empty:
