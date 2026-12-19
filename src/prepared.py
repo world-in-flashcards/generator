@@ -536,6 +536,7 @@ MAP_PARTS = frozenset({"frame_span", "framing", "disputed", "panel_zoom", "panel
                        "claimed_ground",    # claimed-but-not-held ground grey, 2026-11-20 (`src/claimedground.py`)
                        "frame_ring", "overlay_above", "panel_own_water",    # the overlay rules, 2026-11-20
                        "weak_panel",                                        # weak panels declined, 2026-11-21
+                       "sea_tint",                                          # the tint left off, 2026-12-19
                        "panel_lake_edge",                                   # lake-edge points, 2026-11-22
                        "part_rings", "frame_growth", "lake_open"})          # the map rules, 2026-11-29
 # The parts only a card's own drawing reads - its overlay, its detail frame, its detail panel - never a frame's
@@ -1055,8 +1056,9 @@ def own_card_parts(store, cfg, code) -> list:
     """The components this module adds to a card's `datastamp.DatasetStamp.parts`, for the rules whose list or test
     lives here and in `src/workers.py`: ``locator_floor`` on a card `locator_floor_cards.tsv` lists (`MAP_PARTS`),
     ``sea_land`` on a subdivision card the sea-at-least-land guard leaves untinted (`workers.sea_test_turns_off`,
-    `SUPPLY_PARTS`: the stored card's ``eez`` flag moves). Empty on every other card, whose key is unchanged."""
-    from . import workers
+    `SUPPLY_PARTS`: the stored card's ``eez`` flag moves), ``sea_tint`` on a card `sea_tint_cards.tsv` lists
+    (`MAP_PARTS`). Empty on every other card, whose key is unchanged."""
+    from . import seatint, workers
 
     out = []
     if code.value in locator_floor_cards(cfg):
@@ -1070,6 +1072,10 @@ def own_card_parts(store, cfg, code) -> list:
 
         out.append(("archipelago_sea", {"algorithm": archipelagosea.ALGORITHM_VERSION,
                                         "min_ratio": archipelagosea.MIN_RATIO}))
+    if code.value in seatint.cards(cfg):
+        # A card whose main map leaves its sea tint off (ruled 2026-12-19): the drawing alone moves, the store's flags
+        # and the canvas stay. In its frame's base too, which draws the tint.
+        out.append(("sea_tint", {"algorithm": seatint.ALGORITHM_VERSION}))
     return out
 
 

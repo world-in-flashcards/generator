@@ -26,6 +26,7 @@ from PIL import Image
 from shapely.geometry import LineString, box
 
 from src import datastamp, disputed, engine
+from wif_map import engine as wif_engine
 from wif_map import render
 from src import prepared as P
 from src.codes import Level, RegionCode
@@ -183,7 +184,7 @@ NEIGHBOUR = box(14.0, 10.0, 18.0, 14.0)
 
 
 def _draw(path, overlays=None, border_lines=None):
-    """A card's main map drawn by `engine.Card.draw` itself, on a stand-in card over synthetic land: the world layer
+    """A card's main map drawn by `wif_map.engine.Card.draw` itself, on a stand-in card over synthetic land: the world layer
     (the neighbour) and the card's region, no sea, no lakes, no panels, and the card's disputed ``overlays`` and
     ``border_lines`` as the engine is handed them - both None for an unlisted card. Returns the canvas extent,
     its metres a pixel and the region as projected."""
@@ -213,7 +214,7 @@ def _draw(path, overlays=None, border_lines=None):
             "layout": {"width": width_px}, "detached": False, "eez": False, "tinted_zones": [],
             "marker_radius": None, "detail_subject": None, "with_detail": False, "with_inset": False,
             "canvases": {}}
-    engine.Card.draw(card, plan, Path(path))
+    wif_engine.Card.draw(card, plan, Path(path))
     return extent, mpp, region
 
 

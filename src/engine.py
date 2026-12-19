@@ -39,7 +39,8 @@ card, and `PANEL_RING_OBSERVER` on a panel drawn from the store's levels (`Engin
 entry lags a list it reads live (a disputed card's overlays, an added lake's polygons).
 
 **The lists are read live**, never stored: `panel_water.tsv`, `panel_zoom.tsv`, `added_lakes.tsv`,
-`panel_ring_cards.tsv`, `outlying_cards.tsv`, `disputed_cards.tsv`, `frame_clip_cards.tsv` (`Lists`), each as `BoundaryStore.from_config`
+`panel_ring_cards.tsv`, `outlying_cards.tsv`, `disputed_cards.tsv`, `frame_clip_cards.tsv`, `sea_tint_cards.tsv`
+(`Lists`), each as `BoundaryStore.from_config`
 loads it. What a listed rule needs from the data is in the store (`prepared.SUPPLY_PARTS`) and the rest keys the
 map (`prepared.MAP_PARTS`).
 """
@@ -94,6 +95,9 @@ class Lists:
         from . import weakpanels
 
         self.weak_panel_cards = weakpanels.load(weakpanels.table_path(cfg))
+        from . import seatint
+
+        self.sea_tint_cards = seatint.load(seatint.table_path(cfg))
         from . import maprules
 
         # The map rules of the whole-deck inspection of 2026-11-29, each on the cards its list names.
@@ -135,6 +139,8 @@ class Lists:
                 "overlay_above": code in self.overlay_above_cards,
                 # a weak detail panel declined (ruled 2026-11-20; `src/weakpanels.py`)
                 "weak_panel": code in self.weak_panel_cards and render.WEAK_PANELS_DECLINED,
+                # the main map drawn without its sea tint (ruled 2026-12-19; `src/seatint.py`)
+                "sea_untinted": code in self.sea_tint_cards,
                 # the parts the main map's frame or ring leaves out, ringed (2026-11-29; `src/maprules.py`)
                 "part_rings": code in self.part_ring_cards,
                 # growth on the frame measures the card's own region too (2026-11-29)
@@ -305,6 +311,29 @@ class Card(_engine.Card):
         self.rc = rc
         eng._rc[rc.value] = rc
         super().__init__(eng, rc.value, rc.country)
+
+    def draw(self, plan: dict, out: Path, *args, **kwargs) -> dict:
+        """`wif_map.engine.Card.draw`, except on a card `sea_tint_cards.tsv` lists, whose main map draws no sea tint
+        (ruled 2026-12-19 by Jens Nordmark (@nordmarj); `src/seatint.py`). The plan is decided as before, so the waters
+        still frame the card, and the detail panel and the locator, which tint no sea, are drawn as before."""
+        if self.card.get("sea_untinted"):
+            plan = {**plan, "eez": False, "tinted_zones": []}
+        return super().draw(plan, out, *args, **kwargs)
+
+    def zone_polys(self, view):
+        """`wif_map.engine.Card.zone_polys`: the maritime borders, less the card's own country's zones, whose outline
+        its tint draws. On a card `sea_tint_cards.tsv` lists, which has no tint, **that same outline stays, as a
+        maritime border like the others**: its country's waters as the tint took them, internal waters and held seas
+        with the zone, so no line appears where there was none (a lagoon's, which the zone alone leaves out)."""
+        import numpy as np
+
+        polys, rows = super().zone_polys(view)
+        if not self.card.get("sea_untinted") or not self.card["eez"] or self.region_question:
+            return polys, rows
+        own = self.own_waters_polys(view)
+        if own is None or not len(own):
+            return polys, rows
+        return np.concatenate([polys, own]), np.concatenate([rows, np.full(len(own), -1, dtype=np.int64)])
 
     def land_layers(self, view, detached: bool = False):
         """`wif_map.engine.Card.land_layers`, except on a second-level card (`second_level_units.tsv`): its parent gap

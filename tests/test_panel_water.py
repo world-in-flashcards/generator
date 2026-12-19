@@ -21,6 +21,7 @@ import pytest
 from shapely.geometry import LineString, Polygon, box
 
 from src import boundaries, datastamp, engine, overture, prepared
+from wif_map import engine as wif_engine
 from wif_map import render
 from src.codes import parse_one
 from wif_map.render import DEFAULT_SPEC, WGS84, WORLD, ContextLayer
@@ -94,7 +95,7 @@ def test_the_panel_draws_overture_water_and_the_main_map_does_not():
     # of the source.
     import inspect
 
-    for drawer in (engine.Card.draw, engine.Card.draw_locator):
+    for drawer in (wif_engine.Card.draw, engine.Card.draw_locator):
         assert "panel_water" not in inspect.getsource(drawer)
 
 
@@ -123,7 +124,7 @@ def test_a_card_without_a_detail_panel_never_reads_it():
     base (`src/sharedmaps.py`), which leaves the panel to each card's overlay."""
     import inspect
 
-    source = inspect.getsource(engine.Card.draw)
+    source = inspect.getsource(wif_engine.Card.draw)
     guard = source.index('if plan["with_detail"] and not base:\n')
     assert source.index("self.draw_detail(fig", guard) - guard < 120
     assert source.count("self.draw_detail(") == 1

@@ -105,6 +105,8 @@ output_height_px = 768
 mode = "always"        # always = tint every country's waters; auto = only tiny ones
 max_land_km2 = 10000   # below this much land, the card is *framed* on the waters too
 borders = true         # maritime outlines for every country, drawn like land borders
+tint_max_frame_share = 0.70   # a main map whose tinted waters take more of its edge than this is drawn without the
+                       # tint (ruled 2026-12-19): read by `python -m src.seatint --cards`, whose list decides the cards
 # eez_frame_slack is in [render]: how much extra canvas tinted waters may claim (0.25)
 
 # Where first-level subdivisions come from, per country. See subdivision_sources.toml -

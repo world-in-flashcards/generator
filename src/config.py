@@ -129,6 +129,10 @@ class RunConfig:
     eez_mode: str = "always"
     eez_max_land_km2: float = 10_000.0
     eez_borders: bool = True  # maritime outlines for every country, like land borders
+    # The most of its main map's edge a card's tinted waters may take before the tint is a background colour and is
+    # left off (src/seatint.py; ruled 2026-12-19). Read by the measurement alone, whose list decides the cards: it is in
+    # no cache key.
+    eez_tint_max_frame_share: float = 0.70
     # Which dataset supplies first-level subdivisions, per country. The two disagree
     # about which tier is the first level and each is stale for different countries, so
     # this is a judgement recorded in a file rather than a rule in code.
@@ -230,6 +234,9 @@ class RunConfig:
         mode = str(eez.get("mode", "always"))
         if mode not in {"auto", "always", "never"}:
             raise ValueError(f"[eez].mode must be auto, always or never (got {mode!r})")
+        tint_share = float(eez.get("tint_max_frame_share", cls.eez_tint_max_frame_share))
+        if not 0.0 < tint_share <= 1.0:
+            raise ValueError(f"[eez].tint_max_frame_share must be a share, over 0 and at most 1 (got {tint_share})")
 
         unknown = set(render_overrides) - set(DEFAULT_SPEC.__dataclass_fields__)
         if unknown:
@@ -262,6 +269,7 @@ class RunConfig:
             eez_mode=mode,
             eez_max_land_km2=float(eez.get("max_land_km2", 10_000.0)),
             eez_borders=bool(eez.get("borders", True)),
+            eez_tint_max_frame_share=tint_share,
             subdivision_default=str(subdivisions.get("default", source_default)),
             subdivision_sources=source_map,
             gadm_adm1_stale=stale,

@@ -16,6 +16,7 @@ from shapely import make_valid
 from shapely.geometry import MultiPolygon, box
 
 from src import engine, prepared
+from wif_map import engine as wif_engine
 from wif_map.render import (
     DEFAULT_SPEC,
     LAND_ROLES,
@@ -1197,10 +1198,10 @@ def test_the_zone_tint_is_drawn_under_every_land_layer():
     """Stacked above the land it tinted whatever land the zone's own coastline cut into - a
     pink band along Martinique's and Guadeloupe's coasts. Land layers start at zorder 1.
 
-    In the engine's main map (`engine.Card.draw`): the card's own waters and each outlying zone it
+    In the engine's main map (`wif_map.engine.Card.draw`): the card's own waters and each outlying zone it
     tints, gathered into `sea_fills` and drawn by one `draw_polygons(..., zorder)` (since the
     seaside cut, 2026-11-05); the land layers at `1 + order`."""
-    source = inspect.getsource(engine.Card.draw)
+    source = inspect.getsource(wif_engine.Card.draw)
     tints = re.findall(r"spec\.eez_fill, spec\.eez_edge, spec\.eez_linewidth,\s*spec\.eez_alpha, ([0-9.]+)\)",
                        source)
     assert len(tints) == 1
@@ -1247,8 +1248,8 @@ def test_a_panel_frame_is_drawn_wherever_it_is_big_enough_to_see():
 def test_a_detail_frame_drawn_replaces_the_ring():
     """Ruled 2026-11-01: both would point at one spot (the Azores' square around its circle); the ring
     stays wherever no frame is drawn. Whether the frame is drawn at all is `frame_wanted`'s (below); this
-    holds where it is. A source check: `engine.Card.draw` cannot be run on a stand-in in a few lines."""
-    source = inspect.getsource(engine.Card.draw)
+    holds where it is. A source check: `wif_map.engine.Card.draw` cannot be run on a stand-in in a few lines."""
+    source = inspect.getsource(wif_engine.Card.draw)
     frame_at = source.index("detail_framed = ")
     ring_at = source.index("_draw_marker_ring(ax")
     assert frame_at < ring_at
