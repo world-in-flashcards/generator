@@ -799,16 +799,20 @@ def unstage_duplicate_seals(directory: Path, layers, dry_run: bool = False) -> l
 
     ``layers`` are the asset folders a build reads, in order. Returns ``(staged file, the emblem
     it matched, distance)`` for each removal; its attribution row goes too, and the store keeps it.
-    With ``dry_run`` the matches are returned and nothing is removed.
+    A second emblem a person staged or chose (:func:`staged_by_hand`, :data:`CHOSEN_NOTE`) is theirs
+    and stays. With ``dry_run`` the matches are returned and nothing is removed.
     """
     from .assets import find, load_attribution
     from .reattribute import MATCH_AT, distance, open_any, thumbnail
 
     directory = Path(directory)
+    spared = staged_by_hand(directory) | {
+        name for name, row in load_attribution_rows(directory).items()
+        if (row.get("note") or "").startswith(CHOSEN_NOTE)}
     removed = []
     for seal in sorted(directory.glob("*-e2.*")):
         code = code_of(seal.name)
-        if not code or seal.suffix.lower() == ".tsv":
+        if not code or seal.suffix.lower() == ".tsv" or seal.name in spared:
             continue
         image = open_any(seal)
         if image is None:
@@ -1399,6 +1403,83 @@ def code_of(filename: str) -> str:
     return match.group(1) if match else ""
 
 
+def slot_of(filename: str) -> str:
+    """The slot a staged file fills: `f1` for `XX-1-f1.svg`, `e2` for a seal; empty for any other name."""
+    match = re.match(r"^.+-((?:f|e)\d)\.[A-Za-z0-9]+$", filename)
+    return match.group(1) if match else ""
+
+
+# The slots this fetch fills: the first flag, the arms and the seal. A second flag (`-f2` .. `-f5`)
+# is never one of them, so whatever fills it was put there by a person or another path.
+FETCH_SLOTS = frozenset(ROLE_SUFFIX.values())
+# The notes this fetch writes (:func:`write_sources`). A row whose note begins with one of them is
+# the fetch's own, words appended later included - unless those words name a person.
+FETCH_NOTES = (SOURCES_NOTE, SEAL_NOTE, CHOSEN_NOTE)
+# A note names a person as `Jens Nordmark (@nordmarj)`; the same pattern as `reading.PERSON`.
+PERSON = re.compile(r"\(@[A-Za-z0-9-]+\)")
+
+
+def staged_by_hand(directory: Path) -> set[str]:
+    """Staged files a person put there, known by what their attribution row is, not by a marker.
+
+    A row is this fetch's own only where its file sits in a slot the fetch fills
+    (:data:`FETCH_SLOTS`) and its note is one the fetch writes (:data:`FETCH_NOTES`) naming no
+    person. Every other row is a person's: a second flag, a row in any other wording, and a fetched
+    row a person has since moved or ruled on, which names them as every hand row names the person
+    whose ruling it follows. Such a file is never the fetch's to remove (:func:`prune`), to
+    overwrite (:func:`hold_hand_slots`) or to drop the row of (:func:`write_sources`). A row carrying
+    another path's marker is :func:`staged_elsewhere`'s and is counted here only where it names a
+    person too (ruled 2026-12-19 by Jens Nordmark (@nordmarj)): the picture a person ruled on stays,
+    and the run says that Wikidata names another.
+    """
+    from .infobox import INFOBOX_MARKER
+
+    markers = (INFOBOX_MARKER, CATEGORY_SEARCH_MARKER, OTHER_WIKI_MARKER)
+    hand = set()
+    for name, row in load_attribution_rows(directory).items():
+        note = row.get("note") or ""
+        if any(marker in note for marker in markers):
+            if PERSON.search(note):
+                hand.add(name)
+            continue
+        if slot_of(name) not in FETCH_SLOTS or not note.startswith(FETCH_NOTES) or PERSON.search(note):
+            hand.add(name)
+    return hand
+
+
+def hold_hand_slots(chosen, directory: Path) -> tuple[list[Candidate], list[tuple[Candidate, str]]]:
+    """Split this run's choices into those to stage and those whose slot a person already filled.
+
+    A file a person staged is neither overwritten by the fetch nor joined by a second file of
+    another extension in the same slot, which the build would take in its place by extension
+    order. Returns ``(to stage, [(candidate, the staged file it leaves alone)])``.
+    """
+    taken = {(code_of(name), slot_of(name)): name for name in staged_by_hand(directory)}
+    stage, held = [], []
+    for candidate in chosen:
+        name = taken.get((candidate.code, ROLE_SUFFIX[candidate.role]))
+        if name is None:
+            stage.append(candidate)
+        else:
+            held.append((candidate, name))
+    return stage, held
+
+
+def unread(codes, records, statements) -> list[str]:
+    """The codes this run knows nothing about: no statement read, and no record naming a file.
+
+    :func:`candidates` judges a code with no statements on its record's filenames; with neither,
+    nothing is chosen because nothing was read, not because Wikidata names nothing current - so
+    nothing staged for the code may be taken as no longer chosen.
+    """
+    def names_a_file(record) -> bool:
+        return record is not None and any(str(n).strip() for role in ("flag", "arms")
+                                          for n in getattr(record, role, ()) or ())
+
+    return [code for code in codes
+            if code not in (statements or {}) and not names_a_file(records.get(code))]
+
+
 def staged_elsewhere(directory: Path) -> set[str]:
     """Staged files another path put there, by what their attribution row's note says.
 
@@ -1451,17 +1532,19 @@ def prune(directory: Path, codes, chosen, dry_run: bool = False) -> list[Path]:
     today but fetched on an earlier run would still reach a card, as Bulgan aimag's historical
     flag would. Only the codes being processed are touched, so fetching one country never
     removes another's files - and only the files this path staged: one another provenance put
-    there is not this fetch's to remove (:func:`staged_elsewhere`). With ``dry_run`` the files
-    are named and left where they are.
+    there (:func:`staged_elsewhere`), one a person put there (:func:`staged_by_hand`) and any file
+    in a slot the fetch never fills (:data:`FETCH_SLOTS`) are not this fetch's to remove. Pass
+    only the codes whose statements were read (:func:`unread`): for any other, nothing was chosen
+    because nothing was known. With ``dry_run`` the files are named and left where they are.
     """
     directory = Path(directory)
     if not directory.exists():
         return []
-    keep = {c.target for c in chosen} | staged_elsewhere(directory)
+    keep = {c.target for c in chosen} | staged_elsewhere(directory) | staged_by_hand(directory)
     scope = set(codes)
     removed: list[Path] = []
     for path in sorted(directory.iterdir()):
-        if path.name == "sources.tsv" or path.name in keep:
+        if path.name == "sources.tsv" or path.name in keep or slot_of(path.name) not in FETCH_SLOTS:
             continue
         if code_of(path.name) in scope:
             if not dry_run:
@@ -1476,11 +1559,12 @@ def write_sources(directory: Path, fetched, licences, codes=None, chosen=()) -> 
     **Merged, not overwritten.** Rewriting the table from one run's files would delete Estonia's
     rows when Lithuania is fetched after it - and the build refuses an asset with no
     attribution row, so Estonia's flags would then stop building. Rows for
-    ``codes`` are replaced by this run's; every other row is kept exactly as it was.
+    ``codes`` are replaced by this run's; every other row is kept exactly as it was, and so is a
+    row another path or a person wrote (:func:`staged_elsewhere`, :func:`staged_by_hand`).
     """
     path = Path(directory) / "sources.tsv"
     scope = set(codes) if codes is not None else {c.code for c in fetched}
-    foreign = staged_elsewhere(directory)
+    foreign = staged_elsewhere(directory) | staged_by_hand(directory)
     kept: list[list[str]] = []
     if path.exists():
         rows = list(csv.reader(io.open(path, encoding="utf-8-sig"), delimiter="\t"))

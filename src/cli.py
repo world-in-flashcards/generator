@@ -5305,6 +5305,10 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
     statements are read from each region's own Wikidata item through `api.php`, not from the
     query service. With ``dry_run`` every question is still asked (statements, categories,
     licences) and every decision printed, and nothing is downloaded, removed or written.
+
+    A file a person staged is never removed or staged over (`commons.staged_by_hand`). A code
+    with no Wikidata record and no statement read loses nothing: it is named, and the run
+    exits 1, because nothing could be decided for it.
     """
     from . import commons as commons_mod
     from . import wikidata as wikidata_mod
@@ -5388,10 +5392,25 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
     for reason, count in reasons.most_common():
         print(f"  {count:5d} set aside: {reason}")
 
-    # 7. Stale staged files go before anything is fetched: the build finds assets by name.
-    removed = commons_mod.prune(directory, codes, chosen, dry_run=dry_run)
+    # 7. A slot a person filled is theirs: nothing is staged over it.
+    from .assets import source_name
+
+    chosen, held = commons_mod.hold_hand_slots(chosen, directory)
+    staged_rows = commons_mod.load_attribution_rows(directory)
+    for candidate, name in held:
+        same = source_name(staged_rows[name].get("source", "")) == candidate.filename.replace("_", " ").lower()
+        print(f"  {candidate.code:<12} {candidate.role:<5} kept {name}, staged by hand"
+              + ("" if same else f"; {candidate.filename} not staged over it"))
+    # 7a. Stale staged files go before anything is fetched: the build finds assets by name. Only
+    #     a code whose statements were read can have a file no longer chosen.
+    not_read = commons_mod.unread(codes, records, found_statements)
+    read = [c for c in codes if c not in set(not_read)]
+    removed = commons_mod.prune(directory, read, chosen, dry_run=dry_run)
     for path in removed:
         print(f"  {'would remove' if dry_run else 'removed'} from staging, no longer chosen: {path.name}")
+    if not_read:
+        print(f"{len(not_read)} region(s) not read - no Wikidata record or statement, so nothing of "
+              f"theirs is removed: {' '.join(not_read)}", file=sys.stderr)
     if dry_run:
         for candidate in sorted(found, key=lambda c: (c.code, c.role, c.filename)):
             meta = licences.get(candidate.filename, {})
@@ -5407,14 +5426,14 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
         print(f"{with_statements} of {len(codes)} regions had their statements read; "
               f"{len(commons_mod.gaps(found))} region/role pair(s) left with nothing trusted")
         print("dry run: nothing downloaded, removed or written; run again without --dry-run to stage")
-        return 0
+        return 0 if not not_read else 1
 
     def progress(done, total):
         if done % 10 == 0 or done == total:
             print(f"  fetched {done}/{total}")
 
     result = commons_mod.fetch(chosen, directory, session, progress, licences)
-    path = commons_mod.write_sources(directory, result.fetched, licences, codes, set(choices))
+    path = commons_mod.write_sources(directory, result.fetched, licences, read, set(choices))
     # 7b. A seal that is the picture the region already shows is not a second emblem.
     for name, match, gap in commons_mod.unstage_duplicate_seals(directory, cfg.asset_layers):
         print(f"  unstaged {name}: the same picture as {Path(match).name} (distance {gap})")
@@ -5438,7 +5457,7 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
     for candidate, reason in result.failed:
         print(f"  FAILED {candidate.code} {candidate.role}: {reason}", file=sys.stderr)
     print(f"wrote {path}\n      {report}")
-    return 0 if not result.failed else 1
+    return 0 if not result.failed and not not_read else 1
 
 
 UNIFORM_STD = 6.0         # opaque pixels this close to one colour read as a blank card

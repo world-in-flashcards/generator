@@ -114,10 +114,11 @@ def test_a_scan_of_everything_is_the_whole_list(tmp_path):
 # --- the Commons fetch, read from the items and as a dry run ---------------------------------
 
 
-def run_fetch(tmp_path, monkeypatch, **options):
+def run_fetch(tmp_path, monkeypatch, records=None, **options):
     """`--fetch-commons AA-1X` over fixtures: one second-level card whose item names a flag and arms."""
-    records = {"AA-1X": SimpleNamespace(code="AA-1X", external="AA-1X", item=("Q7",),
-                                         flag=("Flag of X.svg",), arms=("Arms of X.svg",))}
+    if records is None:
+        records = {"AA-1X": SimpleNamespace(code="AA-1X", external="AA-1X", item=("Q7",),
+                                             flag=("Flag of X.svg",), arms=("Arms of X.svg",))}
     staging = tmp_path / "commons"
     staging.mkdir()
     (staging / "AA-1X-f1.png").write_bytes(b"an earlier run's file")
@@ -130,9 +131,9 @@ def run_fetch(tmp_path, monkeypatch, **options):
 
     def items(keys, session=None):
         calls.append("item_statements")
-        assert keys == {"AA-1X": ("Q7",)}
+        assert keys == ({"AA-1X": ("Q7",)} if "AA-1X" in records else {})
         return {"AA-1X": [commons.Statement("flag", "Flag of X.svg"),
-                          commons.Statement("arms", "Arms of X.svg", end="2001-01-01T00:00:00Z")]}
+                          commons.Statement("arms", "Arms of X.svg", end="2001-01-01T00:00:00Z")]} if keys else {}
 
     monkeypatch.setattr(cli.BoundaryStore, "from_config", classmethod(lambda cls, cfg: Store()))
     monkeypatch.setattr("src.wikidata.load_report", lambda directory: list(records.values()))
@@ -163,3 +164,15 @@ def test_a_dry_run_from_the_items_asks_no_query_service_and_writes_nothing(tmp_p
     assert "would unstage ZZ-1-e2.png: the same picture as ZZ-1-e1.png" in said
     assert sorted(p.name for p in staging.iterdir()) == ["AA-1X-f1.png"]
     assert not (tmp_path / "reports").exists()
+
+
+def test_a_code_the_report_does_not_hold_loses_nothing_and_is_named(tmp_path, monkeypatch, capsys):
+    # A code with no Wikidata record has nothing chosen because nothing was read; its staged
+    # files are not "no longer chosen". The report must hold a record for some other code.
+    other = {"BB-1": SimpleNamespace(code="BB-1", external="BB-1", item=(), flag=(), arms=())}
+    status, staging, calls = run_fetch(tmp_path, monkeypatch, records=other, item_statements=True, dry_run=True)
+    said = capsys.readouterr()
+    assert status == 1
+    assert "would remove" not in said.out
+    assert "1 region(s) not read" in said.err and "AA-1X" in said.err
+    assert sorted(p.name for p in staging.iterdir()) == ["AA-1X-f1.png"]

@@ -770,6 +770,104 @@ def test_attribution_rows_merge_by_file_not_by_code(tmp_path):
     assert rows["KE-03-e1.svg"]["note"] == commons.SOURCES_NOTE
 
 
+# --- a file a person staged is theirs, whatever its note says ---------------------------------
+#
+# Hand rows carry no marker: an Italian province's gonfalone is staged as its second flag, a
+# restored arms file says who restored it. The fetch knows its own rows instead - a slot it
+# fills, a note it writes, no person named - and leaves every other row and file alone.
+
+GONFALONE = ("the gonfalone, the second flag under the ruling of 2026-12-14 by Jens Nordmark (@nordmarj); "
+             "flag2 is no fetch slot, so no choices.tsv row")
+RESTORED = "restored 2026-09-17 by Jens Nordmark (@nordmarj) from the store after being dropped the same day"
+MOVED = (f"{commons.SOURCES_NOTE}; moved from the flag slot to the emblem slot 2026-09-17 by "
+         "Jens Nordmark (@nordmarj)")
+CREDIT_READ = f"{commons.SOURCES_NOTE}; credit read on 2026-12-11 from the author cell of the file page"
+
+
+def fetched_row(name: str, note: str = commons.SOURCES_NOTE, page: str = "A.svg") -> list[str]:
+    return [name, f"https://commons.wikimedia.org/wiki/File:{page}", "PD", "", note, ""]
+
+
+def test_a_second_flag_staged_by_hand_survives_a_fetch_of_its_code(tmp_path):
+    # Milan's blue sun flag and every gonfalone: flag2 is no fetch slot, and their notes carry
+    # no marker. A refetch that chooses Milan's first flag again must keep the second.
+    staging(tmp_path, [fetched_row("IT-MI-f1.svg"), fetched_row("IT-MI-f2.svg", GONFALONE, "B.svg"),
+                       fetched_row("IT-MI-e1.svg")])
+    (tmp_path / "IT-MI-f3.png").write_bytes(b"a slot the fetch never fills, with no row at all")
+    chosen = [commons.Candidate("IT-MI", "flag", "A.svg")]
+    removed = commons.prune(tmp_path, ["IT-MI"], chosen)
+    assert [p.name for p in removed] == ["IT-MI-e1.svg"]           # the fetch's own, no longer chosen
+    assert (tmp_path / "IT-MI-f2.svg").exists() and (tmp_path / "IT-MI-f3.png").exists()
+    commons.write_sources(tmp_path, chosen, {}, ["IT-MI"])
+    rows = commons.load_attribution_rows(tmp_path)
+    assert sorted(rows) == ["IT-MI-f1.svg", "IT-MI-f2.svg"]
+    assert rows["IT-MI-f2.svg"]["note"] == GONFALONE
+
+
+def test_a_hand_row_in_a_fetch_slot_survives_and_the_fetchs_own_rows_still_go(tmp_path):
+    # A restored arms file and a fetched file a person moved name that person; a fetched row
+    # whose credit was re-read later is still the fetch's own, and goes when no longer chosen.
+    staging(tmp_path, [fetched_row("IN-AN-e1.svg", RESTORED), fetched_row("BH-13-e1.svg", MOVED),
+                       fetched_row("BE-BRU-e1.svg", CREDIT_READ), fetched_row("BE-BRU-f1.svg")])
+    codes = ["IN-AN", "BH-13", "BE-BRU"]
+    assert commons.staged_by_hand(tmp_path) == {"IN-AN-e1.svg", "BH-13-e1.svg"}
+    removed = commons.prune(tmp_path, codes, [])
+    assert sorted(p.name for p in removed) == ["BE-BRU-e1.svg", "BE-BRU-f1.svg"]
+    assert (tmp_path / "IN-AN-e1.svg").exists() and (tmp_path / "BH-13-e1.svg").exists()
+    commons.write_sources(tmp_path, [], {}, codes)
+    assert sorted(commons.load_attribution_rows(tmp_path)) == ["BH-13-e1.svg", "IN-AN-e1.svg"]
+
+
+def test_nothing_is_staged_over_a_slot_a_person_filled(tmp_path):
+    # Fetched over, the hand file would be replaced; beside it under another extension, the
+    # build would take the fetched file in its place.
+    staging(tmp_path, [fetched_row("FR-18-e1.png", "the departmental council's logo, ruled 2026-12-11 by "
+                                                   "Jens Nordmark (@nordmarj)", "Logo.png")])
+    arms = commons.Candidate("FR-18", "arms", "Blason.svg")
+    flag = commons.Candidate("FR-18", "flag", "Flag.svg")
+    stage, held = commons.hold_hand_slots([arms, flag], tmp_path)
+    assert stage == [flag] and held == [(arms, "FR-18-e1.png")]
+
+
+def test_another_paths_picture_is_kept_from_the_fetch_where_its_row_names_a_person(tmp_path):
+    # Anambra's seal came from English Wikipedia's infobox and was then ruled on: a different file
+    # on Wikidata is reported, not staged over it. A marked row naming nobody still gives way.
+    ruled, plain = infobox_row("NG-AN-e1.png"), infobox_row("KE-03-e1.png")
+    ruled[4] += "; kept 2026-10-20 on a ruling by Jens Nordmark (@nordmarj)"
+    staging(tmp_path, [ruled, plain])
+    assert commons.staged_by_hand(tmp_path) == {"NG-AN-e1.png"}
+    arms = [commons.Candidate(code, "arms", "Arms.svg") for code in ("NG-AN", "KE-03")]
+    stage, held = commons.hold_hand_slots(arms, tmp_path)
+    assert stage == [arms[1]] and held == [(arms[0], "NG-AN-e1.png")]
+    commons.write_sources(tmp_path, stage, {}, ["NG-AN", "KE-03"])
+    assert commons.load_attribution_rows(tmp_path)["NG-AN-e1.png"]["note"] == ruled[4]
+
+
+def test_a_code_with_no_record_and_no_statements_is_not_read():
+    # IT-MI is in no Wikidata report: nothing is chosen for it because nothing is known.
+    records = {"XX-1": Record(flag=["Flag.svg"]), "XX-3": Record()}
+    statements = {"XX-2": [], "XX-4": [commons.Statement("arms", "Arms.svg")]}
+    assert commons.unread(["XX-1", "XX-2", "XX-3", "XX-4", "IT-MI"], records, statements) == ["XX-3", "IT-MI"]
+
+
+def test_a_seal_a_person_staged_or_chose_is_not_unstaged_as_a_duplicate(tmp_path):
+    from PIL import Image
+
+    layer, staged = tmp_path / "layer", tmp_path / "staged"
+    layer.mkdir()
+    staged.mkdir()
+    picture = Image.new("RGB", (64, 64), (200, 30, 30))
+    staging(staged, [fetched_row("XA-1-e2.png", commons.SEAL_NOTE, "Seal.png"),
+                     fetched_row("XB-1-e2.png", RESTORED, "Seal.png"),
+                     fetched_row("XC-1-e2.png", commons.CHOSEN_NOTE, "Seal.png")])
+    for code in ("XA-1", "XB-1", "XC-1"):
+        picture.save(layer / f"{code}-e1.png")
+        picture.save(staged / f"{code}-e2.png")
+    removed = commons.unstage_duplicate_seals(staged, [layer], dry_run=True)
+    assert [name for name, _, _ in removed] == ["XA-1-e2.png"]
+
+
+
 def test_staging_copies_out_of_the_store_and_says_what_is_missing(tmp_path):
     # One download per file: the store already has the bytes, so staging is a local copy.
     store_dir, staged_dir = tmp_path / "store", tmp_path / "staged"
