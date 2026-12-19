@@ -707,3 +707,124 @@ def test_a_pull_limited_to_second_level_cards_adds_their_pages_and_moves_no_othe
     others = [key for key in before if key[0] not in ("ES-GI", "ES-HU")]
     assert others and all(after[key] == before[key] for key in others)    # byte for byte
     assert all((tmp_path / name).read_bytes() == data for name, data in files.items())
+
+
+# --- the report a pull writes from -------------------------------------------------------------------------------------
+
+# Liechtenstein and Fiji are in the store; `FJI.9_1` is a region the Wikidata pull could not answer, given as such.
+_ITEMS = {"LIE": "Q347", "FJI": "Q712", "FJ-C": "Q1102"}
+_UNANSWERED = "FJI.9_1"
+
+
+def _stored_world(tmp_path, monkeypatch):
+    """A store holding pages of three regions, a report folder beside it, and a network that answers from them."""
+    from src import wikidata
+
+    dest, reports = tmp_path / "wikipedia", tmp_path / "reports"
+    (dest / "en").mkdir(parents=True)
+    rows = []
+    for number, (code, item) in enumerate(_ITEMS.items(), start=1):
+        title = f"Page of {code}"
+        (dest / "en" / f"{number}.json").write_text(
+            f'{{"title": "{title}", "pageid": {number}, "revid": 100, "wikitext": "text"}}', encoding="utf-8")
+        rows.append(wp.IndexRow(code=code, country=code[:3] if code == "LIE" else "FJI", item=item, wiki="en",
+                                title=title, pageid=number, revid=100, file=f"en/{number}.json", why=wp.WHY_ENGLISH))
+    wp.write_index(dest / wp.INDEX_FILE, rows)
+    wp.write_tsv(dest / wp.SITELINKS_FILE, wp.SITELINK_COLUMNS, [
+        {"code": r.code, "item": r.item, "site": "enwiki", "wiki": "en", "title": r.title} for r in rows])
+    wp.write_tsv(dest / wp.GAPS_FILE, wp.GAP_COLUMNS, [
+        {"code": _UNANSWERED, "country": "FJI", "item": "", "wiki": "", "reason": wp.NO_RECORD_REASON}])
+    by_title = {r.title: r.pageid for r in rows}
+
+    monkeypatch.setattr(wp, "_session", lambda: None)
+    monkeypatch.setattr(wp, "_say", lambda text: None)
+    monkeypatch.setattr(wp, "live_codes", lambda: [*_ITEMS, _UNANSWERED])
+    monkeypatch.setattr(wp, "row_languages", lambda notes: {})
+    monkeypatch.setattr(wp, "parent_cards", lambda: {})
+    monkeypatch.setattr(wp, "open_wikipedias", lambda http: {"en"})
+    monkeypatch.setattr(wp, "page_info", lambda http, wiki, titles: {
+        t: {"title": t, "pageid": by_title[t], "lastrevid": 100, "redirected_from": ""} for t in titles})
+    monkeypatch.setattr(wp, "page_contents", lambda http, wiki, pageids: pytest.fail("nothing is downloaded"))
+    monkeypatch.setattr(wp, "entity_sitelinks", lambda *a, **k: pytest.fail("the sitelinks are cached"))
+    return dest, reports, wikidata
+
+
+def _write_report(wikidata, reports, codes):
+    wikidata.write_report([wikidata.Record(code=c, external=c, item=(_ITEMS[c],)) for c in codes], reports)
+
+
+def _store_bytes(dest):
+    return {p.relative_to(dest).as_posix(): p.read_bytes() for p in sorted(dest.rglob("*")) if p.is_file()}
+
+
+def _refuses(monkeypatch, *args):
+    """Run the command with every network call failing the test; ``(exit code, what it said)``."""
+    import io
+    import sys
+
+    for name in ("_session", "open_wikipedias", "page_info", "page_contents", "entity_sitelinks"):
+        monkeypatch.setattr(wp, name, lambda *a, **k: pytest.fail("a refused run asks the network nothing"))
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    return wp.main(list(args)), err.getvalue()
+
+
+def test_a_pull_with_no_report_refuses_and_leaves_the_store_as_it_was(tmp_path, monkeypatch):
+    dest, reports, _ = _stored_world(tmp_path, monkeypatch)
+    before = _store_bytes(dest)
+    for only in (["--only", "FJI"], []):
+        code, said = _refuses(monkeypatch, "--dest", str(dest), "--reports", str(reports), "--pull", *only)
+        assert code != 0 and "wikidata.json is missing or holds no record" in said
+        assert _store_bytes(dest) == before                                   # index, sitelinks, gaps: byte for byte
+    assert not (dest / wp.LANGUAGES_FILE).exists()
+
+
+def test_a_report_that_holds_no_record_is_refused_like_a_missing_one(tmp_path, monkeypatch):
+    dest, reports, wikidata = _stored_world(tmp_path, monkeypatch)
+    _write_report(wikidata, reports, [])
+    before = _store_bytes(dest)
+    code, said = _refuses(monkeypatch, "--dest", str(dest), "--reports", str(reports), "--pull", "--only", "FJI")
+    assert code != 0 and "holds no record" in said and _store_bytes(dest) == before
+
+
+def test_a_pull_of_regions_the_report_lacks_refuses_and_names_them(tmp_path, monkeypatch):
+    dest, reports, wikidata = _stored_world(tmp_path, monkeypatch)
+    _write_report(wikidata, reports, ["LIE"])                    # a report from before Fiji's cards
+    before = _store_bytes(dest)
+    code, said = _refuses(monkeypatch, "--dest", str(dest), "--reports", str(reports), "--pull", "--only", "FJI")
+    assert code != 0 and "has no record for 2 of the regions asked for: FJI FJ-C;" in said
+    assert _UNANSWERED not in said                               # the store already gives it as unanswered
+    assert _store_bytes(dest) == before
+    with pytest.raises(wikidata.ReportMissing):                  # and the function itself, for any other caller
+        wp.pull(dest, only={"FJ-C"}, reports_dir=reports, followups=False)
+    assert _store_bytes(dest) == before
+
+
+def test_a_pull_whose_report_holds_the_regions_rewrites_only_theirs(tmp_path, monkeypatch):
+    dest, reports, wikidata = _stored_world(tmp_path, monkeypatch)
+    _write_report(wikidata, reports, list(_ITEMS))
+    before = _store_bytes(dest)
+    assert wp.main(["--dest", str(dest), "--reports", str(reports), "--pull", "--only", "FJI", "--no-followups"]) == 0
+    assert {(r.code, r.revid) for r in wp.read_index(dest / wp.INDEX_FILE)} == {(c, 100) for c in _ITEMS}
+    assert {r["code"] for r in wp.read_tsv(dest / wp.SITELINKS_FILE)} == set(_ITEMS)
+    assert [(g["code"], g["reason"]) for g in wp.read_tsv(dest / wp.GAPS_FILE)] == [(_UNANSWERED, wp.NO_RECORD_REASON)]
+    assert all(_store_bytes(dest)[name] == data for name, data in before.items() if name.endswith(".json"))
+
+
+def test_the_pull_reads_the_report_from_the_configured_reports_folder(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from src import config
+
+    seen = []
+    monkeypatch.setattr(wp, "pull", lambda dest, **kw: seen.append(kw["reports_dir"]))
+    monkeypatch.setattr(wp, "status", lambda dest: {})
+    run_config = tmp_path / "run.toml"
+    run_config.write_text("", encoding="utf-8")
+    monkeypatch.setattr(config.RunConfig, "load", classmethod(
+        lambda cls, path: SimpleNamespace(reports_dir=tmp_path / "configured") if path == run_config else None))
+    assert wp.main(["--dest", str(tmp_path / "w"), "--pull", "--config", str(run_config)]) == 0
+    assert wp.main(["--dest", str(tmp_path / "w"), "--pull", "--reports", str(tmp_path / "named")]) == 0
+    assert seen == [tmp_path / "configured", tmp_path / "named"]
+    with pytest.raises(SystemExit):                              # a named config that is not there is an error
+        wp.main(["--dest", str(tmp_path / "w"), "--pull", "--config", str(tmp_path / "absent.toml")])

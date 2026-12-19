@@ -91,6 +91,7 @@ import datetime as dt
 import io
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,6 +106,8 @@ SITELINKS_FILE = "sitelinks.tsv"
 GAPS_FILE = "gaps.tsv"
 FOLLOWUPS_FILE = "followups.tsv"
 LANGUAGES_FILE = "languages.tsv"
+# The gap of a region the Wikidata report holds no record for: a code the Wikidata pull could not answer.
+NO_RECORD_REASON = "no item: reports/wikidata.json has no record for the code"
 
 ENTITY_BATCH = 50          # wbgetentities' ceiling for ids per request
 SITEFILTER_LIMIT = 50      # sites per wbgetentities request
@@ -843,7 +846,11 @@ def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
     """Store the English and native pages of the live regions; with ``planned`` (units of
     `second_level_planned.tsv`, each with an item), of those units instead, indexed under each unit's key in the
     ``planned_*`` files and leaving the cards' files as they stand. A planned unit has no row of its own, so its
-    native editions are those of the first-level card it lies in, else its country's."""
+    native editions are those of the first-level card it lies in, else its country's.
+
+    The run writes from the Wikidata report in ``reports_dir`` and refuses, writing nothing, when the report is
+    missing or empty, or when ``only`` reaches a region the report holds no record for (one the store's gaps already
+    give as unanswered excepted): the rows of a region left out of the report would leave the store with it."""
     from . import wikidata
     from .notedata import country_of
 
@@ -858,16 +865,23 @@ def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
 
     started = time.time()
     dest = Path(dest)
-    dest.mkdir(parents=True, exist_ok=True)
-    today = dt.date.today().isoformat()
-    http = _session()
+    records = {r.code: r for r in wikidata.require_report(reports_dir)}
 
     _say("deriving the live regions...")
     codes = live_codes() if planned is None else [u.key for u in planned]
     if only and planned is None:
         codes = [c for c in codes if c in only or country_of(c) in only]
+        unanswered = {g["code"] for g in read_tsv(dest / gaps_file) if g["reason"] == NO_RECORD_REASON}
+        unrecorded = [c for c in codes if c not in records and c not in unanswered]
+        if unrecorded:
+            raise wikidata.ReportMissing(
+                f"{Path(reports_dir) / wikidata.REPORT_FILE} has no record for {len(unrecorded)} of the regions asked "
+                f"for: {' '.join(unrecorded)}; refresh it with `geo-deck --config config.toml --wikidata "
+                f"{' '.join(sorted(only))}`, or name the folder that holds a current one")
     _say(f"  {len(codes)} regions")
-    records = {r.code: r for r in wikidata.load_report(reports_dir)}
+    dest.mkdir(parents=True, exist_ok=True)
+    today = dt.date.today().isoformat()
+    http = _session()
     languages = row_languages(notes_file)
     parents = parent_cards() if planned is None else {u.key: u.parent for u in planned}
 
@@ -878,7 +892,7 @@ def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
         items = planned_items[code] if planned is not None else records[code].item if code in records else ()
         if not items:
             gaps.append({"code": code, "country": country_of(code), "item": "", "wiki": "",
-                         "reason": "no item: reports/wikidata.json has no record for the code" if code not in records
+                         "reason": NO_RECORD_REASON if code not in records
                          else "no item: the Wikidata record names none"})
         elif len(items) > 1:
             gaps.append({"code": code, "country": country_of(code), "item": " ".join(items), "wiki": "",
@@ -2263,7 +2277,21 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --pull, --followups or --fetch-followups: work on the planned second-level units "
                          "(second_level_planned.tsv, or TABLE) instead of the cards, in the planned_* files; "
                          "--only then names countries, codes or items of the table")
+    ap.add_argument("--config", type=datasets.resolve, default=Path("config.toml"),
+                    help="the run config whose reports folder holds wikidata.json (default config.toml)")
+    ap.add_argument("--reports", type=datasets.resolve,
+                    help="the folder that holds wikidata.json, in place of the config's reports folder")
     args = ap.parse_args(argv)
+
+    def reports_dir() -> Path:
+        if args.reports is not None:
+            return args.reports
+        from .config import RunConfig
+
+        if not Path(args.config).exists():
+            ap.error(f"no run config at {args.config}: name one with --config, or the report's folder with --reports")
+        return RunConfig.load(args.config).reports_dir
+
     units = None
     if args.planned is not None:
         from . import planned
@@ -2311,14 +2339,22 @@ def main(argv: list[str] | None = None) -> int:
                             only=set(args.only) if args.only else None)
         if not (args.status or args.pull or args.followups):
             return 0
-    if args.pull:
-        pull(args.dest, refresh=args.refresh, only=set(args.only) if args.only else None,
-             followups=not args.no_followups, planned=units)
-    if args.followups and not args.pull:
-        from . import wikidata
+    from . import wikidata
 
+    if args.pull:
+        try:
+            pull(args.dest, refresh=args.refresh, only=set(args.only) if args.only else None,
+                 reports_dir=reports_dir(), followups=not args.no_followups, planned=units)
+        except wikidata.ReportMissing as exc:
+            print(f"refused, nothing written: {exc}", file=sys.stderr)
+            return 2
+    if args.followups and not args.pull:
         dest = args.dest
-        records = {r.code: r for r in wikidata.load_report(Path("reports"))}
+        try:
+            records = {r.code: r for r in wikidata.require_report(reports_dir())}
+        except wikidata.ReportMissing as exc:
+            print(f"refused, nothing written: {exc}", file=sys.stderr)
+            return 2
         if units is not None:
             rows = planned_followups(_session(), dest, read_index(dest / planned_file(INDEX_FILE, units)), records,
                                      {u.key: u.country for u in units})

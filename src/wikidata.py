@@ -493,6 +493,20 @@ def load_report(directory: Path) -> list[Record]:
     ]
 
 
+class ReportMissing(RuntimeError):
+    """The report a run writes from is not there, or does not hold the regions the run asks for."""
+
+
+def require_report(directory: Path) -> list[Record]:
+    """:func:`load_report` for a run that writes from the report: a missing or empty report is refused, never read
+    as a report that knows no region."""
+    records = load_report(directory)
+    if not records:
+        raise ReportMissing(f"{Path(directory) / REPORT_FILE} is missing or holds no record; write it with "
+                            "`geo-deck --config config.toml --wikidata`, or name the folder that holds it")
+    return records
+
+
 def capitals_by_code(records: list[Record]) -> dict[str, tuple[str, ...]]:
     """For :mod:`src.capitals`, which wants only the third column."""
     return {r.code: r.capital for r in records if r.capital}
