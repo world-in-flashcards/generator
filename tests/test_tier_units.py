@@ -68,7 +68,9 @@ def test_gb2_reads_the_adm2_file_as_the_first_level(tmp_path, monkeypatch):
 
 
 def test_the_tier_units_are_gadm_codes_of_their_country():
-    assert boundaries.TIER_UNITS == {"PSE.1_1": "gadm", "PSE.2_1": "gadm"}
+    # Palestine's two from GADM; the Kurdistan Region, Zanzibar and Vojvodina (ruled 2026-12-15) in test_union_tier.py.
+    assert {c: s for c, s in boundaries.TIER_UNITS.items() if c.startswith("PSE")} == \
+        {"PSE.1_1": "gadm", "PSE.2_1": "gadm"}
     for code in boundaries.TIER_UNITS:
         assert code not in boundaries.CLAIMANT_UNITS
 

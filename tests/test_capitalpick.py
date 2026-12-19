@@ -294,3 +294,53 @@ def test_a_pick_is_not_written_while_a_capital_card_is_missing_from_the_capitals
     assert cp.unready({"not_in_capitals_report": [], "capitals_report_stale": ["A: report 'x', notes 'y'"]}) == ""
     text = cp.unready({"not_in_capitals_report": ["BE-VAN", "BE-VBR"]})
     assert "2 capital card(s)" in text and "BE-VAN, BE-VBR" in text and "geo-deck --capitals" in text
+
+
+# ------------------------------------------------------------------------------- a pick of a few codes
+
+def _narrow_fixture(tmp_path, monkeypatch):
+    """A table of three cards (A's two cities in its capital's order, not the alphabet's) and a gather in which
+    every card's sources moved: a narrowed pick must move only the cards it names."""
+    notes = tmp_path / "notes.tsv"
+    path = cp.table_path(notes)
+    before = {("A", "Muan"): _row("A", "Muan"), ("A", "Gwangju"): _row("A", "Gwangju"),
+              ("B", "Two"): _row("B", "Two"), ("C", "Three"): _row("C", "Three")}
+    cp.write(path, before, {"A": ["Muan", "Gwangju"]})
+    cities = {"A": ["Muan", "Gwangju"], "B": ["Two"], "C": ["Three"]}
+    found = {code: [gn(5.0, 6.0, *parts)] for code, parts in cities.items()}
+    notes_out = {"geonames_no_point": ["A Q1: not-joined", "B Q2: not-joined"], "not_in_capitals_report": ["C"],
+                 "wikipedia_stale": ["B: fetched for 'x', now 'y'"]}
+    monkeypatch.setattr(cp, "gather", lambda *a, **k: (cities, found, notes_out))
+    monkeypatch.setattr(cp, "measure_inside", lambda found, *a, **k: (found, {}))
+    return notes, path
+
+
+def test_a_pick_narrowed_to_codes_picks_and_reports_only_those(tmp_path, monkeypatch):
+    notes, _ = _narrow_fixture(tmp_path, monkeypatch)
+    picks, cities, notes_out = cp.run(tmp_path / "config.toml", notes, tmp_path / "capitals.json",
+                                      log=lambda _: None, codes=["B"])
+    assert [(p.code, p.city) for p in picks] == [("B", "Two")] and list(cities) == ["B"]
+    assert notes_out == {"geonames_no_point": ["B Q2: not-joined"], "not_in_capitals_report": [],
+                         "wikipedia_stale": ["B: fetched for 'x', now 'y'"], "not_drawable": []}
+    assert cp.unready(notes_out) == ""      # C's absence from the report does not hold back B's pick
+    with pytest.raises(SystemExit, match="Z"):
+        cp.run(tmp_path / "config.toml", notes, tmp_path / "capitals.json", log=lambda _: None, codes=["B", "Z"])
+
+
+def test_a_pick_narrowed_to_codes_leaves_every_other_row_as_it_stands(tmp_path, monkeypatch):
+    notes, path = _narrow_fixture(tmp_path, monkeypatch)
+    lines_before = path.read_text(encoding="utf-8-sig").splitlines()
+    assert cp.main(["--pick", "--codes", "B", "--apply", "--notes", str(notes),
+                    "--config", str(tmp_path / "config.toml")]) == 0
+    lines_after = path.read_text(encoding="utf-8-sig").splitlines()
+    assert [line.split("\t")[:2] for line in lines_after[1:]] == [["A", "Muan"], ["A", "Gwangju"], ["B", "Two"],
+                                                                 ["C", "Three"]]
+    changed = [a.split("\t")[0] for a, b in zip(lines_before, lines_after) if a != b]
+    assert changed == ["B"]                 # A and C kept byte for byte, though their sources moved too
+    assert cp.load(path)[("B", "Two")]["lat"] == "5.000000"
+
+
+def test_codes_narrow_the_pick_alone(tmp_path):
+    with pytest.raises(SystemExit) as error:
+        cp.main(["--questions", "--codes", "B"])
+    assert error.value.code == 2

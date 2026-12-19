@@ -68,10 +68,13 @@ COLUMNS: dict[str, tuple[str, ...]] = {
 KINDS: dict[str, dict[tuple[str, str], str]] = {
     "dataset_codes.tsv": {("ovt", "assigned"): "OVERTURE_ASSIGNED_CODES", ("cod", "assigned"): "CODAB_CODES",
                           ("wb", "assigned"): "WORLDBANK_CODES", ("gb2", "repaired"): "GB_CODE_REPAIRS",
+                          ("ovt2", "assigned"): "OVERTURE_COUNTY_CODES",
+                          ("ovt", "not-a-unit"): "OVERTURE_COUNTRY_NOT_UNITS",
                           ("ne", "refiled"): "NE_REFILED_UNITS", ("ne", "merged"): "NE_MERGED_LEVEL0",
                           ("wb", "country-alias"): "worldbank.CODE_ALIASES", ("pcgn", "alpha2"): "pcgn.EXTRA_ALPHA2",
                           ("pcgn", "card-country"): "pcgn.CARD_COUNTRY",
-                          ("fotw", "country-page"): "fotw.NON_ISO_COUNTRY_PAGES"},
+                          ("fotw", "country-page"): "fotw.NON_ISO_COUNTRY_PAGES",
+                          ("gadm", "kept"): "OVERTURE_KEPT_GADM"},
     "unit_items.tsv": {("cod", "yes"): "CODAB_ITEMS", ("wikidata", "yes"): "WIKIDATA_ITEMS",
                        ("wb", "yes"): "WORLDBANK_ITEMS", ("ovt", "refused"): "OVERTURE_ITEM_REFUSED",
                        ("ovt", "not-a-unit"): "OVERTURE_NOT_UNITS", ("wikidata", "by-code"): "wikidata.ITEMS_BY_CODE"},
@@ -201,7 +204,8 @@ SETS = frozenset({"NON_ISO_LEVEL0", "SUBDIVISION_OWN_ZONES", "GADM_COMPLETE_AT_3
 PLAIN_SETS = frozenset({"g2p.DISTINCION", "g2p.MESOAMERICA", "g2p.SWAHILI_COUNTRIES"})
 TUPLES = frozenset({"level0_derive.CONTESTED", "level0_derive.NO_PASS"})
 NAMES = frozenset(v for kinds in KINDS.values() for v in kinds.values()) | {"CLAIMANT_UNITS",
-                                                                           "GADM_GROUND_MOVED_GUARDS"}
+                                                                           "GADM_GROUND_MOVED_GUARDS",
+                                                                           "TIER_UNIONS"}
 
 
 class JudgementTableError(ValueError):
@@ -325,7 +329,7 @@ def load(notes: Path = NOTES) -> dict[str, object]:
 def _one(table, name, r, put, out, where) -> None:
     """One row into the constant it belongs to, in the shape that constant had."""
     if table == "dataset_codes.tsv":
-        if name in ("CODAB_CODES", "WORLDBANK_CODES"):
+        if name in ("CODAB_CODES", "WORLDBANK_CODES", "OVERTURE_COUNTY_CODES"):
             inner = out[name].setdefault(r["country"], {})
             if r["unit"] in inner:
                 raise ValueError(f"{name} {r['country']}/{r['unit']} is listed twice")
@@ -337,6 +341,13 @@ def _one(table, name, r, put, out, where) -> None:
             put(name, r["code"], r["unit"], where)
         elif name == "pcgn.EXTRA_ALPHA2":
             put(name, r["country"], r["unit"], where)
+        elif name == "OVERTURE_COUNTRY_NOT_UNITS":
+            if r["code"] != "-":
+                raise ValueError(f"a unit that is no unit takes no code, not {r['code']!r}")
+            inner = out[name].setdefault(r["country"], ())
+            if r["unit"] in inner:
+                raise ValueError(f"{name} {r['country']}/{r['unit']} is listed twice")
+            out[name][r["country"]] = inner + (r["unit"],)
         else:
             put(name, r["unit"], r["code"], where)
     elif table == "unit_items.tsv":
@@ -375,6 +386,17 @@ def _one(table, name, r, put, out, where) -> None:
         elif name == "ISO_MULTI_UNIT":
             put(name, code, {"units": list(_items(r["source"])), "name": r["name"]}, where)
         elif name == "TIER_UNITS":
+            # A card drawn as the union of listed cards (`union`) names its members in `ref`; a card read from a
+            # dataset names none.
+            if r["source"] == "union":
+                members = tuple(m for m in _items(r["ref"]) if m)
+                if not members or "-" in members:
+                    raise ValueError(f"{code} is drawn as a union but names no member cards in ref")
+                if r["name"] in ("", "-") or r["value"] in ("", "-"):
+                    raise ValueError(f"{code} is drawn as a union, so it needs its name and its category (value)")
+                put("TIER_UNIONS", code, (r["name"], r["value"], members), where)
+            elif r["ref"] != "-":
+                raise ValueError(f"{code} is read from {r['source']}, so ref names no member cards")
             put(name, code, r["source"], where)
         elif name == "NE_SOVEREIGNTY_REFUSED":
             put(name, code, r["value"], where)

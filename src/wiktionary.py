@@ -119,7 +119,7 @@ TYPE_WORDS: tuple[tuple[str, str], ...] = (
     ("suffix", " County"), ("suffix", " Parish"), ("suffix", " Municipality"), ("suffix", " Island Council"),
     ("suffix", " Dzongkhag"),
     ("prefix", "استان "), ("prefix", "ولایت "), ("prefix", "إمارة "), ("prefix", "ዞባ "), ("prefix", "מחוז "),
-    ("prefix", "پارێزگای "), ("prefix", "Munisípiu "), ("prefix", "Município "), ("prefix", "District "),
+    ("prefix", "پارێزگای "), ("prefix", "ھەرێمی "), ("prefix", "Munisípiu "), ("prefix", "Município "), ("prefix", "District "),
     ("prefix", "Setereke sa "), ("prefix", "Região de "), ("prefix", "Região do "), ("prefix", "Região da "),
     ("prefix", "Tỉnh "), ("prefix", "Yankin "), ("prefix", "Opština "), ("prefix", "Région "),
     ("prefix", "Département des "), ("prefix", "Département du "), ("prefix", "Département de la "),

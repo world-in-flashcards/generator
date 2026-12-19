@@ -180,6 +180,25 @@ OVERTURE_NOT_UNITS = _JUDGEMENTS['OVERTURE_NOT_UNITS']
 # the register does not hold yet. Every value is named in `iso3166_2.PROVISIONAL` with its sources.
 # The rows: assets/notes/dataset_codes.tsv, rows `ovt assigned`.
 OVERTURE_ASSIGNED_CODES = _JUDGEMENTS['OVERTURE_ASSIGNED_CODES']
+# A first-level card of a country Overture draws that stays on GADM's unit (Rotuma, FJ-R, when Fiji's four division
+# cards moved to Overture's regions; ruled 2026-12-15 by Jens Nordmark (@nordmarj)): `admin1_ovt` draws the card's
+# row with the GADM unit's geometry, so its siblings, bases and key are the country's as for every other card.
+#   GADM GID_1: the card code
+# The rows: assets/notes/dataset_codes.tsv, rows `gadm kept`.
+OVERTURE_KEPT_GADM: dict[str, str] = _JUDGEMENTS['OVERTURE_KEPT_GADM']
+# Overture's counties drawn as a country's first level (`ovt2`, as `gb2` draws geoBoundaries' ADM2): Serbia's
+# administrative districts and the City of Belgrade (ruled 2026-12-15 by Jens Nordmark (@nordmarj)). Overture writes a
+# county's *region* code and none of its own, so each county is given its code here by the Wikidata item it names, per
+# country, never derived at run time; a county with no row, or a row whose item no county names, refuses the country.
+#   ISO3: {Wikidata item: card code}
+# The rows: assets/notes/dataset_codes.tsv, rows `ovt2 assigned`.
+OVERTURE_COUNTY_CODES: dict[str, dict[str, str]] = _JUDGEMENTS['OVERTURE_COUNTY_CODES']
+# A region Overture carries with no code that is no unit of the card's country, named with the country (Central
+# Serbia, beside Vojvodina, whose region row draws the Vojvodina card): as `OVERTURE_NOT_UNITS`, but keyed on the
+# country too, so that a row moves that country's maps alone (`datastamp.country_component` slices it).
+#   ISO3: (Wikidata item, ...)
+# The rows: assets/notes/dataset_codes.tsv, rows `ovt not-a-unit`.
+OVERTURE_COUNTRY_NOT_UNITS: dict[str, tuple[str, ...]] = _JUDGEMENTS['OVERTURE_COUNTRY_NOT_UNITS']
 
 # OCHA COD-AB (`src/codab.py`) keys its units on P-codes, which nothing else knows, so every unit of
 # a country read from it is given its code here - explicitly, per P-code, never derived at run time.
@@ -1246,6 +1265,18 @@ CLAIMANT_UNITS: dict[str, ClaimantUnit] = {code: ClaimantUnit(*unit) for code, u
 #   card code: the dataset that draws it
 # The rows: assets/notes/level0_units.tsv, rows `tier`.
 TIER_UNITS: dict[str, str] = _JUDGEMENTS['TIER_UNITS']
+# An other-area card no dataset draws as one unit, drawn as the union of listed cards (`TIER_UNITS` value `union`):
+# the Kurdistan Region, the four governorates the deck draws, and Zanzibar, its five regions (ruled 2026-12-15 by Jens
+# Nordmark (@nordmarj)). Its ground is its members' as their cards draw it, so it agrees with them exactly; its
+# siblings are its country's other union cards and its gap the rest of the country (`union_frame`), so none of the
+# cards inside it is drawn on it.
+#   card code: (name, category, (member card code, ...))
+# The rows: assets/notes/level0_units.tsv, rows `tier` whose source is `union`, the members in `ref`.
+TIER_UNIONS: dict[str, tuple[str, str, tuple[str, ...]]] = _JUDGEMENTS['TIER_UNIONS']
+# The row of a union tier's frame (`BoundaryStore.union_frame`) holding the rest of its country: a sibling, no card.
+UNION_REST_SUFFIX = "-rest"
+# Moves the key of every card drawn by `union` where the frame's rows change (`datastamp.country_component`).
+UNION_FRAME_VERSION = 2
 
 # Level-0 units Natural Earth draws apart that this deck teaches as one. Ruled 2026-09-14: the
 # Sovereign Base Areas are one British administration with one seat, Episkopi Cantonment, so two
@@ -2940,6 +2971,7 @@ class BoundaryStore:
     def _iso_readers(self) -> dict:
         """The readers of the ISO 3166-2-keyed first-level sources, by their name in `subdivision_sources.toml`."""
         return {"gb": self.admin1_gb, "gb2": self.admin1_gb2, "ne": self.admin1_ne, "ovt": self.admin1_ovt,
+                "ovt2": self.admin1_ovt2,
                 "cod": self.admin1_cod, "wb": self.admin1_wb}
 
     def _source_frame(self, iso3: str, source: str) -> gpd.GeoDataFrame:
@@ -2948,8 +2980,36 @@ class BoundaryStore:
 
         if source == secondlevel.SOURCE:
             return self.second_level_frame(iso3)
+        if source == "union":
+            return self.union_frame(iso3)
         readers = self._iso_readers()
         return readers[source](iso3) if source in readers else self.adm1_cards(iso3)
+
+    def union_frame(self, iso3: str) -> gpd.GeoDataFrame:
+        """A country's other-area cards drawn as unions of listed cards (`TIER_UNIONS`), indexed by card code,
+        `GID_1` the card code too: each other's siblings, so none of the member cards is drawn on them; and one row
+        more, ``<ISO3>-rest`` (`UNION_REST_SUFFIX`), the country's outline less those cards, a sibling row that is no
+        card. The rest of the country is land no card holds, drawn as a sibling: left to the parent's gap it would
+        meet the renderer's backfill test, which drops a wide gap piece touching the sea as a coarser coastline (the
+        Kurdistan Region's card, 2026-12-18: the rest of Iraq, at the Gulf, was drawn as water)."""
+        cache = self.__dict__.setdefault("_union_frames", {})
+        if iso3 not in cache:
+            codes = sorted(c for c in TIER_UNIONS if self._country_of(c) == iso3)
+            if not codes:
+                raise LookupError(f"{iso3} has no card drawn as a union of cards (TIER_UNIONS)")
+            records = [self._union_record(RegionCode(value=c, level=Level.ADM1, country=iso3)) for c in codes]
+            rows, names, geoms = list(codes), [r.name_en for r in records], [r.geometry for r in records]
+            parent = self.country_geometry(iso3)
+            if parent is not None and not parent.is_empty:
+                rest = make_valid(parent).difference(union_all([make_valid(g) for g in geoms]))
+                if not rest.is_empty:
+                    rows.append(iso3 + UNION_REST_SUFFIX)
+                    names.append("")
+                    geoms.append(rest)
+            cache[iso3] = gpd.GeoDataFrame(
+                {"GID_1": rows, "name_en": names}, geometry=geoms, crs="EPSG:4326",
+                index=pd.Index(rows, name="code"))
+        return cache[iso3]
 
     def second_level_frame(self, iso3: str) -> gpd.GeoDataFrame:
         """A country's second-level cards as their dataset draws them (`second_level_units.tsv`), indexed by card
@@ -3129,12 +3189,13 @@ class BoundaryStore:
         con.close()
         if not rows:
             raise LookupError(f"Overture has no regions for {iso3}")
+        not_units = set(OVERTURE_NOT_UNITS) | set(OVERTURE_COUNTRY_NOT_UNITS.get(iso3, ()))
         rows = [(OVERTURE_ASSIGNED_CODES.get(r[5] or "") or OVERTURE_ASSIGNED_CODES.get(r[6] or "") or r[0],)
-                + tuple(r[1:]) for r in rows if (r[5] or "") not in OVERTURE_NOT_UNITS]
+                + tuple(r[1:]) for r in rows if (r[5] or "") not in not_units]
         unaddressable = sorted(
             f"{name_en or local} ({qid or 'no Wikidata item'})"
             for code, _, name_en, local, _, qid, _ in rows
-            if not re.match(r"^[A-Z]{2}-\S+$", code or "") and qid not in OVERTURE_NOT_UNITS
+            if not re.match(r"^[A-Z]{2}-\S+$", code or "") and qid not in not_units
         )
         if unaddressable:
             raise LookupError(
@@ -3232,9 +3293,54 @@ class BoundaryStore:
             gdf = cut_units(gdf, {code: (*entry[:4], self._unit_clip(code, entry[4], iso3))
                                   for code, entry in sorted(cut.items())})
             gdf["code"] = gdf.index
+        kept = {code: gid for gid, code in OVERTURE_KEPT_GADM.items() if code.split("-")[0] == alpha2}
+        if kept:
+            # A card kept on GADM's unit (`OVERTURE_KEPT_GADM`) takes that unit's geometry, as GADM's frame draws it.
+            gadm = self.adm1(iso3)
+            for code, gid in sorted(kept.items()):
+                if code not in gdf.index:
+                    raise LookupError(f"boundaries.OVERTURE_KEPT_GADM: Overture {overture.RELEASE} draws no {code}")
+                if gid not in gadm.index:
+                    raise LookupError(f"boundaries.OVERTURE_KEPT_GADM: GADM draws no {gid} for {code}")
+                gdf.loc[code, "geometry"] = gadm.loc[gid].geometry
         if land_cut:
             gdf = self._overture_land_frame(gdf, iso3, alpha2, area, division)
         self._admin1_ovt[iso3] = gdf
+        return gdf
+
+    def admin1_ovt2(self, iso3: str) -> gpd.GeoDataFrame:
+        """Overture's counties of one country as its first level (`ovt2`, as `gb2` reads geoBoundaries' ADM2), by ISO
+        3166-2: `admin2_ovt`'s land areas, each given its code by the item it names (`OVERTURE_COUNTY_CODES`), with
+        the columns `admin1_ovt` gives. **Raises LookupError** where a county has no code, where a code's item names
+        no county of the release, or where two counties take one code, every one at once: the set would be silently
+        incomplete, or a card silently gone."""
+        cache = self.__dict__.setdefault("_admin1_ovt2", {})
+        if iso3 in cache:
+            return cache[iso3]
+        codes = OVERTURE_COUNTY_CODES.get(iso3, {})
+        if not codes:
+            raise LookupError(f"{iso3} has no rows `ovt2 assigned` in dataset_codes.tsv, so Overture's counties "
+                              "cannot be addressed by code - use another source for this country")
+        counties = self.admin2_ovt(iso3)
+        from . import overture
+
+        problems = sorted(f"{name} ({qid or 'no Wikidata item'}) has no code"
+                          for qid, name in zip(counties["wikidata"], counties["name_en"]) if qid not in codes)
+        problems += sorted(f"{code}'s item {qid} names no county of Overture {overture.RELEASE}"
+                           for qid, code in codes.items() if qid not in set(counties["wikidata"]))
+        taken = pd.Series([codes.get(q, "") for q in counties["wikidata"]])
+        problems += sorted(f"{code} is taken by {n} counties"
+                           for code, n in taken[taken != ""].value_counts().items() if n > 1)
+        if problems:
+            raise LookupError(f"Overture's counties of {iso3} do not match OVERTURE_COUNTY_CODES: "
+                              + "; ".join(problems))
+        gdf = gpd.GeoDataFrame(
+            {"code": [codes[q] for q in counties["wikidata"]], "name_en": list(counties["name_en"]),
+             "name_local": list(counties["name_local"]), "local_type": ["" for _ in range(len(counties))],
+             "wikidata": list(counties["wikidata"]), "division": list(counties["division"])},
+            geometry=list(counties.geometry), crs=counties.crs)
+        gdf = gdf.set_index("code", drop=False).sort_index()
+        cache[iso3] = gdf
         return gdf
 
     def admin2_ovt(self, iso3: str) -> gpd.GeoDataFrame:
@@ -3552,6 +3658,8 @@ class BoundaryStore:
             return self._geoboundaries(iso3, GEOBOUNDARIES_SOURCES[source])
         if source == "ovt":
             return self.admin1_ovt(iso3)
+        if source == "ovt2":
+            return self.admin1_ovt2(iso3)
         if source == "cod":
             return self.admin1_cod(iso3)
         if source == "wb":
@@ -4629,7 +4737,7 @@ class BoundaryStore:
         source = self.defunct.get(code.value) or TIER_UNITS.get(code.value)
         if source is None and "-" in code.value:
             source = self.subdivision_source(code.country)
-            if source not in ("gb", "gb2", "ovt", "cod", "wb"):
+            if source not in ("gb", "gb2", "ovt", "ovt2", "cod", "wb"):
                 # A unit carved out of GADM's ground (`GADM_CARVED`) is read from the carved GADM frame, and a
                 # GADM unit `gadm_iso.tsv` keys on its ISO code (ruled 2026-10-21) from GADM's frame.
                 source = "gadm" if source == "gadm" and self._gadm_iso_card(code.value) else "ne"
@@ -4638,6 +4746,10 @@ class BoundaryStore:
             return self._admin1_gb_record(code) if level == 1 else self._admin1_gb_record(code, level)
         if source == "ovt":
             return self._admin1_ovt_record(code)
+        if source == "ovt2":
+            return self._admin1_ovt_record(code, self.admin1_ovt2(code.country))
+        if source == "union":
+            return self._union_record(code)
         if source == "cod":
             return self._admin1_cod_record(code)
         if source == "wb":
@@ -4673,6 +4785,32 @@ class BoundaryStore:
             sources=([gadm_attribution(code.country), OVERTURE_ATTRIBUTION]
                      if any(r.split(".")[0] == code.country for r in GADM_GROUND_MOVED)
                      else [gadm_attribution(code.country)]),
+        )
+
+    def _union_record(self, code: RegionCode) -> RegionRecord:
+        """An other-area card drawn as the union of listed cards (`TIER_UNIONS`): its members' records' ground joined,
+        so it is exactly their cards' ground, their credits, and the table's name and category as the dataset values,
+        which `notes.tsv` adjudicates. **Raises LookupError** where a member is no card of the same country."""
+        name, category, members = TIER_UNIONS[code.value]
+        records, problems = [], []
+        for member in members:
+            if member in TIER_UNITS or self._country_of(member) != code.country:
+                problems.append(f"{member} is no first-level card of {code.country}")
+                continue
+            records.append(self.record(RegionCode(value=member, level=Level.ADM1, country=code.country)))
+        if problems:
+            raise LookupError(f"{code.value} is drawn as a union of cards, but " + "; ".join(problems))
+        return RegionRecord(
+            code=code,
+            name_en=name,
+            name_native="",
+            category=category,
+            admin=records[0].admin,
+            continent=records[0].continent,
+            geometry=make_valid(union_all([r.geometry for r in records])),
+            # Its members' credits; the water one is the card's own to earn (`record`).
+            sources=_unique([s for r in records for s in r.sources if s != OVERTURE_WATER_ATTRIBUTION]),
+            sovereign_code=code.country,
         )
 
     def _second_level_record(self, code: RegionCode) -> RegionRecord:
@@ -4949,8 +5087,10 @@ class BoundaryStore:
             sovereign_code=code.country,
         )
 
-    def _admin1_ovt_record(self, code: RegionCode) -> RegionRecord:
-        gdf = self.admin1_ovt(code.country)
+    def _admin1_ovt_record(self, code: RegionCode, gdf: gpd.GeoDataFrame | None = None) -> RegionRecord:
+        """A card Overture draws: from its regions (`admin1_ovt`), or ``gdf``, its counties as a first level
+        (`admin1_ovt2`)."""
+        gdf = self.admin1_ovt(code.country) if gdf is None else gdf
         if code.value not in gdf.index:
             raise LookupError(f"no first-level subdivision {code.value} in Overture for {code.country}")
         row = gdf.loc[code.value]
@@ -4967,6 +5107,9 @@ class BoundaryStore:
             from . import codab
 
             sources.append(codab.ATTRIBUTION)
+        if any(c.split("-")[0] == code.value.split("-")[0] for c in OVERTURE_KEPT_GADM.values()):
+            # Every card of a country with a card kept on GADM's unit draws that unit, its own or a sibling's.
+            sources.append(GADM_ATTRIBUTION)
         return RegionRecord(
             code=code,
             name_en=_named(code, _text(row.get("name_en")), "Overture"),
@@ -5199,7 +5342,7 @@ class BoundaryStore:
 
     def subdivision_frame(self, iso3: str) -> gpd.GeoDataFrame:
         """A country's first-level subdivisions from whichever source it uses."""
-        if self.subdivision_source(iso3) in ("gb", "gb2", "ne", "ovt", "cod", "wb"):
+        if self.subdivision_source(iso3) in ("gb", "gb2", "ne", "ovt", "ovt2", "cod", "wb"):
             return self._iso_frame(iso3)
         return self.adm1_cards(iso3)
 

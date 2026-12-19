@@ -504,6 +504,24 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "alpha2": alpha2,
             "repairs": dict(sorted(boundaries.GB_CODE_REPAIRS.get((iso3, 2), {}).items())),
         }
+    elif source == "ovt2":
+        # Overture's counties taken as the first level (`admin1_ovt2`): the frame as read, each county's code and
+        # geometry, never the release (ruled 2026-10-22 by Jens Nordmark (@nordmarj)), and the country's code rows.
+        payload["ovt2"] = {
+            "content": OVERTURE_CONTENT_VERSION,
+            "counties": _ovt_frame_digest(store, "admin1_ovt2", iso3, "code"),
+            "assigned_codes": dict(sorted(boundaries.OVERTURE_COUNTY_CODES.get(iso3, {}).items())),
+        }
+    elif source == "union":
+        # Other-area cards drawn as unions of listed cards (`TIER_UNIONS`): the country's rows, and the component of
+        # the source its member cards are drawn from, whose ground they join.
+        payload["union"] = {
+            "frame": boundaries.UNION_FRAME_VERSION,
+            "cards": {code: [name, category, list(members)]
+                      for code, (name, category, members) in sorted(boundaries.TIER_UNIONS.items())
+                      if store._country_of(code) == iso3},
+            "members_drawn_by": country_component(store, cfg, iso3),
+        }
     elif source == "ovt":
         payload["ovt"] = {
             # The country's regions as read and assembled (`admin1_ovt`), every one: each subdivision card draws
@@ -520,6 +538,11 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "gathered": {k: list(v) for k, v in sorted(boundaries.OVERTURE_GATHERED.items())},
             "carved_from": dict(sorted(boundaries.OVERTURE_CARVED_FROM.items())),
         }
+        # A region that is no unit, named with its country (`OVERTURE_COUNTRY_NOT_UNITS`): sliced, so a country with
+        # none keeps its key exactly as before the table.
+        here = boundaries.OVERTURE_COUNTRY_NOT_UNITS.get(iso3)
+        if here:
+            payload["ovt"]["not_units_here"] = sorted(here)
         # This one *is* keyed on our codes, so it is sliced: only the country whose unit takes the
         # pieces (and so whose units give them) moves, and a country with none keeps its key as it
         # was before the table existed. A piece clipped by COD-AB brings that edition's pin with it.

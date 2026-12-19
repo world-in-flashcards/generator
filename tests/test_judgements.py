@@ -21,7 +21,8 @@ def test_the_rebuilt_constants_hold_the_rulings():
     assert boundaries.GB_SWAPPED_GEOMETRY["MLT"]["MT-63"][0] == "MT-61"
     assert boundaries.NE_SWAPPED_GEOMETRY == {"BJN": "SER", "SER": "BJN"}
     assert boundaries.NE_SOVEREIGNTY_REFUSED.keys() == {"PSE", "KAS"}          # Palestine and the Siachen Glacier
-    assert set(boundaries.TIER_UNITS) == {"PSE.1_1", "PSE.2_1"}               # the West Bank and Gaza
+    assert set(boundaries.TIER_UNITS) == {"PSE.1_1", "PSE.2_1",               # the West Bank and Gaza
+                                          "IQ-KR", "TZ-ZN", "RS-VO"}          # the areas of 2026-12-15
     assert {k: v[0] for k, v in boundaries.CARD_DISPUTED_AREAS.items()} == {
         "K01": "UA-14", "K02": "UA-09", "K03": "UA-23", "K04": "UA-65"}       # the four 2022 oblasts
     assert "water body" in boundaries.GADM_NON_ADMIN_TYPES

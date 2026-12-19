@@ -37,6 +37,7 @@ def test_halves_pair_with_the_language_cell_in_order():
     ("Artvin ili", "Artvin", " ili"),
     ("Abşeron rayonu", "Abşeron", " rayonu"),
     ("ولاية أدرار", "أدرار", "ولاية "),
+    ("ھەرێمی کوردستان", "کوردستان", "ھەرێمی "),   # Sorani `region of`, the Kurdistan Region's
     ("Likoma District", "Likoma", " District"),
     ("Attard", "", ""),
     ("ili", "", ""),                       # a half that is only the word keeps it

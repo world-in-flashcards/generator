@@ -2,6 +2,7 @@
 
     uv run python -m src.capitalpick --pick            # dry run: counts, every question, what would change (~3 min)
     uv run python -m src.capitalpick --pick --apply    # write assets/notes/capital_points.tsv
+    uv run python -m src.capitalpick --pick --codes IQ-KR TZ-ZN --apply   # these cards' rows alone, the rest kept
     uv run python -m src.capitalpick --questions       # dry run: the questions as questions.tsv would take them
     uv run python -m src.capitalpick --questions --apply              # merge them into questions.tsv
     uv run python -m src.capitalpick --questions --questions-tsv FILE # or write them to FILE, questions.tsv's format
@@ -486,6 +487,31 @@ def merge(existing: dict, fresh: dict, cities: dict[str, list[str]] | None = Non
     return out, report
 
 
+def merge_codes(existing: dict, fresh: dict, cities: dict[str, list[str]], codes
+                ) -> tuple[dict, dict[str, list[str]], dict]:
+    """``(rows to write, their order, report)`` for a pick narrowed to ``codes``: those cards' rows merged as a
+    whole pick merges them (:func:`merge`), every other row kept as it stands and where it stands. A narrowed pick
+    reads the same sources as a whole one; it only leaves the other cards' rows to their own last pick."""
+    codes = set(codes)
+    mine, report = merge({k: v for k, v in existing.items() if k[0] in codes},
+                         {k: v for k, v in fresh.items() if k[0] in codes},
+                         {c: v for c, v in cities.items() if c in codes})
+    rows = {k: v for k, v in existing.items() if k[0] not in codes}
+    order: dict[str, list[str]] = {}
+    for code, city in rows:
+        order.setdefault(code, []).append(city)
+    for code in sorted(codes):
+        order[code] = list(cities.get(code, []))
+    rows.update(mine)
+    return rows, order, report
+
+
+def _of_codes(item: str, codes: set[str]) -> bool:
+    """Whether a gather note (``"AD-03 Q989558: not-joined"``, ``"LY-JI: fetched ..."``, ``"BE-VAN"``) is about one
+    of ``codes``."""
+    return re.split(r"[\s:]", item, maxsplit=1)[0] in codes
+
+
 def out_of_date(table: dict[tuple[str, str], dict[str, str]], cities: dict[str, list[str]]
                 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """``(stale machine rows, cities with no row)``: what says the table was not picked again after a card's
@@ -679,9 +705,20 @@ def counts(picks: list[Pick]) -> dict:
                                               for p in picks if p.outcome == POINT).items()))}
 
 
-def run(config: Path, notes: Path, capitals_report: Path, log=_print) -> tuple[list[Pick], dict, dict]:
+def run(config: Path, notes: Path, capitals_report: Path, log=_print, codes=None
+        ) -> tuple[list[Pick], dict, dict]:
+    """Every capital city's pick, or only those of ``codes`` (each must be a card with a capital city)."""
     log("gathering the five sources...")
     cities, found, notes_out = gather(notes, capitals_report)
+    if codes:
+        wanted = set(codes)
+        unknown = sorted(wanted - set(cities))
+        if unknown:
+            raise SystemExit(f"no capital city on the card(s) {', '.join(unknown)}: not a card, or its capitalEng "
+                             "is empty or `-`")
+        cities = {c: cities[c] for c in sorted(wanted)}
+        found = {c: found.get(c, []) for c in cities}
+        notes_out = {k: [i for i in v if _of_codes(i, wanted)] for k, v in notes_out.items()}
     log(f"  {len(cities)} capital cards, {sum(map(len, cities.values()))} cities; measuring each point against "
         "its region...")
     found, failed = measure_inside(found, config, log)
@@ -712,11 +749,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--notes", type=datasets.resolve, default=NOTES_FILE)
     ap.add_argument("--capitals-report", type=datasets.resolve, default=CAPITALS_REPORT)
     ap.add_argument("--report", type=datasets.resolve, help="write every pick as JSON here")
+    ap.add_argument("--codes", nargs="+", metavar="CODE",
+                    help="pick these cards alone; every other row of the table is kept as it stands")
     args = ap.parse_args(argv)
     if not (args.pick or args.questions):
         ap.error("nothing to do: pass --pick or --questions")
+    if args.codes and args.questions:
+        ap.error("--codes narrows --pick only: a narrowed --questions would read every other card's question "
+                 "as answered")
 
-    picks, cities, notes_out = run(args.config, args.notes, args.capitals_report)
+    picks, cities, notes_out = run(args.config, args.notes, args.capitals_report, codes=args.codes)
     path = table_path(args.notes)
     existing = load(path)
     c = counts(picks)
@@ -739,7 +781,10 @@ def main(argv: list[str] | None = None) -> int:
             if p.outcome == NONE:
                 _print(f"  no point {p.code:<12} {p.city}")
         fresh = {(p.code, p.city): row_of(p) for p in picks if p.outcome != NONE}
-        rows, report = merge(existing, fresh, cities)
+        if args.codes:
+            rows, order, report = merge_codes(existing, fresh, cities, args.codes)
+        else:
+            (rows, report), order = merge(existing, fresh, cities), cities
         _print(", ".join(f"{k} {len(v)}" for k, v in report.items()))
         for key in report["person_differs"] + report["person_stale"] + report["dropped"] + report["kept_no_point"]:
             _print(f"  {key[0]} {key[1]!r}: " + ("a person's row kept" if key in report["kept_person"]
@@ -752,7 +797,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply and refused:
             status = 2
         elif args.apply:
-            write(path, rows, cities)
+            write(path, rows, order)
             _print(f"wrote {path} ({len(rows)} rows)")
         else:
             _print(f"dry run: {path} not written; pass --apply")

@@ -23,7 +23,7 @@ DEFAULT_NOTES_FILE = "assets/notes/notes.tsv"
 DEFAULT_STATUS_FILE = "assets/notes/status.toml"
 DEFAULT_TYPES_FILE = "assets/notes/types.tsv"
 DEFAULT_ASSETS_DIR = "assets/media"
-SUBDIVISION_SOURCES = ("gadm", "ne", "gb", "gb2", "ovt", "cod", "wb")
+SUBDIVISION_SOURCES = ("gadm", "ne", "gb", "gb2", "ovt", "ovt2", "cod", "wb")
 
 
 def load_subdivision_sources(path: Path) -> tuple[str, dict[str, str]]:

@@ -175,7 +175,7 @@ CAPTION_COMMON_WORDS = frozenset({
     "digital", "emblem", "ensign", "flag", "former", "government", "great", "greater", "historic", "historical",
     "lesser", "lighter", "lozenge", "middle", "military", "national", "naval", "near-identical", "obverse",
     "official", "old", "ornamental", "presidential", "previous", "reverse", "royal", "same", "seal", "shield",
-    "small", "standard", "state", "symbol", "the", "unofficial", "variant", "war",
+    "small", "standard", "state", "symbol", "the", "traditional", "unofficial", "variant", "war",
     # ^ coast ... symbol: the 22 captions that would otherwise continue in capitals (counted 2026-11-22)
 })
 _FIRST_WORD_RE = re.compile(r"[^\s,;]+")

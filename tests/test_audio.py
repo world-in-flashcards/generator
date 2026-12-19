@@ -53,9 +53,10 @@ def test_duration_transcode_and_the_language_anomalies_refuse():
     assert audio.refusal(cand(code="NG-AK", spelling="Akwa Ibom", language="English", tie="tied",
                               file="LL-Q1860 (eng)-GideonEkam-Akwa Ibom.wav")) == "language anomaly"
     # MA-SAL's two English fields: a file titled `Sale` says the English word, not Salé (ruled 2026-12-15)
+    # TZ-ZN's recording of its capital is six seconds of silence after the name (ruled 2026-12-19)
     # Four Philippine cards' recordings of a namesake or a word (ruled 2026-12-17): Jordan, Kalinga, San Jose, Pili
     assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX", "MA-SAL",
-                                             "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS"}
+                                             "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS", "TZ-ZN"}
     assert {k for k in audio.REFUSED if k[0] == "PH-KAL"} == {("PH-KAL", "placeEng", "EN-AU ck1 Kalinga.ogg")}
     assert {k for k in audio.REFUSED if k[0] == "MA-SAL"} == {
         ("MA-SAL", f, "LL-Q1860 (eng)-BigDom-Sale.wav") for f in ("placeEng", "capitalEng")}
