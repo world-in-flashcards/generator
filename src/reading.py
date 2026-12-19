@@ -1230,8 +1230,8 @@ def apply(p: Plan, header: list[str], rows: list[list[str]], notes_path: Path,
 
     The picture rows go into `choices.tsv` and `no_image.tsv`, each only added - never a row
     rewritten - and the research flags into `research.tsv`. The review verdicts are appended to
-    `mask_review.tsv`, beside the notes unless ``review_path`` names another. Nothing is staged or
-    downloaded.
+    `mask_review.tsv`, beside the notes unless ``review_path`` names another. `questions.tsv` is
+    written only where the plan moved a question. Nothing is staged or downloaded.
     """
     from . import commons, noimage, research
     from .geosiwk import update_status
@@ -1266,7 +1266,8 @@ def apply(p: Plan, header: list[str], rows: list[list[str]], notes_path: Path,
         _, recorded = notedata.read_table(record)
         already = {(r[0], r[1]) for r in recorded if len(r) >= 2}
     _write_tsv(record, ["code", "field"], [list(k) for k in sorted(already | set(written))])
-    questions.write(questions_path, p.questions)
+    if p.question_moves:
+        questions.write(questions_path, p.questions)
     if p.choices:
         commons.add_choices(choices_path, p.choices)
     if p.no_images:

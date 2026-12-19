@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import collections
 import csv
+import dataclasses
 import io
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -131,6 +132,10 @@ class Question:
     opened: str = ""
     verdict: str = OPEN
     note: str = ""
+    # The row's text as `load` read it, line ending included. `write` puts it back as it stands
+    # while it still reads as this question, so a row nobody changed keeps its bytes. Not part
+    # of a question's identity or equality.
+    line: str = dataclasses.field(default="", compare=False, repr=False)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -152,7 +157,7 @@ def load(path: Path | None) -> list[Question]:
     if path is None or not Path(path).exists():
         return []
     with io.open(path, encoding="utf-8-sig", newline="") as handle:
-        rows = list(csv.reader(handle, delimiter="\t"))
+        rows, lines = _records(handle)
     if not rows:
         return []
     header = [h.strip() for h in rows[0]]
@@ -160,28 +165,20 @@ def load(path: Path | None) -> list[Question]:
     if missing:
         raise QuestionsError([f"no {c!r} column" for c in missing])
     at = {name: header.index(name) for name in COLUMNS if name in header}
-
-    def cell(row, name):
-        i = at.get(name)
-        return row[i].strip() if i is not None and i < len(row) else ""
+    # A row's own text is kept only under the header `write` writes: under any other, its
+    # cells stand in other columns than the ones `write` puts above them.
+    keep = lines[0] == _serialise(COLUMNS)
 
     out, problems = [], []
     seen: dict[tuple[str, str], int] = {}
-    for number, row in enumerate(rows[1:], start=2):
+    for number, (row, line) in enumerate(zip(rows[1:], lines[1:]), start=2):
         if not any(c.strip() for c in row):
             continue
-        verdict = cell(row, "verdict")
-        if verdict not in VERDICTS:
-            problems.append(f"line {number}: verdict {verdict!r} is not one of {VERDICTS[1:]}")
+        question = _question(row, at, line if keep else "")
+        if question.verdict not in VERDICTS:
+            problems.append(f"line {number}: verdict {question.verdict!r} is not one of "
+                            f"{VERDICTS[1:]}")
             continue
-        question = Question(
-            code=cell(row, "code"), field=cell(row, "field"),
-            question=cell(row, "question"),
-            candidates=tuple(c.strip() for c in cell(row, "candidates").split(SEPARATOR)
-                             if c.strip()),
-            source=cell(row, "source"), opened=cell(row, "opened"),
-            verdict=verdict, note=cell(row, "note"),
-        )
         # One row per cell, and refused rather than resolved silently: `verdict` is read as
         # ``(code, field) -> verdict`` by `infobox.rulings` and `--replace-outdated`, so a
         # second row would let a `reject` on one question delete a file on the strength of a
@@ -196,6 +193,59 @@ def load(path: Path | None) -> list[Question]:
     if problems:
         raise QuestionsError(problems)
     return out
+
+
+_AT = {name: i for i, name in enumerate(COLUMNS)}
+
+
+def _records(handle) -> tuple[list[list[str]], list[str]]:
+    """Every record of a tab-separated file, beside the text it was read from (a quoted cell
+    may span lines, so one record can be several lines)."""
+    taken: list[str] = []
+
+    def lines():
+        for line in handle:
+            taken.append(line)
+            yield line
+
+    rows, texts = [], []
+    for row in csv.reader(lines(), delimiter="\t"):
+        rows.append(row)
+        texts.append("".join(taken))
+        taken.clear()
+    return rows, texts
+
+
+def _question(row: list[str], at: dict[str, int], line: str = "") -> Question:
+    def cell(name):
+        i = at.get(name)
+        return row[i].strip() if i is not None and i < len(row) else ""
+
+    return Question(
+        code=cell("code"), field=cell("field"), question=cell("question"),
+        candidates=tuple(c.strip() for c in cell("candidates").split(SEPARATOR) if c.strip()),
+        source=cell("source"), opened=cell("opened"), verdict=cell("verdict"),
+        note=cell("note"), line=line,
+    )
+
+
+def _cells(q: Question) -> list[str]:
+    return [q.code, q.field, q.question, SEPARATOR.join(q.candidates), q.source, q.opened,
+            q.verdict, q.note]
+
+
+def _serialise(cells) -> str:
+    buffer = io.StringIO(newline="")
+    csv.writer(buffer, delimiter="\t", lineterminator="\n").writerow(cells)
+    return buffer.getvalue()
+
+
+def _as_read(q: Question) -> str:
+    """The row's text as read, while that text still reads as `q`; else ``""``."""
+    if not q.line.endswith("\n"):
+        return ""
+    rows, _ = _records(io.StringIO(q.line, newline=""))
+    return q.line if len(rows) == 1 and _question(rows[0], _AT) == q else ""
 
 
 def enrich(old: Question, fresh: Question) -> Question:
@@ -263,7 +313,7 @@ def merge(existing: list[Question], raised: list[Question], today: str,
                 out.append(replace(old, note=note if GONE in note else f"{note}; {GONE}"))
         elif owns(old.source, gathered):
             out.append(replace(fresh[key], opened=old.opened or today,
-                               verdict=old.verdict, note=old.note))
+                               verdict=old.verdict, note=old.note, line=old.line))
         else:
             out.append(enrich(old, fresh[key]))
 
@@ -274,14 +324,15 @@ def merge(existing: list[Question], raised: list[Question], today: str,
 
 
 def write(path: Path, questions: list[Question]) -> Path:
+    """Write the whole file. A row `load` read and nobody changed is written as the text it was
+    read from, byte for byte, whatever quoting or spacing that text has; a new or changed row
+    is written in the csv module's minimal quoting."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with safewrite.text_file(path, encoding="utf-8-sig", newline="") as handle:
-        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
-        writer.writerow(COLUMNS)
+        handle.write(_serialise(COLUMNS))
         for q in questions:
-            writer.writerow([q.code, q.field, q.question, SEPARATOR.join(q.candidates),
-                             q.source, q.opened, q.verdict, q.note])
+            handle.write(_as_read(q) or _serialise(_cells(q)))
     return path
 
 

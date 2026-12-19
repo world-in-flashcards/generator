@@ -8,6 +8,7 @@ like one nobody has touched. These tests are about not losing the ruling.
 from __future__ import annotations
 
 import collections
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -186,6 +187,52 @@ def test_a_round_trip_keeps_every_column(tmp_path):
     assert questions.load(path) == written
 
 
+# A row in a form the writer would not produce: a bare quote inside an unquoted cell, a padded
+# cell, and a quoted cell spanning two lines.
+UNCANONICAL = ("\ufeffcode\tfield\tquestion\tcandidates\tsource\topened\tverdict\tnote\n"
+               "A\tcapitalEng\tq\ta|b\treading\t2026-12-17\tno-answer\tby quiz: \"No\": none\n"
+               "B\tplaceOri\t q \t\treading\t2026-12-17\t\t\n"
+               "C\tplaceEng\t\"two\nlines\"\t\treading\t2026-12-17\t\t\"said \"\"so\"\"\"\n")
+
+
+def test_rows_read_and_not_changed_are_written_back_byte_for_byte(tmp_path):
+    path = tmp_path / "questions.tsv"
+    path.write_bytes(UNCANONICAL.encode("utf-8"))
+    loaded = questions.load(path)
+    assert loaded[0].note == 'by quiz: "No": none' and loaded[1].question == "q"
+    questions.write(path, loaded)
+    assert path.read_bytes() == UNCANONICAL.encode("utf-8")
+
+
+def test_a_changed_row_is_written_in_the_writers_form_and_the_others_keep_theirs(tmp_path):
+    path = tmp_path / "questions.tsv"
+    path.write_bytes(UNCANONICAL.encode("utf-8"))
+    a, b, c = questions.load(path)
+    questions.write(path, [replace(a, note=a.note + "; more"), b, c])
+    lines = path.read_text(encoding="utf-8-sig").splitlines(keepends=True)
+    assert lines[1] == "A\tcapitalEng\tq\ta|b\treading\t2026-12-17\tno-answer\t" \
+                       "\"by quiz: \"\"No\"\": none; more\"\n"
+    assert "".join(lines[2:]) == UNCANONICAL.split("\n", 2)[2]
+    assert questions.load(path)[0].note == 'by quiz: "No": none; more'
+
+
+def test_a_merge_that_refreshes_an_open_row_to_what_it_was_keeps_its_bytes(tmp_path):
+    path = tmp_path / "questions.tsv"
+    path.write_bytes(UNCANONICAL.encode("utf-8"))
+    before = questions.load(path)
+    again = [replace(x, line="") for x in before if not x.settled]   # raised again, as they were
+    questions.write(path, questions.merge(before, again, TODAY, gathered={"reading"}))
+    assert path.read_bytes() == UNCANONICAL.encode("utf-8")
+
+
+def test_a_row_under_another_header_is_written_in_the_writers_form(tmp_path):
+    # Its own text would put its cells under the wrong columns of the header `write` writes.
+    path = tmp_path / "questions.tsv"
+    path.write_text("field\tcode\tverdict\ncapitalEng\tA\t\n", encoding="utf-8")
+    questions.write(path, questions.load(path))
+    assert path.read_text(encoding="utf-8-sig").splitlines()[1] == "A\tcapitalEng\t\t\t\t\t\t"
+
+
 def test_an_unknown_verdict_is_refused_rather_than_treated_as_open(tmp_path):
     # A typo in the one column a person writes must not silently reopen a settled question.
     path = tmp_path / "questions.tsv"
@@ -253,6 +300,18 @@ def test_the_committed_file_reads_cleanly():
     cells = collections.Counter(x.key for x in loaded)
     assert not [c for c, n in cells.items() if n > 1], \
         "one row per cell: `verdict` is read as (code, field) -> verdict"
+
+
+def test_the_committed_file_is_written_back_byte_for_byte(tmp_path):
+    # Read and written again with nothing changed, the file keeps every byte: a rewrite after
+    # an edit elsewhere in the file never moves a row nobody touched.
+    from src.config import DEFAULT_NOTES_FILE
+
+    path = datasets.resolve(DEFAULT_NOTES_FILE).with_name(questions.FILE)
+    if not path.exists():
+        pytest.skip("no questions file yet")
+    copy = questions.write(tmp_path / questions.FILE, questions.load(path))
+    assert copy.read_bytes() == path.read_bytes()
 
 
 def test_the_committed_file_only_joins_sources_the_gather_owns():

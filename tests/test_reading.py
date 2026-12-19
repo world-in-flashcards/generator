@@ -11,6 +11,7 @@ import csv
 import dataclasses
 import io
 import json
+import os
 import re
 from pathlib import Path
 
@@ -356,6 +357,23 @@ def test_a_run_that_writes_no_value_leaves_every_other_row_byte_for_byte(world):
     p, header, rows = _plan(world, rulings)
     reading.apply(p, header, rows, world["notes"], world["tmp"] / "questions.tsv", None)
     assert world["notes"].read_bytes() == before
+
+
+def test_an_apply_that_moves_no_question_leaves_the_question_file_alone(world):
+    # One row in a form the writer would not produce: rewritten whole, it would be re-quoted.
+    qpath = world["tmp"] / "questions.tsv"
+    text = ("\ufeffcode\tfield\tquestion\tcandidates\tsource\topened\tverdict\tnote\n"
+            "FIN\totherLanguages\tq\t\treading\t2026-09-01\tno-answer\tby quiz: \"No\": none\n")
+    qpath.write_bytes(text.encode("utf-8"))
+    stamp = 1_000_000_000
+    os.utime(qpath, (stamp, stamp))
+    rulings = _rulings(world, ["FI-18", "capitalEng", "value", "Helsinki", EN,
+                               "Its seat is [[Helsinki]]"])
+    p, header, rows = _plan(world, rulings, questions.load(qpath))
+    assert not p.question_moves
+    assert reading.apply(p, header, rows, world["notes"], qpath, None) == [("FI-18", "capitalEng")]
+    assert qpath.read_bytes() == text.encode("utf-8")
+    assert qpath.stat().st_mtime == stamp
 
 
 def test_every_reason_the_applier_writes_parses_back(world):
