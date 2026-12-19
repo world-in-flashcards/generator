@@ -144,9 +144,9 @@ def test_only_a_country_listing_two_gaps_holds_the_divide_in_its_key(monkeypatch
     assert "between" not in secondlevel.gap_stamp("ESP")
 
 
-def test_the_tables_as_they_stand_give_spain_bosnia_and_the_philippines_a_divide():
+def test_the_tables_as_they_stand_give_spain_bosnia_the_philippines_and_cote_divoire_a_divide():
     listing = {iso3: len(secondlevel.gaps_of(iso3)) for iso3 in {g.country for g in secondlevel.gaps().values()}}
-    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"BIH", "ESP", "PHL"}
+    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"BIH", "CIV", "ESP", "PHL"}
     assert "between" in secondlevel.gap_stamp("ESP") and "between" not in secondlevel.gap_stamp("BEL")
 
 

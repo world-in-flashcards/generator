@@ -53,6 +53,12 @@ match, whatever share of the county the unit covers, since a county's land may r
 unit leaves out (six of Bangladesh's coastal districts; ruled 2026-12-15 by Jens Nordmark (@nordmarj)). The code
 must still be the one the article links to that county's item.
 
+**A provisional code may be read from COD-AB's P-code** (`--reference cod1` or `cod2`, `CODAB_TIER`), for a tier
+the register holds no codes of whose provisional codes number COD-AB's units (Côte d'Ivoire's `CI-R03` is COD-AB's
+`CI03`): the unit joined to COD-AB's unit on geometry, each the other's best match, and the code a person's row gives
+that P-code (`dataset_codes.tsv`, rows `cod tier-code`). It stands beside `ruled`, the person's rows naming the
+drawing dataset's units: the two agree where the person's unit is COD-AB's by its ground.
+
 **Drawn as a first level of its own.** A second-level card is a first-level `RegionCode` to the map pipeline - framed
 on its country, read, keyed and drawn as one - drawn apart from its country's first level as the other-area cards are
 (`boundaries.BoundaryStore.apart_source`, `prepared.apart_entries`): its siblings are the other units of its tier, its
@@ -114,6 +120,7 @@ so.
         --reference ovt2-iso [--hold CODE,...] [--apply]
     uv run python -m src.secondlevel --measure PHL --dataset ovt --category province --pair ne,ovt2-wd \
         --pair gn2,ovt2-wd --pair ovt2-ne,ovt2-wd --pair ruled,ovt2-wd [--apply]
+    uv run python -m src.secondlevel --measure CIV --category region --reference ruled --reference cod1 [--apply]
 """
 from __future__ import annotations
 
@@ -218,6 +225,18 @@ OTHER_REFERENCES = (*OTHER_REFERENCES, ISO_ARTICLE)
 # followed through the action API's stored answer (`src/isolinks.py`). Joined on items and page ids, never on a name.
 ARTICLE_LINKS = "ovt2-iso"
 OTHER_REFERENCES = (*OTHER_REFERENCES, ARTICLE_LINKS)
+# The references that read a unit's P-code from OCHA COD-AB by geometry, for a tier the register holds no codes of
+# whose provisional codes number COD-AB's units (ruled 2026-12-15 by Jens Nordmark (@nordmarj): Côte d'Ivoire's
+# regions `CI-R` and COD-AB's two digits, "with a route reading COD-AB's P-code by geometry as the second"): each unit
+# joined to COD-AB's unit of the layer named (`cod1` its `admin1`, `cod2` its `admin2`), each the other's best match
+# with both shares at `MATCH_SHARE` (`_mutual`), and the code the P-code's row of `dataset_codes.tsv` (rows `cod
+# tier-code`) gives it, written per P-code by a person, never derived at run time. It reads COD-AB, so it may stand
+# beside `ruled`, which reads `code_keys.tsv`'s rows naming the drawing dataset's units.
+CODAB_TIER = {"cod1": 1, "cod2": 2}
+OTHER_REFERENCES = (*OTHER_REFERENCES, *CODAB_TIER)
+# ``country -> {P-code: code}``: the provisional codes a tier's rows number COD-AB's units by (`CODAB_TIER`).
+# The rows: assets/notes/dataset_codes.tsv, rows `cod tier-code`.
+CODAB_TIER_CODES: dict[str, dict[str, str]] = _judgements.loaded()["secondlevel.CODAB_TIER_CODES"]
 # Two routes that share a dataset are not independent, and `check_routes` refuses them, unless a person accepted that
 # pair for a country (`code_keys.tsv`, rows `shared-pair`): ``(country, frozenset of the two routes) -> why``. The
 # Philippines' `ovt2-ne` and `ovt2-wd`, which read one Overture county's item and its code from Natural Earth and
@@ -1091,6 +1110,41 @@ def _find_by_iso_article(store, iso3: str, units) -> dict:
     return out
 
 
+def _find_by_codab_pcode(level: int) -> Callable:
+    """`CODAB_TIER`'s search over COD-AB's units of one layer: each unit joined to COD-AB's unit on geometry
+    (`_mutual`), and the code `CODAB_TIER_CODES` gives that unit's P-code. A P-code with no row gives nothing; so does
+    a row naming a P-code the edition does not hold, which is refused: the table no longer matches COD-AB."""
+
+    def find(store, iso3: str, units) -> dict:
+        from . import codab
+
+        table = CODAB_TIER_CODES.get(iso3, {})
+        if not table:
+            raise LookupError(f"{iso3} has no rows `cod tier-code` in dataset_codes.tsv, so COD-AB's P-codes give "
+                              f"no code")
+        frame = codab.read_level(iso3, level)
+        stale = sorted(set(table) - set(frame.index))
+        if stale:
+            raise LookupError(f"dataset_codes.tsv's rows `cod tier-code` name P-codes COD-AB {codab.EDITION}'s "
+                              f"admin{level} of {iso3} does not hold: {', '.join(stale)}")
+        matched, unmatched = _mutual(units, frame)
+        out = {unit: Answer(None, f"COD-AB's admin{level}: {why}") for unit, why in unmatched.items()}
+        for unit, (pcode, sa, sb) in matched.items():
+            edition = (f"COD-AB edition {codab.EDITION}'s admin{level} unit {pcode} (version "
+                       f"{frame.loc[pcode, 'version']}, valid {frame.loc[pcode, 'valid_on']})")
+            code = table.get(pcode)
+            if code is None:
+                out[unit] = Answer(None, f"a join on geometry to {edition}, whose P-code no row `cod tier-code` of "
+                                         f"dataset_codes.tsv gives a code")
+                continue
+            out[unit] = Answer(code, f"a join on geometry to {edition} ({sa:.1%} of the unit, {sb:.1%} of {pcode}, "
+                                     f"each the other's best match), whose P-code dataset_codes.tsv gives the code "
+                                     f"{code}")
+        return out
+
+    return find
+
+
 def _find_ruled(dataset: str) -> Callable:
     """`RULED_UNITS`' search over a dataset's units: the code whose row in `code_keys.tsv` names the unit, a provisional
     one or one of the register's a person ruled is the unit's. A row naming a unit the dataset does not have is refused:
@@ -1134,6 +1188,8 @@ def reference_route(reference: str, dataset: str = "gadm") -> Route:
         return Route(reference, frozenset({"code_keys.tsv"}), _find_ruled(dataset))
     if reference == ISO_ARTICLE:
         return Route(reference, frozenset({"Wikipedia", "Overture"}), _find_by_iso_article)
+    if reference in CODAB_TIER:
+        return Route(reference, frozenset({"COD-AB"}), _find_by_codab_pcode(CODAB_TIER[reference]))
     if reference == ARTICLE_LINKS:
         from . import isolinks
 
@@ -1483,7 +1539,8 @@ def main(argv: list[str] | None = None) -> int:
                          f"({COUNTY_ITEM_CODES}), GeoNames' admin-2 codes joined by their points ({ADMIN2_POINTS}) or "
                          f"through their Wikidata items ({POINT_ITEMS}), or the codes a person's rows give a unit "
                          f"({RULED_UNITS}), or the stored ISO 3166-2 article's links ({ISO_ARTICLE}), or the "
-                         f"article's link to the item's English article ({ARTICLE_LINKS}); twice for two")
+                         f"article's link to the item's English article ({ARTICLE_LINKS}), or COD-AB's P-code by "
+                         f"geometry and the code a person's row gives it ({', '.join(CODAB_TIER)}); twice for two")
     ap.add_argument("--pair", action="append", default=[], metavar="NAME,NAME",
                     help="with --measure: two references that must agree, repeated for a tier no one pair covers; a "
                          "unit takes the code of the first pair that agrees")

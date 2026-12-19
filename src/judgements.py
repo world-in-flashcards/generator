@@ -74,7 +74,8 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                           ("wb", "country-alias"): "worldbank.CODE_ALIASES", ("pcgn", "alpha2"): "pcgn.EXTRA_ALPHA2",
                           ("pcgn", "card-country"): "pcgn.CARD_COUNTRY",
                           ("fotw", "country-page"): "fotw.NON_ISO_COUNTRY_PAGES",
-                          ("gadm", "kept"): "OVERTURE_KEPT_GADM"},
+                          ("gadm", "kept"): "OVERTURE_KEPT_GADM",
+                          ("cod", "tier-code"): "secondlevel.CODAB_TIER_CODES"},
     "unit_items.tsv": {("cod", "yes"): "CODAB_ITEMS", ("wikidata", "yes"): "WIKIDATA_ITEMS",
                        ("wb", "yes"): "WORLDBANK_ITEMS", ("ovt", "refused"): "OVERTURE_ITEM_REFUSED",
                        ("ovt", "not-a-unit"): "OVERTURE_NOT_UNITS", ("wikidata", "by-code"): "wikidata.ITEMS_BY_CODE"},
@@ -329,7 +330,7 @@ def load(notes: Path = NOTES) -> dict[str, object]:
 def _one(table, name, r, put, out, where) -> None:
     """One row into the constant it belongs to, in the shape that constant had."""
     if table == "dataset_codes.tsv":
-        if name in ("CODAB_CODES", "WORLDBANK_CODES", "OVERTURE_COUNTY_CODES"):
+        if name in ("CODAB_CODES", "WORLDBANK_CODES", "OVERTURE_COUNTY_CODES", "secondlevel.CODAB_TIER_CODES"):
             inner = out[name].setdefault(r["country"], {})
             if r["unit"] in inner:
                 raise ValueError(f"{name} {r['country']}/{r['unit']} is listed twice")

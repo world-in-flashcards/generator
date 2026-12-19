@@ -152,6 +152,30 @@ def read_admin1(iso3: str, dest: Path = DEST):
     return out.reset_index(drop=True)
 
 
+def read_level(iso3: str, level: int, dest: Path = DEST):
+    """One country's units at any level: ``pcode``, ``version``, ``valid_on``, geometry, rows sharing a P-code
+    dissolved. For a route that reads a unit's P-code by geometry (`secondlevel.CODAB_TIER`). Raises LookupError
+    where the edition holds no unit of the country at that level, never an empty frame."""
+    import pyogrio
+
+    if not is_present(dest):
+        raise FileNotFoundError(f"no COD-AB edition {EDITION} at {path(dest)}; `uv run python -m src.codab --pull`")
+    if not iso3.isalpha() or len(iso3) != 3 or level not in (1, 2, 3, 4):
+        raise ValueError(f"not a COD-AB layer: {iso3!r} admin{level}")
+    pyogrio.set_gdal_config_options({"OGR_ORGANIZE_POLYGONS": "ONLY_CCW"})
+    frame = pyogrio.read_dataframe(source(dest), layer=f"admin{level}", where=f"iso3 = '{iso3.upper()}'",
+                                   columns=[f"adm{level}_pcode", "iso3", "version", "valid_on"])
+    if frame.empty:
+        raise LookupError(f"COD-AB edition {EDITION} holds no admin{level} unit of {iso3}")
+    out = frame.drop(columns="iso3").rename(columns={f"adm{level}_pcode": "pcode"}).to_crs("EPSG:4326")
+    out["pcode"] = out["pcode"].astype(str)
+    out["version"] = out["version"].astype(str)
+    out["valid_on"] = out["valid_on"].astype(str).str[:10]
+    if not out["pcode"].is_unique:
+        out = out.dissolve(by="pcode", as_index=False, aggfunc="first")
+    return out.set_index("pcode")
+
+
 def read_unit(iso3: str, level: int, pcode: str, dest: Path = DEST):
     """One unit's polygon at any level, by its P-code - for ``boundaries.OVERTURE_PIECES_MOVED``'s clips.
 

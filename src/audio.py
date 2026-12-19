@@ -36,7 +36,9 @@ Wiktionary's entries (ruled 2026-11-19: :func:`measure_enwiktionary`) - and keep
   spelled like the English name plays in the English field instead);
 - in an abjad, only a `tied` row;
 - then, in :data:`ORDER`: `tied` before spelling-only; `exact` before `less-type-word`; Lingua Libre, then a
-  file Wikidata names, then one a Wiktionary entry names, then a Commons title probe; then the filename.
+  file Wikidata names, then one a Wiktionary entry names, then a Commons title probe; then the filename. A French
+  file whose title writes the name in another case (:data:`CASE_BLIND`) stands behind every file of the same tie and
+  match that writes it as the card does.
   **The licence never decides** (licence terms never cost functionality); every candidate
   licence measured is free.
 
@@ -119,6 +121,9 @@ ABJAD_SCRIPTS = ((0x0590, 0x05FF), (0x0600, 0x06FF), (0x0750, 0x077F), (0x08A0, 
 # A file refused on one card by a ruling is a row of the same kind: on Extremadura's capital, the recording of
 # `Mérida` a Spanish Wiktionary entry names, whose speaker's other recordings in the deck are all of Latin American
 # names (ruled 2026-12-11 by Jens Nordmark (@nordmarj)); the cards of Mexico's and Venezuela's Mérida keep it.
+# A row's key is the field, or the field and one half of it (`placeOri 1`): Niger's Diffa writes its name in Hausa and
+# in French, and a French recording of `Diffa` says the second half, not the first (ruled 2026-12-19 by Jens Nordmark
+# (@nordmarj), "French half only").
 # The rows: assets/notes/card_rulings.tsv, rows `refused-recording`.
 REFUSED = _judgements.loaded()['audio.REFUSED']
 
@@ -129,6 +134,14 @@ SOURCE_RANK = (("lingua-libre", 0), ("wikidata-", 1), ("wiktionary-", 2), ("comm
 ORDER = ("tied before spelling-only", "exact before less-type-word",
          "Lingua Libre, then a file Wikidata names, then one a Wiktionary entry names, then a Commons title probe",
          "then the filename")
+
+# The languages whose listed titles (Lingua Libre's, a Commons series') are joined to a half whatever their case
+# (ruled 2026-12-19 by Jens Nordmark (@nordmarj), "Teach the tool case-blind French"): Lingua Libre's French speakers
+# title many a place in lower case (`LL-Q150 (fra)-Oueta-toumodi.wav` for Toumodi). In every other language case is
+# spelling. Such a file ranks behind every file of the same tie and match whose title writes the name as the card
+# does (:func:`other_case`), so it fills a half that had none and displaces no such recording. The title probe and
+# the Wiktionaries are asked for exact titles and are not touched.
+CASE_BLIND = {"fr": "French"}                # the wiki code -> the name the `language` column gives the language
 
 # The wording the table's `#why` cells carry; a `--select` that wrote other words would rewrite every row's
 # `#why`, so these are those words exactly.
@@ -187,12 +200,26 @@ class Candidate:
                    default=len(SOURCE_RANK))
 
     def order(self) -> tuple:
-        return (TIE_RANK.get(self.tie, 1), MATCH_RANK.get(self.match, len(MATCH_RANK)), self.source_rank(),
-                self.file)
+        return (TIE_RANK.get(self.tie, 1), MATCH_RANK.get(self.match, len(MATCH_RANK)), self.other_case(),
+                self.source_rank(), self.file)
+
+    def other_case(self) -> bool:
+        return self.language in CASE_BLIND.values() and other_case(self.file, self.spelling)
 
 
 def nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text or "")
+
+
+def folded(text: str) -> str:
+    """A spelling with its case ignored; its diacritics stay (`Séguéla` is `séguéla`, never `Seguela`)."""
+    return nfc(nfc(text).casefold())
+
+
+def other_case(file: str, spelling: str) -> bool:
+    """Does the file's title end in the spelling in another case only (`...-Oueta-toumodi.wav` for `Toumodi`)?"""
+    stem, spelling = nfc(file).rsplit(".", 1)[0], nfc(spelling)
+    return bool(spelling) and not stem.endswith(spelling) and folded(stem).endswith(folded(spelling))
 
 
 def _read_tsv(path: Path) -> list[dict[str, str]]:
@@ -336,7 +363,7 @@ def refusal(c: Candidate, half: str = "", languages: tuple[str, ...] = ()) -> st
     """Why a candidate cannot count, or empty where it can. ``half`` is the half as the card writes it, type word
     and all, which decides an English recording said less its type word; ``languages`` the half's languages
     (:func:`native_halves`), which decide an English recording at all (:data:`NOT_ENGLISH_ALONE`)."""
-    if (c.code, c.field, c.file) in REFUSED:
+    if (c.code, c.field, c.file) in REFUSED or (c.code, f"{c.field} {c.half}", c.file) in REFUSED:
         return "language anomaly"
     if c.language == "English" and any(lang != "English" for lang in languages):
         return NOT_ENGLISH_ALONE
@@ -379,6 +406,8 @@ def choose(candidates: list[Candidate], halves: dict[tuple[str, str, int], str] 
 def why_for(c: Candidate, rivals: int) -> str:
     sources = "+".join(c.sources)
     spoken = "the half less its type word" if c.match == "less-type-word" else "the half as written"
+    if c.other_case():
+        spoken += ", its title in another case (the rule of 2026-12-19: a French title's case is ignored)"
     tie = "tied by Wikidata to the card's item" if c.tied else "same spelling and language, not tied to the item"
     return (f"{FIELDS[c.field]}: {file_page(c.file)} ({sources}); says {spoken}, {c.spelling} in {c.language}; "
             f"{tie}; {c.duration:.2f} s; chosen of {rivals} counting; {RULE}; {REDO}")
@@ -993,6 +1022,24 @@ def _forms(h: Half) -> list[tuple[str, str]]:
     return [(h.spelling, "exact")] + ([(h.short, "less-type-word")] if h.short else [])
 
 
+class Forms:
+    """The halves by the spellings they are said under, to join a listed title's word to: by its exact spelling, or,
+    in a language of :data:`CASE_BLIND`, whatever its case."""
+
+    def __init__(self, halves: list[Half]):
+        self.exact: dict[str, list[tuple[Half, str, str]]] = collections.defaultdict(list)
+        self.blind: dict[str, list[tuple[Half, str, str]]] = collections.defaultdict(list)
+        for h in halves:
+            for spelling, match in _forms(h):
+                self.exact[spelling].append((h, match, spelling))
+                if any(w in CASE_BLIND for w, _name in h.wikis):
+                    self.blind[folded(spelling)].append((h, match, spelling))
+
+    def said(self, word: str, wiki: str) -> list[tuple[Half, str, str]]:
+        """``(half, match, the card's spelling)`` for every half ``word`` says in the language of ``wiki``."""
+        return self.blind.get(folded(word), []) if wiki in CASE_BLIND else self.exact.get(word, [])
+
+
 def series_may_join(file: str, code: str) -> bool:
     """May this file join a card of ``code``'s country? False only for a file of a series bound to other countries
     (:data:`SERIES_COUNTRIES`), by whatever source the file was found: a Wiktionary entry that uses it binds it no
@@ -1008,12 +1055,9 @@ def series_may_join(file: str, code: str) -> bool:
 
 def series_candidates(halves: list[Half], listed: dict[str, list[str]]) -> list[dict[str, str]]:
     """Candidate rows (no file facts yet) for every series title whose word is a half's spelling, or the half
-    less its type word, in the series' language, on a card of a country the series may join
-    (:func:`series_may_join`). ``listed`` is prefix -> titles."""
-    index: dict[str, list[tuple[Half, str, str]]] = collections.defaultdict(list)
-    for h in halves:
-        for spelling, match in _forms(h):
-            index[spelling].append((h, match, spelling))
+    less its type word, in the series' language (a French title in any case, :data:`CASE_BLIND`), on a card of a
+    country the series may join (:func:`series_may_join`). ``listed`` is prefix -> titles."""
+    index = Forms(halves)
     out = []
     for prefix, titles in listed.items():
         wiki, pattern = SERIES[prefix]
@@ -1024,7 +1068,7 @@ def series_candidates(halves: list[Half], listed: dict[str, list[str]]) -> list[
             said = wiki or title_language(title)     # a series with no code: the language its title names
             if not said:
                 continue
-            for h, match, spelling in index.get(nfc(m["w"]), ()):
+            for h, match, spelling in index.said(nfc(m["w"]), said):
                 lang = next((name for w, name in h.wikis if w == said), None)
                 if lang is not None and series_may_join(title, h.code):
                     out.append({"code": h.code, "field": h.field, "half": str(h.half), "spelling": spelling,
@@ -1364,7 +1408,8 @@ def measure_enwiktionary(offline: bool = False, out_dir: Path = MEASUREMENT_DIR,
 #
 # - **Lingua Libre** (``lingua-libre``): each language's files listed whole by prefix (`LL-Q1321 (spa)-`,
 #   :data:`LINGUA_LIBRE_PREFIXES`) and joined on the exact spelling - the title ends in `-<spelling>.<ext>`, the half
-#   or the half less its type word - in a language of the half. **The speaker check**: what stands between the prefix
+#   or the half less its type word - in a language of the half; a French title joins whatever its case
+#   (:data:`CASE_BLIND`). **The speaker check**: what stands between the prefix
 #   and the spelling must be the file's own speaker (`audio_eng.speaker_ok`), so `...-Jean-Saint-Denis.wav` is no
 #   recording of `Denis`. A listing is kept with the day it was made (:data:`LISTINGS_DIR`) and read again while
 #   it is no older than ``max_age`` days; the listings the measurement of 2026-11-01 cached count as of that day.
@@ -1496,12 +1541,10 @@ def listing(prefix: str, cache, directory: Path = LISTINGS_DIR, max_age: int = L
 
 def lingua_libre_candidates(halves: list[Half], listed: dict[str, list[str]]) -> list[dict[str, str]]:
     """Candidate rows (no file facts yet) for every listed Lingua Libre title that ends in a half's spelling, or
-    the half less its type word, in a language of the half. Each carries ``_speaker``, what its title puts between
-    the prefix and the spelling, for the speaker check. ``listed`` is prefix -> titles."""
-    index: dict[str, list[tuple[Half, str]]] = collections.defaultdict(list)
-    for h in halves:
-        for spelling, match in _forms(h):
-            index[spelling].append((h, match))
+    the half less its type word, in a language of the half (a French title in any case, :data:`CASE_BLIND`). Each
+    row's ``spelling`` is the card's, and it carries ``_speaker``, what its title puts between the prefix and the
+    spelling, for the speaker check. ``listed`` is prefix -> titles."""
+    index = Forms(halves)
     out = []
     for prefix, titles in listed.items():
         variety = LINGUA_LIBRE_VARIETIES.get(prefix)
@@ -1514,11 +1557,11 @@ def lingua_libre_candidates(halves: list[Half], listed: dict[str, list[str]]) ->
             for i, ch in enumerate(body):
                 if ch != "-":
                     continue
-                for h, match in index.get(body[i + 1:], ()):
+                for h, match, spelling in index.said(body[i + 1:], wiki):
                     lang = next((name for w, name in h.wikis
                                  if w == wiki and (variety is None or name == variety[1])), None)
                     if lang is not None:
-                        out.append({"code": h.code, "field": h.field, "half": str(h.half), "spelling": body[i + 1:],
+                        out.append({"code": h.code, "field": h.field, "half": str(h.half), "spelling": spelling,
                                     "language": lang, "source": LINGUA_LIBRE_SOURCE, "file": title, "match": match,
                                     "tie": "spelling-only", "_speaker": body[:i]})
     return out

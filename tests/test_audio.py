@@ -56,10 +56,22 @@ def test_duration_transcode_and_the_language_anomalies_refuse():
     # TZ-ZN's recording of its capital is six seconds of silence after the name (ruled 2026-12-19)
     # Four Philippine cards' recordings of a namesake or a word (ruled 2026-12-17): Jordan, Kalinga, San Jose, Pili
     assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX", "MA-SAL",
-                                             "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS", "TZ-ZN"}
+                                             "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS", "TZ-ZN", "CI-MG", "CI-R32",
+                                             "CD-BU", "NE-2"}
     assert {k for k in audio.REFUSED if k[0] == "PH-KAL"} == {("PH-KAL", "placeEng", "EN-AU ck1 Kalinga.ogg")}
     assert {k for k in audio.REFUSED if k[0] == "MA-SAL"} == {
         ("MA-SAL", f, "LL-Q1860 (eng)-BigDom-Sale.wav") for f in ("placeEng", "capitalEng")}
+    # the English word `man`, not the Ivorian city of Man, on the two cards whose capital it is (ruled 2026-12-19)
+    assert {k for k in audio.REFUSED if k[2] == "En-us-Man.ogg"} == {
+        (c, "capitalEng", "En-us-Man.ogg") for c in ("CI-MG", "CI-R32")}
+    # `buta`, also a French verb form, on Buta's card; a French `diffa` on the Hausa half of NE-2's name and on no
+    # other half or field of the card (ruled 2026-12-19)
+    assert {k for k in audio.REFUSED if k[0] == "CD-BU"} == {
+        ("CD-BU", "capitalOri", "LL-Q150 (fra)-Mathieu Kappler-buta.wav")}
+    diffa = dict(code="NE-2", spelling="Diffa", language="French", file="LL-Q150 (fra)-Lyokoï-diffa.wav")
+    assert audio.refusal(cand(**diffa, field="placeOri", half=1, match="less-type-word")) != ""
+    assert audio.refusal(cand(**diffa, field="placeOri", half=2, match="less-type-word")) == ""
+    assert audio.refusal(cand(**diffa, field="capitalOri", half=1)) == ""
     # A file refused on one card by a ruling (2026-12-11): on Extremadura's capital and nowhere else, so the half
     # takes the one other recording that counts.
     merida = dict(field="capitalOri", spelling="Mérida", language="Spanish")
@@ -946,6 +958,55 @@ def test_a_lingua_libre_title_joins_on_the_exact_spelling_in_its_own_language():
     assert audio.prefixes_for("es") == ["LL-Q1321 (spa)-"]
     assert audio.prefixes_for("ca") == ["LL-Q7026 (cat)-", "LL-Q32641-"]
     assert audio.prefixes_for("eu") == ["LL-Q8752 (eus)-"] and audio.prefixes_for("xx") == []
+
+
+def _french(code="CI-R06", field="capitalOri", spelling="Toumodi", short=""):
+    return half(code, field, 1, spelling, short, ("French",), (("fr", "French"),))
+
+
+def test_a_french_title_joins_whatever_its_case_and_no_other_languages_does():
+    halves = [_french(), _french("CI-R33", spelling="Séguéla"), _french("CI-R06", "placeOri", "Région du Bélier", "Bélier"),
+              _spanish(field="capitalOri", spelling="Sevilla", short=""),
+              half("BE-X", "placeOri", 1, "Tournai", "", ("French", "Dutch"), (("fr", "French"), ("nl", "Dutch")))]
+    listed = {"LL-Q150 (fra)-": ["LL-Q150 (fra)-Oueta-toumodi.wav", "LL-Q150 (fra)-Ana-Toumodi.wav",
+                                 "LL-Q150 (fra)-Kemso0504-séguéla.wav", "LL-Q150 (fra)-Kemso0504-seguela.wav",
+                                 "LL-Q150 (fra)-Lepticed7-bélier.wav", "LL-Q150 (fra)-Ana-sevilla.wav",
+                                 "LL-Q150 (fra)-Ana-tournai.wav", "LL-Q150 (fra)-Ana-toumodien.wav"],
+              "LL-Q1321 (spa)-": ["LL-Q1321 (spa)-Ana-sevilla.wav"],
+              "LL-Q7411 (nld)-": ["LL-Q7411 (nld)-Ana-tournai.wav"]}
+    got = audio.lingua_libre_candidates(halves, listed)
+    assert sorted((r["code"], r["field"], r["spelling"], r["match"], r["language"], r["file"], r["_speaker"])
+                  for r in got) == [
+        ("BE-X", "placeOri", "Tournai", "exact", "French", "LL-Q150 (fra)-Ana-tournai.wav", "Ana"),
+        ("CI-R06", "capitalOri", "Toumodi", "exact", "French", "LL-Q150 (fra)-Ana-Toumodi.wav", "Ana"),
+        ("CI-R06", "capitalOri", "Toumodi", "exact", "French", "LL-Q150 (fra)-Oueta-toumodi.wav", "Oueta"),
+        ("CI-R06", "placeOri", "Bélier", "less-type-word", "French", "LL-Q150 (fra)-Lepticed7-bélier.wav", "Lepticed7"),
+        ("CI-R33", "capitalOri", "Séguéla", "exact", "French", "LL-Q150 (fra)-Kemso0504-séguéla.wav", "Kemso0504")]
+    # the row carries the card's spelling, whatever the title's case, so the build still finds it the half's own
+    series = audio.series_candidates([_french("CD-KS", spelling="Kisangani")],
+                                     {"FR-BE-BW--": ["FR-BE-BW--kisangani.ogg"]})
+    assert [(r["spelling"], r["file"]) for r in series] == [("Kisangani", "FR-BE-BW--kisangani.ogg")]
+
+
+def test_a_french_title_in_another_case_ranks_behind_one_spelled_as_the_card_is():
+    def french(**kw):
+        return cand(code="CI-R06", field="capitalOri", spelling="Toumodi", language="French", **kw)
+
+    key = ("CI-R06", "capitalOri", 1)
+    lower = french(file="LL-Q150 (fra)-Ana-toumodi.wav", sources=("lingua-libre",))
+    assert lower.other_case() and "in another case (the rule of 2026-12-19" in audio.why_for(lower, 1)
+    assert not audio.by_person({"#why": audio.why_for(lower, 1)})             # the rule's choice, not a person's
+    # a later filename, and even a lower source, spelled as the card is comes first
+    for other in (french(file="LL-Q150 (fra)-Zoé-Toumodi.wav", sources=("lingua-libre",)),
+                  french(file="Fr-Toumodi.ogg", sources=("commons-title",))):
+        assert not other.other_case() and "another case" not in audio.why_for(other, 1)
+        assert audio.choose([lower, other])[0][key] is other
+    # the speaker's name does not stand in for the spelling, and a title that names neither case is not judged
+    assert audio.other_case("LL-Q150 (fra)-Manuel-man.wav", "Man")
+    assert not audio.other_case("Fr-Normandie (région).ogg", "Normandie")
+    # another language's case is spelling: such a file keeps its place
+    spanish = cand(file="LL-Q1321 (spa)-Ana-sevilla.wav", spelling="Sevilla", language="Spanish")
+    assert not spanish.other_case()
 
 
 def test_a_varietys_own_series_joins_a_half_in_that_variety_only():
