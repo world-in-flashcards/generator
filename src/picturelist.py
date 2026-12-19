@@ -12,11 +12,17 @@ One row per picture, ``file`` being its name under ``assets/media/`` or one of t
     ``cut``    the rectangle ``box`` (left, top, right, bottom) of the picture at ``address``, saved as an RGBA PNG;
                ``cut-small`` the same, its PNG optimised; ``cut-plain`` in the original's own colours, not RGBA
     ``disc``   a ``cut`` with everything outside the circle in that rectangle made transparent
+    ``cut-field``  a ``cut`` with the flag's field round the emblem made transparent: every pixel joined to a pixel on
+               the piece's edge through pixels whose channels are all within 24 of that edge pixel's
     ``page-disc``  a ``disc`` cut from the one picture on a page of the PDF at ``address``, the page named by its
                ``#page=N``: the circle's edge smoothed (drawn at four times the size and scaled down with Lanczos),
                the PNG optimised
+    ``page-cut``  a ``cut`` from the same picture, the paper round the piece made transparent: every pixel joined to
+               the piece's edge through pixels whose channels are all 215 or more; the PNG optimised
     ``own``    the file ``address`` of the data repo
     =========  ======================================================================================================
+
+A PDF page's picture is read the way up the page shows it, which a PDF may store turned over: ``box`` is measured on it so.
 
 ``source``, ``licence``, ``credit`` and ``keyline`` are the layer's own ``sources.tsv`` row, and ``note`` is the part of
 its note a build asks for: the stored page a picture is cited to, or a composed picture's recipe. So a layer's
@@ -52,11 +58,19 @@ LIST = "pictures.tsv"
 OWN = "redraws"
 COLUMNS = ("file", "how", "address", "version", "box", "bytes", "sha256", "source", "licence", "credit", "keyline", "note")
 URL, OURS = "url", "own"
-CUT, CUT_SMALL, CUT_PLAIN, DISC = IMAGE_CUTS = ("cut", "cut-small", "cut-plain", "disc")
+CUT, CUT_SMALL, CUT_PLAIN, DISC, CUT_FIELD = IMAGE_CUTS = ("cut", "cut-small", "cut-plain", "disc", "cut-field")
+#: How far a flag's field strays from the colour it has at a ``cut-field`` piece's edge.
+FIELD_NEAR = 24
 #: The cuts from a page of a PDF: the address names the page as ``#page=N`` (ruled 2026-12-17 by Jens Nordmark
 #: (@nordmarj), for Jharkhand's emblem, cut from the scan of the notification that adopted it).
 PAGE_DISC = "page-disc"
-PAGE_CUTS = (PAGE_DISC,)
+#: A seal of any outline, cut off the paper of its page (ruled 2026-12-19 by Jens Nordmark (@nordmarj), for the seals of
+#: Cambodia's provinces, cut from the Ministry of Interior's scanned booklet of them).
+PAGE_CUT = "page-cut"
+PAGE_CUTS = (PAGE_DISC, PAGE_CUT)
+#: The least a channel of scanned paper measures. On the booklet's 17 pages the paper's darkest pixel measured 238 and the
+#: scan's light fringe round a seal reached down to about 215; no seal's own edge is as light.
+PAPER_MIN = 215
 CUTS = IMAGE_CUTS + PAGE_CUTS
 _PAGE = re.compile(r"#page=(\d+)$")
 CARRIED = ("source", "licence", "credit", "keyline")          # what the list repeats from `sources.tsv`
@@ -139,17 +153,72 @@ def split_page(address: str) -> tuple[str, int | None]:
     return (address[:found.start()], int(found.group(1))) if found else (address, None)
 
 
-def page_picture(pdf: Path, page: int) -> bytes:
-    """The bytes of the one picture on ``page`` (counted from 1) of a PDF, as the PDF holds them."""
+def page_picture(pdf: Path, page: int):
+    """The one picture printed on ``page`` (counted from 1) of a PDF, the way up the page shows it. A stamp laid over the
+    page in a form of its own, such as a PDF editor's watermark, is not counted."""
+    from PIL import Image, ImageOps
     from pypdf import PdfReader
 
     pages = PdfReader(pdf).pages
     if not 1 <= page <= len(pages):
         raise OSError(f"the PDF has {len(pages)} page(s), not a page {page}")
-    pictures = pages[page - 1].images
-    if len(pictures) != 1:
-        raise OSError(f"page {page} of the PDF holds {len(pictures)} pictures, not one")
-    return pictures[0].data
+    sheet = pages[page - 1]
+    names = [key for key in sheet.images.keys() if isinstance(key, str)]
+    if len(names) != 1:
+        raise OSError(f"page {page} of the PDF holds {len(names)} pictures, not one")
+    placed = []
+
+    def see(operator, operands, matrix, _text_matrix):
+        if operator == b"Do" and operands and operands[0] == names[0]:
+            placed.append([float(v) for v in matrix])
+
+    sheet.extract_text(visitor_operand_before=see)
+    if len(placed) != 1 or placed[0][1] or placed[0][2] or sheet.rotation % 360:
+        raise OSError(f"page {page} of the PDF shows its picture on its side, or not once")
+    across, _, _, up, _, _ = placed[0]
+    picture = Image.open(io.BytesIO(sheet.images[names[0]].data))
+    if up < 0:
+        picture = ImageOps.flip(picture)
+    return ImageOps.mirror(picture) if across < 0 else picture
+
+
+def off_the_field(piece, near: int = FIELD_NEAR):
+    """An alpha channel for a piece of a flag: nothing where the field round the emblem is. Each stripe the edge crosses
+    is followed in its own colour, so a white ribbon on a brown stripe stays though another stripe is white."""
+    from PIL import Image
+
+    width, height = piece.size
+    colour = piece.convert("RGB").load()
+    edge = [(x, y) for x in range(width) for y in (0, height - 1)] + [(x, y) for y in range(height) for x in (0, width - 1)]
+    field: set[tuple[int, int]] = set()
+    for start in edge:
+        if start in field:
+            continue
+        seed, seen, waiting = colour[start], {start}, [start]
+        while waiting:
+            x, y = waiting.pop()
+            for at in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if (0 <= at[0] < width and 0 <= at[1] < height and at not in seen
+                        and all(abs(a - b) <= near for a, b in zip(colour[at], seed))):
+                    seen.add(at)
+                    waiting.append(at)
+        field |= seen
+    alpha = Image.new("L", piece.size, 255)
+    for at in field:
+        alpha.putpixel(at, 0)
+    return alpha
+
+
+def off_the_paper(piece):
+    """An alpha channel for a piece of a scanned page: nothing where the paper round it is (:data:`PAPER_MIN`)."""
+    from PIL import Image, ImageChops, ImageDraw, ImageOps
+
+    red, green, blue = piece.convert("RGB").split()
+    darkest = ImageChops.darker(ImageChops.darker(red, green), blue)
+    light = ImageOps.expand(darkest.point(lambda v: 255 if v >= PAPER_MIN else 0), 1, 255)
+    ImageDraw.floodfill(light, (0, 0), 128)
+    inside = light.crop((1, 1, light.width - 1, light.height - 1))
+    return inside.point(lambda v: 0 if v == 128 else 255)
 
 
 def cut(original: Path, box: tuple[int, int, int, int], how: str = CUT, page: int | None = None) -> bytes:
@@ -160,10 +229,10 @@ def cut(original: Path, box: tuple[int, int, int, int], how: str = CUT, page: in
     if how in PAGE_CUTS:
         if page is None:
             raise OSError(f"a {how} cut names a page")
-        source = io.BytesIO(page_picture(original, page))
+        opened = page_picture(original, page)
     else:
-        source = original
-    with Image.open(source) as image:
+        opened = Image.open(original)
+    with opened as image:
         piece = (image if how == CUT_PLAIN else image.convert("RGBA")).crop(box)
         if how == DISC:
             circle = Image.new("L", piece.size, 0)
@@ -173,8 +242,12 @@ def cut(original: Path, box: tuple[int, int, int, int], how: str = CUT, page: in
             big = Image.new("L", (piece.width * 4, piece.height * 4), 0)
             ImageDraw.Draw(big).ellipse((0, 0, big.width - 1, big.height - 1), fill=255)
             piece.putalpha(big.resize(piece.size, Image.LANCZOS))
+        elif how == CUT_FIELD:
+            piece.putalpha(off_the_field(piece))
+        elif how == PAGE_CUT:
+            piece.putalpha(off_the_paper(piece))
         out = io.BytesIO()
-        piece.save(out, "PNG", optimize=how in (CUT_SMALL, PAGE_DISC))
+        piece.save(out, "PNG", optimize=how in (CUT_SMALL, *PAGE_CUTS))
         return out.getvalue()
 
 

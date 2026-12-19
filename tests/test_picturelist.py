@@ -138,6 +138,61 @@ def test_a_page_disc_is_cut_from_the_one_picture_on_its_page_with_a_smooth_edge(
     assert picturelist.split_page(PDF) == (PDF, None)
 
 
+def test_a_field_cut_follows_each_stripe_in_its_own_colour(tmp_path):
+    flag = Image.new("RGB", (30, 20), (200, 180, 140))
+    flag.paste((255, 255, 255), (0, 10, 30, 20))                 # brown over white
+    flag.paste((10, 10, 10), (10, 4, 20, 16))                    # the emblem, over both
+    flag.paste((255, 255, 255), (12, 1, 18, 4))                  # its white ribbon, on the brown
+    flag.paste((255, 255, 255), (13, 12, 16, 14))                # white the emblem encloses
+    held = tmp_path / "flag.png"
+    flag.save(held)
+    with Image.open(io.BytesIO(picturelist.cut(held, (5, 0, 25, 20), picturelist.CUT_FIELD))) as piece:
+        alpha = piece.getchannel("A")
+        assert [alpha.getpixel(at) for at in ((1, 1), (1, 18), (8, 2), (7, 8), (9, 13))] == [0, 0, 255, 255, 255]
+
+
+def booklet(tmp_path, matrix: str = "30 0 0 -20 0 20", stamp: bool = True):
+    """A page whose scan is stored upside down and turned by its matrix, with an editor's stamp over it in a form."""
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+
+    shown = Image.new("RGB", (30, 20), (255, 255, 255))
+    shown.paste((200, 30, 40), (8, 4, 20, 14))
+    shown.paste((255, 255, 255), (12, 7, 16, 10))                # white within the seal
+    stored = shown.transpose(Image.Transpose.FLIP_TOP_BOTTOM) if "-20" in matrix else shown
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf_of(stored, Image.new("RGB", (4, 4), (0, 0, 0))))))
+    page, other = writer.pages
+    name = page.images.keys()[0]
+    content = DecodedStreamObject()
+    drawn = f"q {matrix} cm {name} Do Q"
+    if stamp:
+        form = DecodedStreamObject()
+        form.set_data(b"q 4 0 0 4 0 0 cm /Mark Do Q")
+        form.update({NameObject("/Type"): NameObject("/XObject"), NameObject("/Subtype"): NameObject("/Form"),
+                     NameObject("/BBox"): ArrayObject(NumberObject(v) for v in (0, 0, 30, 20)),
+                     NameObject("/Resources"): DictionaryObject({NameObject("/XObject"): DictionaryObject(
+                         {NameObject("/Mark"): other["/Resources"]["/XObject"].raw_get(other.images.keys()[0])})})})
+        page["/Resources"]["/XObject"][NameObject("/Stamp")] = writer._add_object(form)
+        drawn += " q /Stamp Do Q"
+    content.set_data(drawn.encode())
+    page[NameObject("/Contents")] = writer._add_object(content)
+    held = tmp_path / "booklet.pdf"
+    writer.write(held)
+    return held
+
+
+def test_a_page_cut_is_read_as_the_page_shows_it_and_leaves_the_paper_behind(tmp_path):
+    held = booklet(tmp_path)
+    with Image.open(io.BytesIO(picturelist.cut(held, (6, 2, 22, 16), picturelist.PAGE_CUT, 1))) as piece:
+        assert piece.size == (16, 14)
+        assert piece.getpixel((0, 0))[3] == 0 and piece.getpixel((15, 13))[3] == 0      # the paper round the seal
+        assert piece.getpixel((3, 3))[3] == 255                                         # the seal
+        assert piece.getpixel((8, 6))[3] == 255 and min(piece.getpixel((8, 6))[:3]) > 215   # white the seal encloses
+        assert piece.getpixel((3, 12))[3] == 0                  # below the seal: only upright does it end at row 14
+    with pytest.raises(OSError, match="on its side"):
+        picturelist.cut(booklet(tmp_path, "0 20 30 0 0 0"), (6, 2, 22, 16), picturelist.PAGE_CUT, 1)
+
+
 def test_a_picture_cut_from_a_stored_pdf_is_listed_with_its_page(home, monkeypatch):
     tables, media = home
     data = tables.parent / "datasets"
