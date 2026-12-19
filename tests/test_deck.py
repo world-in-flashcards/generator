@@ -599,3 +599,53 @@ def test_the_deck_and_its_manifest_compose_the_captions_naming_other_cards(tmp_p
     fin.fields["descFlag1"] = "Near-identical to {flag: NOR}"
     with pytest.raises(ValueError, match="NOR, which has no flag"):
         write_package(notes, media, tmp_path / "deck2.apkg", deck_name="T::Test")
+
+
+def test_the_world_deck_is_also_written_in_three_parts(tmp_path):
+    """Ruled 2026-12-19 by Jens Nordmark (@nordmarj), "Three parts": every note in exactly one part, with the GUID and
+    fields it has in the world deck, in a top-level deck of the part's own, and only its own notes' media in the file."""
+    from src.deck import PARTS, write_parts
+
+    codes = ("FIN", "JPN", "FJI", "KEN", "PER", "CAN", "ATA", "XNI")
+    notes, media = make_notes(tmp_path, codes=codes)
+    next(n for n in notes if n.code.value == "XNI").tags.append("WiF::feature::easter-egg")   # as the build tags it
+    world = tmp_path / "World.apkg"
+    write_package(notes, media, world)
+    query = "select guid, flds, tags, mid from notes"
+    whole = set(read_collection(world, query))
+
+    written = write_parts(notes, media, world)
+    assert [(path.name, count) for _, path, count in written] == [
+        ("World_Europe.apkg", 1), ("World_Asia_and_Oceania.apkg", 2), ("World_Africa_and_the_Americas.apkg", 5)]
+    rows = [read_collection(path, query) for _, path, _ in written]
+    assert sorted(r for part in rows for r in part) == sorted(whole)
+    for part, path, count in written:
+        decks = {d["id"]: d["name"] for d in json.loads(read_collection(path, "select decks from col")[0][0]).values()}
+        assert decks[part.deck_id] == part.name and "::" not in part.name
+        assert {did for (did,) in read_collection(path, "select did from cards")} == {part.deck_id}
+        with zipfile.ZipFile(path) as zf:
+            assert len(json.loads(zf.read("media"))) == count
+    assert "World in Flashcards" not in {p.name for p in PARTS}
+
+
+def test_the_parts_names_and_ids_never_change():
+    """AnkiWeb updates a shared deck only from the name it was shared under, and a new id would be a second deck."""
+    from src.deck import PARTS
+
+    assert [(p.name, p.deck_id) for p in PARTS] == [
+        ("World in Flashcards: Europe", 1333282479),
+        ("World in Flashcards: Asia and Oceania", 1809469380),
+        ("World in Flashcards: Africa and the Americas", 1669108785)]
+    assert all(deck_id_for(p.name) == p.deck_id for p in PARTS)
+
+
+def test_a_note_in_no_part_is_refused_and_a_partial_build_is_not_the_world(tmp_path):
+    import pytest
+
+    from src.deck import is_world, part_of
+
+    notes, _ = make_notes(tmp_path, codes=("FIN", "NOR"))
+    assert is_world(notes, live={"FIN", "NOR"}) and not is_world(notes, live={"FIN", "NOR", "SWE"})
+    notes[0].tags = [t for t in notes[0].tags if "::continent::" not in t]
+    with pytest.raises(ValueError, match="FIN belongs to 0 parts"):
+        part_of(notes[0])

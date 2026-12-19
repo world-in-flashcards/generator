@@ -1227,6 +1227,16 @@ def main(argv: list[str] | None = None) -> int:
     capitalcoord.write_odbl(notes, points, cfg.manifest_path.parent)
     size_kb = cfg.apkg_path.stat().st_size / 1024
     print(f"wrote {cfg.apkg_path} ({size_kb:.0f} KB) and {cfg.manifest_path}")
+    # The whole deck is also written in three parts, for AnkiWeb (`deck.PARTS`).
+    from . import deck as deck_mod
+
+    if cfg.deck_name == deck_mod.DEFAULT_DECK_NAME and deck_mod.is_world(notes):
+        for part, path, count in deck_mod.write_parts(notes, media_paths, cfg.apkg_path, fotw_text, stamp):
+            size = path.stat().st_size
+            print(f"wrote {path} ({size / 1e6:.0f} MB, {count} notes): {part.name}")
+            if size > deck_mod.PART_LIMIT_BYTES:
+                print(f"{part.name} is over AnkiWeb's {deck_mod.PART_LIMIT_BYTES / 1e6:.0f} MB for a shared deck",
+                      file=sys.stderr)
     if reads:
         from . import fetchlist
 

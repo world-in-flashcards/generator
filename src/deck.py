@@ -17,13 +17,14 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import wif_deck
 from wif_deck.package import DEFAULT_DECK_NAME, FIXED_TIMESTAMP, Deck, Note, deck_id_for
 from wif_deck.region import MODEL_ID, REGION
 
-from .notes import NoteData, compose_named_cards
+from .notes import TAG_ROOT, NoteData, compose_named_cards
 
 
 # --- packaging ----------------------------------------------------------------
@@ -192,6 +193,78 @@ def write_package(
                           due=position)
                      for position, note in enumerate(study_order(notes), start=1)]
     return wif_deck.write_package(package_notes, out_path, decks=decks, media_paths=media_paths, timestamp=timestamp)
+
+
+@dataclass(frozen=True)
+class Part:
+    """One of the decks the world deck is also written as: its frozen name and pinned id, what its file name adds to
+    the world deck's, and the tags - of which a note carries one - that put a note in it."""
+
+    name: str
+    deck_id: int
+    suffix: str
+    tags: tuple[str, ...]
+
+
+# The world deck in three parts, for AnkiWeb, which takes at most 250 MB a shared deck (ruled 2026-12-19 by Jens Nordmark
+# (@nordmarj): "Three parts", built beside the world deck "from now on"; the names are the ruling's). Each is a top-level
+# deck, so the three import side by side, and AnkiWeb updates a shared deck only from the name it was shared under: never
+# change a name or an id. Null Island, on no continent, goes with Africa.
+PARTS = (
+    Part("World in Flashcards: Europe", 1333282479, "Europe", (f"{TAG_ROOT}::continent::europe",)),
+    Part("World in Flashcards: Asia and Oceania", 1809469380, "Asia_and_Oceania",
+         (f"{TAG_ROOT}::continent::asia", f"{TAG_ROOT}::continent::oceania")),
+    Part("World in Flashcards: Africa and the Americas", 1669108785, "Africa_and_the_Americas",
+         (f"{TAG_ROOT}::continent::africa", f"{TAG_ROOT}::continent::north-america",
+          f"{TAG_ROOT}::continent::south-america", f"{TAG_ROOT}::continent::antarctica",
+          f"{TAG_ROOT}::feature::easter-egg")),
+)
+PART_LIMIT_BYTES = 250_000_000
+
+
+def part_of(note: NoteData) -> Part:
+    """The one part a note belongs to, by its tags; a note in none or in two is refused."""
+    found = [p for p in PARTS if any(t == tag or t.startswith(tag + "::") for t in note.tags for tag in p.tags)]
+    if len(found) != 1:
+        raise ValueError(f"{note.code.value} belongs to {len(found)} parts of the deck, not one: {note.tags}")
+    return found[0]
+
+
+def is_world(notes: list[NoteData], live: set[str] | None = None) -> bool:
+    """Whether these notes are the whole deck: every live card code of the entity table."""
+    return (_live_codes() if live is None else live) <= {n.code.value for n in notes}
+
+
+def write_parts(
+    notes: list[NoteData],
+    media_paths: list[Path],
+    world_path: Path,
+    description: str = "",
+    timestamp: int = FIXED_TIMESTAMP,
+) -> list[tuple[Part, Path, int]]:
+    """Write the world deck's :data:`PARTS` beside it, one ``.apkg`` each; returns each part's file and note count.
+
+    The same notes as the world deck's - GUID, fields, note type - in the same order, so a learner may import any of the
+    files over another and get updates, never duplicates. Each file carries only its own notes' media; a picture or map
+    two parts share is in both."""
+    compose_captions(notes)
+    paths = {Path(p).name: p for p in media_paths}
+    members: dict[Part, list[NoteData]] = {p: [] for p in PARTS}
+    for note in study_order(notes):
+        members[part_of(note)].append(note)
+    missing = sorted({m for n in notes for m in n.media_basenames} - set(paths))
+    if missing:
+        raise FileNotFoundError(f"{len(missing)} file(s) the notes use are not among the deck's media: {missing[:5]}")
+    written = []
+    for part, own in members.items():
+        deck = Deck(part.deck_id, part.name, top_description(description))
+        out = world_path.with_name(f"{world_path.stem}_{part.suffix}{world_path.suffix}")
+        wif_deck.write_package(
+            [Note(guid=n.guid, fields=n.ordered_fields(), tags=n.tags, note_type=REGION, deck=deck, due=position)
+             for position, n in enumerate(own, start=1)],
+            out, decks=[deck], media_paths={paths[m] for n in own for m in n.media_basenames}, timestamp=timestamp)
+        written.append((part, out, len(own)))
+    return written
 
 
 def write_manifest(

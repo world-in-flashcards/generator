@@ -128,6 +128,8 @@ on a display name: names are ambiguous, contested and change.
 - **`out/World_in_Flashcards.apkg`**: the `World in Flashcards` deck with its `::Regions` subdeck, one note per region
   of the `Region (World in Flashcards)` note type. A card exists only where its field is filled: flag and emblem
   recognition, locating the region on a map, tapping it on a question map, capital to region and region to capital.
+- **`out/World_in_Flashcards_Europe.apkg`**, **`..._Asia_and_Oceania.apkg`** and **`..._Africa_and_the_Americas.apkg`**:
+  the same notes in three decks small enough for AnkiWeb's shared decks, written only when the whole world is built.
 - **`out/manifest.json`**: every note's code, GUID, field values and media files, so the deck can be audited without
   opening Anki.
 - **`out/capital_points.tsv`**: the deck's capital points, with `capital_points.README.txt`, under the ODbL as
