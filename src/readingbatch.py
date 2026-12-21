@@ -60,7 +60,7 @@ from . import assets, attribution, databundle, mirror, notedata, questions, read
 from . import safewrite
 from . import datasets
 
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 DEFAULT_FIELDS = tuple(f for f in notedata.EDITABLE_FIELDS if f != "mem")
 PICTURE_SLOTS = reading.PICTURE_FIELDS
 ROW = reading.WHOLE_ROW

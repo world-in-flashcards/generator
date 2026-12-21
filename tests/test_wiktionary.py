@@ -110,7 +110,7 @@ def _notes(path, rows):
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     _notes(notes, {"MT-01": {"placeOri": "Attard", "capitalOri": "Attard", "language": "Maltese / English"},
                    "MT-02": {"placeOri": "Balzan", "capitalOri": "Balzan", "language": "Maltese / English"},
                    "MT-03": {"placeOri": "Birgu", "capitalOri": "Birgu", "language": "Maltese / English"}})
@@ -266,7 +266,7 @@ def test_the_vocalised_fill_does_not_wait_on_an_entry_the_cell_refused(tmp_path)
     row[header.index("capitalIPA")] = ""
     why = header.index(notedata.WHY_COLUMN)
     assert "wiki:enwiktionary:5873722@" in row[why]
-    path = tmp_path / "notes.tsv"
+    path = tmp_path / "regions.tsv"
     reading._write_tsv(path, header, [row])
     assert ("LY-JU", "capitalIPA") in {(w["code"], w["field"]) for w in vocalised.plan_fill(path)[0]}
     row[why] = ""
@@ -408,7 +408,7 @@ def malta(tmp_path, monkeypatch):
 
     monkeypatch.setattr(requests, "Session", refuse)
     monkeypatch.setattr(wikipedia, "PAUSE_SECONDS", 0)
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     _notes(notes, MALTA)
     return {"dest": tmp_path / "mirror", "notes": notes}
 

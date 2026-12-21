@@ -94,7 +94,7 @@ def test_the_provinces_keys_and_guids_are_pinned():
     for code, (key, guid) in GUIDS.items():
         assert (entities[code].key, entities[code].guid, entities[code].status) == (key, guid, "live")
         assert notes.guid_for(_code(code)) == guid
-    # Minting reads the table, so a province is a live card before notes.tsv has a row for it.
+    # Minting reads the table, so a province is a live card before regions.tsv has a row for it.
     assert set(PROVINCES) <= {c for c, s in keys.card_tables().items() if s == keys.LIVE}
     assert keys.kind_and_dataset("BE-VAN", keys.LIVE, keys.Sources()) == ("2", "subdivision", "gadm")
 

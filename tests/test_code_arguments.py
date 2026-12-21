@@ -147,7 +147,7 @@ def run_fetch(tmp_path, monkeypatch, records=None, **options):
         monkeypatch.setattr(commons, name, never(name))
     monkeypatch.setattr(commons, "unstage_duplicate_seals", lambda directory, layers, dry_run=False: (
         [("ZZ-1-e2.png", "ZZ-1-e1.png", 0.0)] if dry_run else never("a removal")()))
-    cfg = SimpleNamespace(reports_dir=tmp_path / "reports", notes_file=tmp_path / "notes.tsv",
+    cfg = SimpleNamespace(reports_dir=tmp_path / "reports", notes_file=tmp_path / "regions.tsv",
                           asset_layers=[staging])
     status = cli._fetch_commons(cfg, ["AA-1X"], staging, cards=CARDS, **options)
     return status, staging, calls

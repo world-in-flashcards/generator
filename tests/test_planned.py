@@ -90,7 +90,7 @@ def _tables(tmp_path, monkeypatch):
     """A tables root holding one card of each kind and a planned table whose units have codes of their own."""
     root = tmp_path / "tables"
     root.mkdir()
-    (root / "notes.tsv").write_text("code\tplaceEng\nITA\tItaly\nIT-21\tPiedmont\n", encoding="utf-8")
+    (root / "regions.tsv").write_text("code\tplaceEng\nITA\tItaly\nIT-21\tPiedmont\n", encoding="utf-8")
     (root / secondlevel.TABLE).write_text(
         "code\tcountry\tdataset\tlevel\tunit\tparent\tcategory\tlon\tlat\t#why\n"
         "IT-TO\tITA\tgadm\t2\tITA.13.8_1\tIT-21\tmetropolitan city\t7.7\t45.1\tjoined on geometry\n", encoding="utf-8")
@@ -114,7 +114,7 @@ def test_the_second_level_cards_are_the_units_table_alone(tables):
 
 
 def test_minting_reads_no_planned_row(tables, monkeypatch):
-    for name, file in (("NOTES_FILE", "notes.tsv"), ("SECOND_LEVEL_FILE", secondlevel.TABLE), ("DEFUNCT_FILE", "defunct.tsv")):
+    for name, file in (("NOTES_FILE", "regions.tsv"), ("SECOND_LEVEL_FILE", secondlevel.TABLE), ("DEFUNCT_FILE", "defunct.tsv")):
         monkeypatch.setattr(keys, name, tables / file)
     cards = keys.card_tables()
     assert set(cards) == {"ITA", "IT-21", "IT-TO"}
@@ -378,7 +378,7 @@ def _fake_wikipedia(monkeypatch, tmp_path, live=("ITA", "IT-21")):
     monkeypatch.setattr(wp, "page_info", page_info)
     monkeypatch.setattr(wp, "page_contents", page_contents)
     monkeypatch.setattr(wikidata, "load_report", lambda directory: [type("R", (), {"code": c, **vars(r)}) for c, r in records.items()])
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     notes.write_text("code\tlanguage\nITA\tItalian\nIT-21\tItalian\nNPL\tNepali\n", encoding="utf-8")
     return calls, notes
 

@@ -635,7 +635,7 @@ def tags_for(record: RegionRecord, category: str | None = None,
 def resolve_name(record: RegionRecord, overrides: dict[str, str] | None = None) -> str:
     """English name policy: the dataset's value, unless the master file overrides it.
 
-    ``overrides`` is one code's row from ``assets/notes/notes.tsv`` - see
+    ``overrides`` is one code's row from ``assets/notes/regions.tsv`` - see
     :mod:`src.notedata`. The policy lives in data rather than in code precisely because
     it is contested and changes; nothing here decides how a place ought to be spelled.
     """

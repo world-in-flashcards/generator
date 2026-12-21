@@ -534,7 +534,7 @@ def load_regions(notes_path: Path | None = None, crosswalk_path: Path | None = N
     """
     from . import notedata
 
-    notes_path = notes_path or datasets.resolve("assets/notes/notes.tsv")
+    notes_path = notes_path or datasets.resolve("assets/notes/regions.tsv")
     crosswalk_path = crosswalk_path or Path("reports/crosswalk.json")
     try:
         with open(crosswalk_path, encoding="utf-8") as handle:

@@ -1,6 +1,6 @@
 """What a unit's category is called on its card: the typed cell, else `types.tsv`, else the dataset.
 
-Every level-1 row of `notes.tsv` carries its own `category` cell (since 2026-09-19),
+Every level-1 row of `regions.tsv` carries its own `category` cell (since 2026-09-19),
 weighed against its sources with the weighing in `#why`. So the precedence here is short:
 
 1. **the unit's own `category` cell** - a value somebody weighed the sources for;
@@ -17,7 +17,7 @@ level-1 units Ascension and Tristan da Cunha shared the key *(SHN, dependency)* 
 
 The file stays where it is, **as the research archive**: 3,794 `#why` cells cite it by path, and
 each row's `#note` is the reading behind a term. `tests/test_unittypes.py` freezes it, so an edit
-fails the suite and says to change the `category` cell in `notes.tsv` instead.
+fails the suite and says to change the `category` cell in `regions.tsv` instead.
 
 **The raw category stays the key** for everything that is keyed on it - `types.tsv` and
 :mod:`src.qualify` - so it is never overwritten. This module answers *what the card calls it*.
@@ -32,7 +32,7 @@ from . import datasets
 ARCHIVE = datasets.resolve("assets/notes/unit_types.tsv")
 
 # Which grain decided a unit's term, most specific first. Named so a `#why` can say it.
-TYPED = "typed"        # the unit's own `category` cell in notes.tsv
+TYPED = "typed"        # the unit's own `category` cell in regions.tsv
 BY_TYPES = "types"     # types.tsv's term for the category alone
 RAW = "raw"            # nothing answered; the dataset's own word
 
@@ -40,7 +40,7 @@ RAW = "raw"            # nothing answered; the dataset's own word
 def explain(category: str, types=None, typed: str = "") -> tuple[str, str]:
     """``(term, grain)``: what the card calls the unit, and which grain decided it.
 
-    ``typed`` is the unit's own `category` cell in `notes.tsv`, and **it beats everything**
+    ``typed`` is the unit's own `category` cell in `regions.tsv`, and **it beats everything**
     (ruled 2026-09-18 by Jens Nordmark (@nordmarj)): the boundary datasets are sources, and a value somebody weighed them for is the
     answer, exactly as a typed `placeEng` beats the dataset's name. Every caller asks this - the
     note build, the `type::` tag, a level-1 `status` - so none can read a term the cell overruled.

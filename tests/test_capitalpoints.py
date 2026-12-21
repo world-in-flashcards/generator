@@ -227,7 +227,7 @@ def test_the_cite_and_the_reader(tmp_path: Path):
 
 def test_fetch_caches_and_a_rerun_asks_nothing(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(wikipedia, "PAUSE_SECONDS", 0)
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     notes.write_text("﻿code\tcapitalEng\t#why\nLIE.3_1\tGamprin\t\n", encoding="utf-8")
     calls = []
 
@@ -310,7 +310,7 @@ class _Wiki:
 
 
 def _fetch(tmp_path, http, **kwargs):
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     notes.write_text("\ufeffcode\tcapitalEng\t#why\nLIE.3_1\tGamprin\t\n", encoding="utf-8")
     return cp.fetch(["LIE.3_1"], tmp_path, notes=notes, index=tmp_path / "none.tsv", http=http,
                     mirror=tmp_path / "wikipedia", sleep=lambda seconds: None, **kwargs)

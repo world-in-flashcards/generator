@@ -98,7 +98,7 @@ from . import safewrite
 from . import judgements as _judgements
 from . import datasets
 
-MASKS_FILE = "masks.tsv"          # beside notes.tsv
+MASKS_FILE = "masks.tsv"          # beside regions.tsv
 # What a new row's `#note` cites for the rule that decided its `use`: masks cover the name and nothing else.
 NAME_RULING = "ruled 2026-09-26 by Jens Nordmark (@nordmarj)"
 COLUMNS = ["sha", "file", "quad", "text", "score", "kind", "use", "#note"]

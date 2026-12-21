@@ -1,13 +1,13 @@
 """Units a boundary dataset still draws that no longer exist as drawn, kept out of the deck.
 
-Ruled 2026-10-03 by Jens Nordmark (@nordmarj): a table separate from `notes.tsv` for defunct
+Ruled 2026-10-03 by Jens Nordmark (@nordmarj): a table separate from `regions.tsv` for defunct
 entities. Libya's 22 shabiyat of 2007 went first and came back the same day - a reference tier
 with no successor at its level is not defunct - so the table may be empty. A row keeps the unit's whole notes row as it was when it
-left `notes.tsv`, so nothing curated is lost and a unit can be moved back; the first columns say
+left `regions.tsv`, so nothing curated is lost and a unit can be moved back; the first columns say
 why it left.
 
 `assets/notes/defunct.tsv`: `code`, `defunct_reason`, `defunct_successors`, `defunct_source`,
-`defunct_ruled`, `defunct_drawn_by`, then every column of `notes.tsv` after `code` (its `#why`
+`defunct_ruled`, `defunct_drawn_by`, then every column of `regions.tsv` after `code` (its `#why`
 included).
 
 **`defunct_drawn_by` names the dataset that still draws the unit** (`gadm`, `gb`, `ne`, `ovt` or

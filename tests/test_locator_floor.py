@@ -83,7 +83,7 @@ def test_the_engine_floors_a_listed_cards_locator_on_its_main_canvas(real_engine
 
 
 def _cfg(tmp_path, text=None):
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     if text is not None:
         (tmp_path / prepared.LOCATOR_FLOOR_FILE).write_text(text, encoding="utf-8")
     return SimpleNamespace(notes_file=notes)

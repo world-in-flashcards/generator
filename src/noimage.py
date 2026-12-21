@@ -3,7 +3,7 @@
 A missing flag is ambiguous in the same way a blank capital was: nobody has looked yet, or there
 is nothing to find. Uganda's districts have none; the Dominican Republic's provinces, by their Flags
 of the World pages, have none either.
-`notes.tsv` has the `-` sentinel for that, but the image fields are generated from the files on
+`regions.tsv` has the `-` sentinel for that, but the image fields are generated from the files on
 disk and the master file refuses them, so the ruling for an image lives here:
 
 ```

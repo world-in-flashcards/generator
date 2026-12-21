@@ -60,7 +60,7 @@ def world(tmp_path: Path):
             out[HEADER.index("#why" if name == "why" else name)] = value
         return out
 
-    notes = _tsv(tmp_path / "notes.tsv", HEADER, [
+    notes = _tsv(tmp_path / "regions.tsv", HEADER, [
         row("FI-18", placeEng="Uusimaa", capitalEng="Espoo",
             why="placeEng: imported 2026-09-05 from geosiwk, unverified ;; "
                 "capitalEng: imported 2026-09-05 from geosiwk, unverified"),
@@ -489,7 +489,7 @@ def test_flags_are_written_to_the_research_table_and_nowhere_else(world):
     questions.write(qpath, [questions.Question("FIN", "placeOri", "q", source="x", opened="1")])
     _tsv(world["tmp"] / "imported.tsv", ["code", "field"], [["AAA", "placeEng"]])
     before = {name: (world["tmp"] / name).read_bytes()
-              for name in ("notes.tsv", "questions.tsv", "imported.tsv")}
+              for name in ("regions.tsv", "questions.tsv", "imported.tsv")}
     rulings = _rulings(world,
                        ["FI-18", "*", "stale", "Itä-Uusimaa; Uusimaa", EN, "is a region of Finland",
                         "merged with Itä-Uusimaa on 2011-01-01", "sonnet, batch 01"],

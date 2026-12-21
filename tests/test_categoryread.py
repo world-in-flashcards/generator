@@ -29,7 +29,7 @@ def test_the_clause_ends_with_its_own_sentence_once_the_recheck_pointer_is_gone(
 
 
 def _notes(tmp_path, rows):
-    path = tmp_path / "notes.tsv"
+    path = tmp_path / "regions.tsv"
     body = "code\tplaceEng\tcategory\t#why\n" + "".join(
         f"{code}\t{name}\t{cat}\tcategory: {why} {CLAUSE}\n" for code, name, cat, why in rows)
     path.write_text(body, encoding="utf-8")

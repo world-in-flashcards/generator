@@ -1,7 +1,7 @@
 """IPA derived by rule from the spelling, for the four languages where the rule was measured right.
 
 Adopted 2026-10-19 by Jens Nordmark (@nordmarj), after a measurement over every sourced IPA in
-`notes.tsv`: **Spanish** (with its guard), **Macedonian**,
+`regions.tsv`: **Spanish** (with its guard), **Macedonian**,
 **Azerbaijani** and **Swahili in Tanzania**. It overturns "only from a source" (2026-09-15) for these
 languages alone, and only for a cell no source pronounces. A derived cell is marked derived in its `#why`,
 recorded in `imported.tsv`, never declared checked, and a sourced IPA replaces it.

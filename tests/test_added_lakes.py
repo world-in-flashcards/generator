@@ -87,7 +87,7 @@ def test_points_and_cards_are_parsed(tmp_path):
 
 
 def test_the_table_sits_beside_the_master_file():
-    cfg = SimpleNamespace(notes_file=Path("somewhere/notes/notes.tsv"))
+    cfg = SimpleNamespace(notes_file=Path("somewhere/notes/regions.tsv"))
     assert boundaries.added_lakes_path(cfg) == Path("somewhere/notes") / boundaries.ADDED_LAKES_FILE
 
 

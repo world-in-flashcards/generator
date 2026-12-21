@@ -67,7 +67,7 @@ revision cited is one the mirror holds**: the wikitext is read at the revision t
 revision is kept in ``data/wikipedia/`` beside the page's own file (:func:`keep_revision`) unless the mirror
 holds it already. A kept revision is never replaced, so a later fetch of the page, here or by the mirror,
 leaves the cited text in place. A rerun reuses every cached answer (``--refresh`` asks again and keeps the
-answer it replaces), and :func:`rebuild` derives the table from the cache and ``notes.tsv`` alone, so the
+answer it replaces), and :func:`rebuild` derives the table from the cache and ``regions.tsv`` alone, so the
 table is reproducible offline. ``--status`` counts the rows whose cited revision the mirror does not hold.
 """
 
@@ -91,7 +91,7 @@ CACHE_FILE = "wikipedia_pages.jsonl"
 REPLACED_FILE = "wikipedia_pages_replaced.jsonl"
 CHECK_FILE = "wikipedia_check.json"
 
-NOTES_FILE = datasets.resolve("assets/notes/notes.tsv")
+NOTES_FILE = datasets.resolve("assets/notes/regions.tsv")
 CAPITALS_REPORT = Path("reports/capitals.json")
 FOLLOWUP_INDEX = datasets.path("wikipedia/followup_index.tsv")
 MIRROR = datasets.path("wikipedia")
@@ -873,7 +873,7 @@ def fetch(codes: list[str] | None = None, dest: Path = DEST, notes: Path = NOTES
 
 
 def rebuild(dest: Path = DEST, notes: Path = NOTES_FILE, index: Path = FOLLOWUP_INDEX) -> list[dict]:
-    """The table again from the cache and ``notes.tsv``, for the codes it already holds: no network."""
+    """The table again from the cache and ``regions.tsv``, for the codes it already holds: no network."""
     cells, fu, cache = note_rows(notes), followups(index), read_cache(dest)
     rows = [decide(plan(c, cells[c], fu.get(c, [])), cache) for c in sorted(read_table(dest)) if c in cells]
     write_table(rows, dest)

@@ -948,7 +948,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--store-words", action="store_true",
                     help="store the entries of every word a fully indexed cell needs (dry run unless --apply)")
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--notes", type=datasets.resolve, default=datasets.resolve("assets/notes/notes.tsv"))
+    ap.add_argument("--notes", type=datasets.resolve, default=datasets.resolve("assets/notes/regions.tsv"))
     args = ap.parse_args(argv)
     if args.fetch:
         from .government import Hosts

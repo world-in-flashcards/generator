@@ -81,7 +81,7 @@ def test_the_listed_archipelagos_are_the_ruled_five_and_the_rules_other_two():
 
 
 class _Cfg:
-    notes_file = NOTES / "notes.tsv"
+    notes_file = NOTES / "regions.tsv"
     eez_path = Path("x.zip")
     eez_mode = "always"
     eez_max_land_km2 = 10_000.0

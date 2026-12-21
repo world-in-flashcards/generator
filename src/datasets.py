@@ -102,7 +102,7 @@ def tables_root() -> Path:
 
 
 def tables(*parts: str | PurePath) -> Path:
-    """A path under the tables root: ``tables("notes.tsv")``; ``tables()`` is the root itself."""
+    """A path under the tables root: ``tables("regions.tsv")``; ``tables()`` is the root itself."""
     return tables_root().joinpath(*parts)
 
 

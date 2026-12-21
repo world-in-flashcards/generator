@@ -453,7 +453,7 @@ def disputes(rows: list[Row]) -> list[Row]:
 def fillable(rows: list[Row]) -> list[Row]:
     """Regions with no capital of ours where a source has one.
 
-    Not an instruction to write it. `assets/notes/notes.tsv` holds what a person typed, and
+    Not an instruction to write it. `assets/notes/regions.tsv` holds what a person typed, and
     anything imported belongs in `imported.tsv` alongside, so a value that arrived
     unverified stays distinguishable from one somebody checked.
     """

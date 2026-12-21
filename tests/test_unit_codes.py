@@ -25,7 +25,7 @@ from wif_deck.region import MODEL_ID, build_model
 from src.notes import FIELD_NAMES, build_note, guid_for
 from src import datasets
 
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 SEVEN = ["iso3166_1Alpha2", "iso3166_1Alpha3", "iso3166_1Numeric", "iso3166_2",
          "currency", "callingCode", "ccTld"]
 
@@ -99,7 +99,7 @@ def test_the_iso_codes_are_generated_and_the_read_fields_editable():
 
 
 def test_the_master_file_may_not_set_an_iso_code(tmp_path):
-    path = tmp_path / "notes.tsv"
+    path = tmp_path / "regions.tsv"
     path.write_text("code\tplaceEng\tiso3166_1Numeric\nSWE\tSweden\t752\n", encoding="utf-8-sig")
     with pytest.raises(notedata.NoteDataError) as caught:
         notedata.load(path)
@@ -339,7 +339,7 @@ def test_a_packet_offers_the_read_fields_and_never_the_generated():
 
 
 def test_coverage_counts_the_facts_group(tmp_path):
-    path = tmp_path / "notes.tsv"
+    path = tmp_path / "regions.tsv"
     path.write_text("code\tcurrency\tcallingCode\tccTld\nSWE\tSwedish krona (SEK)\t+46\t-\n",
                     encoding="utf-8-sig")
     rows = {(r.country, r.group): r for r in notedata.coverage(path)}

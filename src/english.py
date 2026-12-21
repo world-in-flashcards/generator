@@ -1,6 +1,6 @@
 """`placeEng` - the card's answer - where Wikidata and Overture agree it is not what we emit.
 
-A card's English name is the boundary dataset's unless `notes.tsv` overrides it, and the
+A card's English name is the boundary dataset's unless `regions.tsv` overrides it, and the
 datasets' English is often wrong: Latvia's municipalities read `Aizkraukles novads`,
 Nicaragua's autonomous regions `North Carribean Coast` and the renamed `South Atlantic`, Djibouti's
 region GADM's `Djiboutii`. Two sources answer the question independently of each other:

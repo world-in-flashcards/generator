@@ -138,7 +138,7 @@ def test_a_half_in_another_language_too_plays_no_english_recording():
 
 def test_a_split_capitals_cities_each_take_every_language(tmp_path):
     # `Bacolod / Dumaguete` on a `Filipino / English` card is two cities, not a Filipino and an English name.
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     notes.write_text("code\tcapitalEng\tcapitalOri\tlanguage\n"
                      "PH-18\tBacolod / Dumaguete\tBacolod / Dumaguete\tFilipino / English\n"
                      "XX-1\tKokshetau\tКөкшетау / Кокшетау\tKazakh / Russian\n", encoding="utf-8")

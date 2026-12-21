@@ -92,7 +92,7 @@ def world(tmp_path: Path) -> dict:
     ])
     _tsv(dest / "no-country.txt", [])
     _tsv(dest / gn.ADM5_FILE, [(1880252, "SG01X")])
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     _tsv(notes, [
         ("code", "placeOri", "capitalEng", "capitalOri", "language"),
         ("ABW", "Aruba", "Oranjestad", "Oranjestad / Playa", "Dutch / Papiamento"),
@@ -142,7 +142,7 @@ def world(tmp_path: Path) -> dict:
 
 
 def _build(dest: Path, tmp: Path) -> None:
-    gn.build(dest, notes=tmp / "notes.tsv", wikidata_report=tmp / "wikidata.json", store=tmp / "items.jsonl",
+    gn.build(dest, notes=tmp / "regions.tsv", wikidata_report=tmp / "wikidata.json", store=tmp / "items.jsonl",
              inbox=tmp / "no-inbox", sitelinks=tmp / "sitelinks.tsv", followups=tmp / "followups.tsv",
              log=lambda *_: None)
 

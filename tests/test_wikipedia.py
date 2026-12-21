@@ -437,7 +437,7 @@ def _cited_world(tmp_path):
     (dest / "en" / "20.json").write_text('{"title": "Vaduz", "revid": 200, "wikitext": "new"}', encoding="utf-8")
     (dest / "en" / "30.json").write_text('{"title": "Namur", "revid": 300, "wikitext": "new"}', encoding="utf-8")
     (dest / "en" / "30@250.json").write_text('{"title": "Namur", "revid": 250, "wikitext": "old"}', encoding="utf-8")
-    (tables / "notes.tsv").write_text(
+    (tables / "regions.tsv").write_text(
         "code\t#why\n"
         "LIE\tcapitalEng: wiki:en:20@200 'Vaduz' ;; placeOri: wiki:en:20@150 'the capital'\n"
         "BE-WNA\tcapitalEng: wiki:en:30@250 'Namur' ;; note: wiki:en:20@150 again\n", encoding="utf-8")
@@ -452,7 +452,7 @@ def test_the_report_lists_a_cited_revision_that_is_not_stored(tmp_path):
         ("en", "20", "200"): "stored", ("en", "20", "150"): "missing", ("en", "30", "250"): "kept",
         ("de", "7", "70"): "no page", ("enwiktionary", "9", "90"): "no page"}
     lost = rows[("en", "20", "150")]
-    assert (lost["stored_revid"], lost["cites"], lost["tables"]) == (200, 2, "notes.tsv:2")
+    assert (lost["stored_revid"], lost["cites"], lost["tables"]) == (200, 2, "regions.tsv:2")
     summary = wp.cite_summary(list(rows.values()))
     assert (summary["cites"], summary["cited_revisions"]) == (6, 5)
     assert (summary["revisions_missing"], summary["cites_missing"]) == (1, 2)

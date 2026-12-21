@@ -130,7 +130,7 @@ def test_a_country_page_is_the_country_cards_code_and_an_index_maps_to_nothing()
 
 def test_only_an_agreed_crosswalk_key_reaches_a_gid(tmp_path):
     header = list(notedata.COLUMNS) + list(notedata.EXTRA_COLUMNS)
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     with io.open(notes, "w", encoding="utf-8-sig", newline="") as h:
         w = csv.writer(h, delimiter="\t", lineterminator="\n")
         w.writerow(header)
@@ -701,7 +701,7 @@ def test_a_dead_code_or_an_unknown_page_refuses_the_whole_table_listing_every_pr
 
 @pytest.mark.skipif(not (fotw.ROOT / fotw.INDEX).exists(), reason="the FOTW store is not on this disk (data/ is not committed)")
 def test_the_committed_reading_table_reads_clean_against_the_store():
-    # A region retired from notes.tsv, or a page dropped from the store, must fail here, not in a remap.
+    # A region retired from regions.tsv, or a page dropped from the store, must fail here, not in a remap.
     rows = fotw.load_links(fotw.LINKS, fotw.Store.open(), fotw.load_regions())
     assert all(r["confidence"] in fotw.CONFIDENCES and r["cite"].startswith("web:") for r in rows)
 
@@ -1135,7 +1135,7 @@ def test_a_parent_page_with_no_join_or_two_codes_plans_nothing_nested():
 
 
 def test_the_tier_table_gives_each_second_level_card_its_parent(tmp_path):
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     notes.write_text("code\t#name\nESP\tSpain\nES-AN\tAndalusia\nES-AL\tAlmería\n", encoding="utf-8")
     (tmp_path / "second_level_units.tsv").write_text(
         "code\tcountry\tdataset\tlevel\tunit\tparent\nES-AL\tESP\tgadm\t2\tESP.1.1_1\tES-AN\n", encoding="utf-8")

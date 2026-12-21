@@ -371,13 +371,13 @@ def test_the_committed_table_lists_the_rulings_cards():
 
 
 def test_kilis_panel_frames_on_its_seat_and_only_kilis_row_names_a_point():
-    """MH-KIL's frame_point is its capital's coordinate, as notes.tsv's `capitalCoord` gives it."""
+    """MH-KIL's frame_point is its capital's coordinate, as regions.tsv's `capitalCoord` gives it."""
     import csv
 
     rows = boundaries.load_panel_zoom(boundaries.panel_zoom_path(SimpleNamespace(notes_file=None)))
     pointed = {code for code, row in rows.items() if row.get("frame_point")}
     assert pointed == {"MH-KIL"}
-    with open(datasets.tables("notes.tsv"), encoding="utf-8-sig", newline="") as f:
+    with open(datasets.tables("regions.tsv"), encoding="utf-8-sig", newline="") as f:
         coord = next(r["capitalCoord"] for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
                      if r["code"] == "MH-KIL")
     assert boundaries.parse_frame_point(rows["MH-KIL"]["frame_point"]) == boundaries.parse_frame_point(coord)

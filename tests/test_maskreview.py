@@ -35,7 +35,7 @@ def world(tmp_path: Path):
         [emblem_sha, "media/FI-18-e1.png", "0.1 0.1 0.5 0.1 0.5 0.2 0.1 0.2", "UUSIMAA", "0.95", "detected", "yes", ""]])
     row = [""] * len(HEADER)
     row[0], row[HEADER.index("placeEng")], row[HEADER.index("placeOri")] = "FI-18", "Uusimaa", "Uusimaa"
-    notes = _tsv(tmp_path / "notes.tsv", HEADER, [row])
+    notes = _tsv(tmp_path / "regions.tsv", HEADER, [row])
     return {"tmp": tmp_path, "media": media, "masks": masks, "notes": notes, "emblem_sha": emblem_sha}
 
 
@@ -230,7 +230,7 @@ def _cli_world(world, monkeypatch):
                         lambda cfg, countries: (["FI-18"], {"FI-18": ["Uusimaa"]}, notedata.EMPTY, {"FI": "FIN"}))
     reports = world["tmp"] / "reports"
     reports.mkdir(exist_ok=True)
-    # masks.tsv and mask_review.tsv sit beside notes.tsv, as in assets/notes/
+    # masks.tsv and mask_review.tsv sit beside regions.tsv, as in assets/notes/
     return cli, SimpleNamespace(reports_dir=reports, notes_file=world["notes"], types_file=None,
                                 asset_layers=[world["media"]])
 

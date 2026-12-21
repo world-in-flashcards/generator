@@ -103,7 +103,7 @@ UNDECOMPOSED = str.maketrans({
 #
 # Their vocabulary is inconsistent - (ar) and (ag) both mean Argentina, (us) beside (US).
 # Rewriting it is a naming-policy decision, not a mechanical one: the naming policy (a
-# qualifier names the parent in full) is applied per cell in notes.tsv, not by the import.
+# qualifier names the parent in full) is applied per cell in regions.tsv, not by the import.
 
 HTML_TAG_RE = re.compile(r"<[^>]+>")
 
@@ -380,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
                     default=datasets.path("geosiwk", "Geography stuff i wanna know.apkg"),
                     help="the reference deck: a clone of https://github.com/AlmePond/Geography_Stuff_I_Wanna_Know "
                          "in the datasets folder, data/geosiwk/")
-    ap.add_argument("--notes", type=datasets.resolve, default=datasets.resolve("assets/notes/notes.tsv"))
+    ap.add_argument("--notes", type=datasets.resolve, default=datasets.resolve("assets/notes/regions.tsv"))
     ap.add_argument("--record", type=datasets.resolve, default=datasets.resolve("assets/notes/imported.tsv"))
     ap.add_argument("--reports", type=datasets.resolve, default=Path("reports"),
                     help="directory holding crosscheck.json (today's regions) and the Wikidata pull")

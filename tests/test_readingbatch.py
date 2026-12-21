@@ -90,7 +90,7 @@ def test_whether_a_name_carries_its_type_word():
 
 def _notes(tmp_path: Path) -> Path:
     applied = {"category": f"confirmed 2026-09-26 against wiki:en:1@2, {reading.READ_BY}{reading.AGENT}"}
-    return _tsv(tmp_path / "notes.tsv", HEADER, [
+    return _tsv(tmp_path / "regions.tsv", HEADER, [
         _row("RUS", placeEng="Russia", category="sovereign state", status="sovereign state"),
         _row("RUS.1_1", placeEng="Adygea", category="republic", language="Russian"),
         _row("RUS.2_1", placeEng="Altai Krai", category="krai", language="Russian"),

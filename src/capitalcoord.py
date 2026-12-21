@@ -1,10 +1,10 @@
 """The capital's real coordinate: `capitalCoord`, field 44, and its fill from R1's table.
 
     uv run geo-deck --config config.toml --fill-capital-coord          # dry run
-    uv run geo-deck --config config.toml --fill-capital-coord --apply  # write notes.tsv and imported.tsv
+    uv run geo-deck --config config.toml --fill-capital-coord --apply  # write regions.tsv and imported.tsv
 
-**The coordinate lives in `notes.tsv`** (ruled 2026-10-19 by Jens Nordmark (@nordmarj): "I think the real
-coordinate should be in notes.tsv since its unchanging"): an adjudicated fact like ``currency``, editable,
+**The coordinate lives in `regions.tsv`** (ruled 2026-10-19 by Jens Nordmark (@nordmarj): "I think the real
+coordinate should be in regions.tsv since its unchanging"): an adjudicated fact like ``currency``, editable,
 with its reason in ``#why``. `assets/notes/capital_points.tsv` (src/capitalpick.py) stays R1's working
 table - what each source said, what was dropped and why - and **is no longer the authority**: the dot on
 the map (src/capitaldot.py) reads ``capitalCoord``.
@@ -127,7 +127,7 @@ ODBL_FILE = "capital_points.tsv"
 ODBL_README = "capital_points.README.txt"
 ODBL_COLUMNS = ("code", "city", "lat", "lon", "source", "cite")
 #: A point the table does not give - one a person wrote into the cell - is credited to the cell, its reason in `#why`.
-HAND_SOURCE = "notes.tsv"
+HAND_SOURCE = "regions.tsv"
 ODBL_TEXT = """\
 capital_points.tsv - every capital point the World in Flashcards deck shows, one row per city:
 the card code, the city, its latitude and longitude (WGS 84, decimal degrees), the source the point
@@ -145,7 +145,7 @@ Individual contents are under the licences of their sources:
 - English Wikipedia (source "wikipedia"): the article's coordinates, cited by revision
 - Wikidata (source "wikidata"): the item's coordinate location (P625), CC0, https://www.wikidata.org/
 - An official source (source "official"): the point a government's own page publishes, cited by its stored snapshot
-- "notes.tsv": a point written by hand, its reason in the project's notes
+- "regions.tsv": a point written by hand, its reason in the project's notes
 """
 
 

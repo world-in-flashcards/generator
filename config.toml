@@ -13,7 +13,7 @@ language = ""                  # optional: written into the note's `language` fi
 # Master file of hand-entered note text - capitals, IPA, descriptions, and overrides for
 # any derived field. Sparse: a row only for a code someone has filled in. See
 # src/notedata.py. Absent is fine; the deck is then entirely derived.
-notes_file = "assets/notes/notes.tsv"
+notes_file = "assets/notes/regions.tsv"
 
 [output]
 apkg = "out/World_in_Flashcards.apkg"

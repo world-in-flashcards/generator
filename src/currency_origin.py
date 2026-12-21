@@ -169,7 +169,7 @@ def values_line(attached: Attached, resolver) -> str:
 def deck_currencies(notes_path: Path | None = None) -> dict[str, dict]:
     """``code -> {name, cards}`` for every ISO 4217 code a `currency` cell of the notes table names, the name as the
     first cell (in code order) writes it, with every card naming the code."""
-    cells = {row["code"].strip(): row.get("currency", "") for row in read_tsv(notes_path or datasets.tables("notes.tsv"))
+    cells = {row["code"].strip(): row.get("currency", "") for row in read_tsv(notes_path or datasets.tables("regions.tsv"))
              if row.get("code", "").strip()}
     out: dict[str, dict] = {}
     for card in sorted(cells):

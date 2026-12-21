@@ -99,7 +99,7 @@ def store():
 def test_the_card_is_natural_earths_square_with_no_sovereign(store):
     record = store.record(parse_one(NULL_ISLAND))
     assert record.name_en == "Null Island"
-    assert record.category == "dragons-be-here"        # the dataset's word; notes.tsv holds the ruled one
+    assert record.category == "dragons-be-here"        # the dataset's word; regions.tsv holds the ruled one
     assert record.admin == "" and record.sovereign_code == ""
     assert record.sources == [boundaries.NE_ATTRIBUTION]
     geometry = record.geometry
@@ -146,7 +146,7 @@ def _entered() -> dict:
     import pycountry
 
     alpha2 = {c.alpha_2: c.alpha_3 for c in pycountry.countries}
-    return notedata.load(datasets.resolve("assets/notes/notes.tsv"), alpha2).for_code(NULL_ISLAND)
+    return notedata.load(datasets.resolve("assets/notes/regions.tsv"), alpha2).for_code(NULL_ISLAND)
 
 
 def _record() -> RegionRecord:

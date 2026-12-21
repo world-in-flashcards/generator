@@ -34,7 +34,7 @@ def home(tmp_path, monkeypatch):
     put(data / "wikipedia/en/7.json", json.dumps({"title": "Sweden", "revid": 70, "redirected_from": "Sverige"}))
     put(data / "wikipedia/en/8@80.json", json.dumps({"title": "Norway", "revid": 80}))
     put(data / "boundaries/gadm41_SWE.gpkg", "polygons")
-    put(tables / "notes.tsv", "code\t#why\nSWE\tplaceEng: web:1111111111111111, wiki:en:7@70 ;; note: wiki:en:8@80\n")
+    put(tables / "regions.tsv", "code\t#why\nSWE\tplaceEng: web:1111111111111111, wiki:en:7@70 ;; note: wiki:en:8@80\n")
     return data, tables
 
 
@@ -121,7 +121,7 @@ def test_a_file_of_unknown_origin_or_a_lost_cite_writes_nothing(home, tmp_path):
     data, tables = home
     (data / "boundaries/mystery.gpkg").write_text("x", encoding="utf-8")
     assert fetchlist.update(trace(tmp_path, "data/boundaries/mystery.gpkg"), cold=True, apply=True) == 1
-    (tables / "notes.tsv").write_text("code\t#why\nSWE\tplaceEng: wiki:en:99@1\n", encoding="utf-8")
+    (tables / "regions.tsv").write_text("code\t#why\nSWE\tplaceEng: wiki:en:99@1\n", encoding="utf-8")
     assert fetchlist.update(None, cold=False, apply=True) == 1
     assert not (tables / "mirrors").exists() and not (tables / fetchlist.LIST).exists()
 

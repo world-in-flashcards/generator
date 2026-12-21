@@ -19,7 +19,7 @@ from . import datasets
 
 DEFAULT_SOURCES_FILE = "subdivision_sources.toml"
 DEFAULT_LEVEL0_FILE = level0_mod.DEFAULT_FILE
-DEFAULT_NOTES_FILE = "assets/notes/notes.tsv"
+DEFAULT_NOTES_FILE = "assets/notes/regions.tsv"
 DEFAULT_STATUS_FILE = "assets/notes/status.toml"
 DEFAULT_TYPES_FILE = "assets/notes/types.tsv"
 DEFAULT_ASSETS_DIR = "assets/media"

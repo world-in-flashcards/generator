@@ -28,7 +28,7 @@ puts every capital on the region's own dot. A city outside both frames has no do
 whose cities is placed has an empty field - its cards render exactly as before. A split capital
 (``Gwangju / Muan / Suncheon``) has one dot per city, in the order ``capitalEng`` names them.
 
-**The point is the card's ``capitalCoord``** (field 44, `notes.tsv`, src/capitalcoord.py: the real
+**The point is the card's ``capitalCoord``** (field 44, `regions.tsv`, src/capitalcoord.py: the real
 coordinate is an adjudicated fact, ruled 2026-10-19 by Jens Nordmark (@nordmarj)), one point per city in
 ``capitalEng``'s order; a cell whose points do not pair one to one with the cities gives no dot
 (`MISMATCH`). `capital_points.tsv`, R1's working table, is read only to name the source and cite of a
@@ -60,7 +60,7 @@ stamp re-renders the map, and the map's fresh canvases replace the stale ones; a
 another key is never reused. A file of its own rather than a column of ``index.json``, so a run of this
 command cannot race a build over the index.
 
-The real coordinate's authoritative store is ``capitalCoord`` in `notes.tsv`; the manifest carries each dot with
+The real coordinate's authoritative store is ``capitalCoord`` in `regions.tsv`; the manifest carries each dot with
 its point, source, cite, panel, fractions and the map's render key, and ``reports/capital_dots.tsv``
 lists every card's dots and every point that falls outside every panel.
 """
@@ -90,8 +90,8 @@ PANELS = ("detail", "main")
 OUTSIDE = "outside"           # the point lies outside the main map's and the detail panel's frames
 NO_CANVAS = "no-canvas"       # the map's canvases are not known under its current key (a stale map)
 MISMATCH = "mismatch"         # capitalCoord's points do not pair one to one with capitalEng's cities
-# A coordinate's source where R1's table does not give the same point: the person's own, in notes.tsv.
-NOTES_SOURCE = "notes.tsv"
+# A coordinate's source where R1's table does not give the same point: the person's own, in regions.tsv.
+NOTES_SOURCE = "regions.tsv"
 
 PERCENT_DECIMALS = 2
 COORD_DECIMALS = 6
@@ -202,7 +202,7 @@ def load_evidence(notes_file: Path) -> dict[str, dict[str, dict[str, str]]]:
 
 def _provenance(city: str, lat: float, lon: float, evidence: dict[str, dict[str, str]]) -> tuple[str, str]:
     """The source and cite R1's table gives a coordinate, where its point is the cell's to the written
-    precision; else the cell's own: a person wrote another point into `notes.tsv`."""
+    precision; else the cell's own: a person wrote another point into `regions.tsv`."""
     from .capitalcoord import format_point
 
     row = evidence.get(city)

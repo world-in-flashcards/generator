@@ -582,7 +582,7 @@ def load_types(path: Path | None) -> dict[str, TypeTerm]:
     Hand-maintained, and the only place the wording lives. Deriving a qualifier means
     computing *whether* one is needed - which names collide - and then reading *what to
     say* from here. The first is mechanical and belongs in code; the second is a naming
-    decision and belongs in data, exactly as ``notes.tsv`` holds the names themselves.
+    decision and belongs in data, exactly as ``regions.tsv`` holds the names themselves.
 
     A row whose ``english`` differs from its ``category`` is a claim that GADM's term is
     not the established one. Sixteen do, covering 58 units: Saint Lucia's *quarters* are

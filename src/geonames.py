@@ -3,7 +3,7 @@
     uv run python -m src.geonames --build             # data/geonames/joined.jsonl and codes.tsv (~5 min)
     uv run python -m src.geonames --status            # how many cards and capitals join, and why the rest do not
     uv run python -m src.geonames --show CODE|QID     # one card's or one item's GeoNames record, cited
-    uv run python -m src.geonames --compare           # names against notes.tsv, points against capitals.json
+    uv run python -m src.geonames --compare           # names against regions.tsv, points against capitals.json
 
 What it is for
 --------------
@@ -30,7 +30,7 @@ has tied to a Wikidata item. That row, and nothing else, joins a geonameid to an
 ever matched**. Our items are the ones the rest of the project already uses, never a second mapping:
 
 * a card's **region items** are ``reports/wikidata.json``'s ``records[].item`` for its code, as
-  :mod:`src.pronunciation` and :mod:`src.wikipedia` take them; the cards are ``notes.tsv``'s codes;
+  :mod:`src.pronunciation` and :mod:`src.wikipedia` take them; the cards are ``regions.tsv``'s codes;
 * a card's **capital items** are the ``P36`` links :mod:`src.pronunciation` stored in
   ``data/wikidata/pronunciation/items.jsonl``, kept where the link runs through one of the card's
   current region items, each with its rank, dates and whether it is current.
@@ -87,7 +87,7 @@ CODES_FILE = "codes.tsv"
 META_FILE = "joined_meta.json"
 COMPARE_FILE = "compare.json"
 
-NOTES_FILE = datasets.resolve("assets/notes/notes.tsv")
+NOTES_FILE = datasets.resolve("assets/notes/regions.tsv")
 WIKIDATA_REPORT = Path("reports/wikidata.json")
 PRONUNCIATION_ITEMS = datasets.path("wikidata/pronunciation/items.jsonl")
 CAPITALS_REPORT = Path("reports/capitals.json")
@@ -126,7 +126,7 @@ NO_FEATURE = "no-feature"                    # a wkdt geonameid with no row in a
 
 # a card's reasons, for --status
 NO_ITEM = "no-item"                          # reports/wikidata.json has no item for the code
-DASH = "dash"                                # notes.tsv says the card has no capital (`-`)
+DASH = "dash"                                # regions.tsv says the card has no capital (`-`)
 NOT_IN_STORE = "not-in-pronunciation-store"  # the code postdates the pronunciation store's pull
 NO_P36 = "no-current-p36"                    # the store has the code, but no current capital for its item
 JOINED = "joined"                            # at least one geonameid through a wkdt row
@@ -145,7 +145,7 @@ FOLLOWUP_CAPITAL = re.compile(r"sitelink of (Q\d+): capital \(P36\)")
 
 PLACE_CLASS = "P"                            # GeoNames' populated places: city, town, village
 LANGUAGE_FILE = "iso-languagecodes.txt"
-# notes.tsv language names neither pycountry, src.pronunciation nor GeoNames' table resolves (folded)
+# regions.tsv language names neither pycountry, src.pronunciation nor GeoNames' table resolves (folded)
 LANGUAGE_ALIASES = {
     "greek": {"el"}, "pashto": {"ps"}, "sinhalese": {"si"}, "haitian creole": {"ht"}, "uyghur": {"ug"},
     "mandarin chinese": {"zh"}, "taiwanese mandarin": {"zh"}, "standard moroccan amazigh": {"zgh", "ber"},
@@ -160,7 +160,7 @@ LANGUAGE_ALIASES = {
     "abkhaz": {"ab", "abk"}, "kokborok": {"trp"},
     # Dhivehi's English Wikipedia title (ruled 2026-11-22 by Jens Nordmark (@nordmarj)), as GeoNames' table gave Dhivehi.
     "maldivian": {"dv", "div"},
-    "boro": {"brx"},  # Boro (India), as notes.tsv names Bodo since 2026-11-22
+    "boro": {"brx"},  # Boro (India), as regions.tsv names Bodo since 2026-11-22
 }
 
 CODES_COLUMNS = ("code", "region_items", "region_geonameids", "region", "capital_items",
@@ -213,7 +213,7 @@ def qid_number(item: str) -> int:
 
 
 def card_codes(notes: Path = NOTES_FILE) -> list[str]:
-    """Every code of the deck, both levels: notes.tsv's code column (defunct units have left it)."""
+    """Every code of the deck, both levels: regions.tsv's code column (defunct units have left it)."""
     from . import notedata
 
     _, rows = notedata.read_table(Path(notes))
@@ -543,7 +543,7 @@ def code_rows(cards: list[str], regions: dict[str, tuple[str, ...]], capitals: d
 
 
 def capital_dashes(notes: Path = NOTES_FILE) -> set[str]:
-    """The cards whose capitalEng is `-` in notes.tsv: no capital, by ruling."""
+    """The cards whose capitalEng is `-` in regions.tsv: no capital, by ruling."""
     return {code for code, cells in note_cells(notes).items() if cells.get("capitalEng") == "-"}
 
 
@@ -826,7 +826,7 @@ def _language_table(dest: str) -> dict[str, frozenset[str]]:
 
 
 def language_codes(name: str, dest: Path = DEST) -> set[str]:
-    """The ISO 639 codes GeoNames may tag a name in the language ``notes.tsv`` calls ``name`` with:
+    """The ISO 639 codes GeoNames may tag a name in the language ``regions.tsv`` calls ``name`` with:
     :func:`src.pronunciation.codes_for_language_name`, GeoNames' own table, and :data:`LANGUAGE_ALIASES`."""
     from .pronunciation import codes_for_language_name
     from .text import fold_letters
@@ -917,7 +917,7 @@ def show(key: str, dest: Path = DEST) -> str:
         region, capital = items_for(key, dest)
         targets = [("region", i) for i in region] + [("capital", i) for i in capital]
     else:
-        return f"{key}: not a card code of notes.tsv nor a Q id"
+        return f"{key}: not a card code of regions.tsv nor a Q id"
     for role, item in targets:
         record = items.get(item)
         if record is None:
@@ -959,7 +959,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--status", action="store_true", help="coverage counts of the extract")
     mode.add_argument("--show", metavar="CODE|QID", help="one card's or item's GeoNames record, cited")
     mode.add_argument("--compare", action="store_true",
-                      help="names against notes.tsv, points against capitals.json; writes data/geonames/compare.json")
+                      help="names against regions.tsv, points against capitals.json; writes data/geonames/compare.json")
     ap.add_argument("--dest", type=datasets.resolve, default=DEST)
     args = ap.parse_args(argv)
     if args.build:

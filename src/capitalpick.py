@@ -12,7 +12,7 @@ What it is for
 
 R1's working table: what each source says of a capital's point and which one the rule takes. **Since
 2026-10-19 it is not the authority** (ruled by Jens Nordmark (@nordmarj): "I think the real coordinate
-should be in notes.tsv since its unchanging"): the decided coordinate is ``capitalCoord`` in `notes.tsv`,
+should be in regions.tsv since its unchanging"): the decided coordinate is ``capitalCoord`` in `regions.tsv`,
 which ``geo-deck --fill-capital-coord`` (src/capitalcoord.py) fills from this table's ``point`` rows, and
 the capital's dot on the capital cards' map (src/capitaldot.py) reads that cell, never this table - the dot
 only names this table's source and cite where its point is the cell's. Five sources place a capital, and none is an
@@ -71,7 +71,7 @@ The table
   was dropped and why, and the rule; it is impersonal, because the rows apply a ruling.
 - **A row a person edited is never overwritten**: one whose ``#why`` names a person, as ``Jens Nordmark
   (@nordmarj)`` (:data:`PERSON`, as ``reading.PERSON``). A machine row for a city the card no longer has
-  is dropped, a person's kept and reported. **A question is answered in `notes.tsv`** (since 2026-10-19): the
+  is dropped, a person's kept and reported. **A question is answered in `regions.tsv`** (since 2026-10-19): the
   card's ``capitalCoord`` cell written by a person, with a ``#why`` saying who decided and why - the fill
   never overwrites it. Editing a row here still works, and is kept, but reaches a card only through a fill
   into an empty ``capitalCoord`` cell.
@@ -149,7 +149,7 @@ FIELD = "capitalPoint"           # the cell a question is raised on: not capital
 # A cell names a person as `Jens Nordmark (@nordmarj)`; the same pattern as `reading.PERSON`.
 PERSON = re.compile(r"\(@[A-Za-z0-9-]+\)")
 
-NOTES_FILE = datasets.resolve("assets/notes/notes.tsv")
+NOTES_FILE = datasets.resolve("assets/notes/regions.tsv")
 CAPITALS_REPORT = Path("reports/capitals.json")
 NE_VERSION_FILE = datasets.path("boundaries/ne_10m_populated_places/ne_10m_populated_places.VERSION.txt")
 
@@ -679,7 +679,7 @@ def questions_of(picks: list[Pick], table: dict | None = None, today: str = "", 
                          f"{(c.names[0] if c.names else '')!r} {_where(c)} {c.cite}").replace("|", "/")
                 if label not in candidates:
                     candidates.append(label)
-        note = ("rule R1 of 2026-10-19; answer it in notes.tsv: the card's capitalCoord cell "
+        note = ("rule R1 of 2026-10-19; answer it in regions.tsv: the card's capitalCoord cell "
                 "(lat, lon to 6 decimals, in capitalEng's order) and a #why naming who decided")
         out.append(Question(code=code, field=field, question="Capital point: " + " ; ".join(texts),
                             candidates=tuple(candidates), source=SOURCE_NAME, opened=today, note=note))

@@ -244,7 +244,7 @@ def test_the_unmasked_twin_is_a_media_reference_like_any_other():
 # --- the level, composed into every picture's caption ---------------------------------
 # A flag or emblem question must have one answer (ruled 2026-09-26 by Jens Nordmark
 # (@nordmarj)): every picture states its level, so a look-alike at another level never needs
-# naming. Composed from the code at build time, never stored in notes.tsv.
+# naming. Composed from the code at build time, never stored in regions.tsv.
 
 
 def test_a_subdivision_picture_states_its_level():

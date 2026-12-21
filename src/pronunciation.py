@@ -4,11 +4,11 @@ The note fields ``placeIPA`` and ``capitalIPA`` transcribe the card's **native**
 are filled, all imported from geosiwk with no source; the rest are to be filled - and the imported
 ones checked - by a reading of every row that cites what it read. This module downloads the
 evidence for that reading **once**, tidily, and writes nothing into ``assets/``: a value chosen from
-it is written into ``notes.tsv`` by whoever reads it, with the statement it came from in ``#why``.
+it is written into ``regions.tsv`` by whoever reads it, with the statement it came from in ``#why``.
 
     uv run python -m src.pronunciation --pull      # mirror into data/wikidata/pronunciation/
     uv run python -m src.pronunciation --add CODE [CODE ...]   # pull only these codes, merged into the mirror
-    uv run python -m src.pronunciation --status    # what the mirror holds, against notes.tsv
+    uv run python -m src.pronunciation --status    # what the mirror holds, against regions.tsv
     uv run python -m src.pronunciation --pull --planned [TABLE] [--only ISO3 ...]   # planned units, a store apart
     uv run python -m src.pronunciation --adopt CODE [CODE ...]   # a new card takes its planned unit's records
 
@@ -40,7 +40,7 @@ P1448     official name, with its language tag
 P37       official language(s), resolved like P407 - they decide which labels are kept
 labels    English, ``mul``, and every label in one of the item's native languages: its P1705
           tags, its P37 languages, its IPA's languages, the languages the ``language`` column of
-          ``notes.tsv`` names for its codes, and for a capital its regions' (not P1448's tags -
+          ``regions.tsv`` names for its codes, and for a capital its regions' (not P1448's tags -
           France's official name is recorded in Swedish - nor the lexemes', which carry lemmas)
 lexemes   every lexeme with a sense whose ``P5137`` (item for this sense) is the item, and every
           lexeme the item names in ``P6254`` (subject lexeme); each with its lemmas, language
@@ -113,7 +113,7 @@ ADDED_DIR = "added"      # the requests and result of the last `--add`, beside t
 PLANNED_DEST = datasets.path("wikidata/pronunciation_planned")
 PULLS_DIR = "pulls"      # in the planned store: one nation's requests and result, by its ISO3
 WIKIDATA_REPORT = Path("reports/wikidata.json")
-NOTES_FILE = datasets.resolve("assets/notes/notes.tsv")
+NOTES_FILE = datasets.resolve("assets/notes/regions.tsv")
 API = "https://www.wikidata.org/w/api.php"
 
 BATCH = 150            # values per SPARQL query
@@ -139,7 +139,7 @@ INDEX_COLUMNS = ("code", "region_item", "capital_items", "region_ipa_count", "ca
                  "region_audio_count", "capital_audio_count", "region_lexeme_ipa_count",
                  "capital_lexeme_ipa_count", "languages", "flags")
 
-# Language names in notes.tsv's `language` column that name no single ISO 639 language, and the codes
+# Language names in regions.tsv's `language` column that name no single ISO 639 language, and the codes
 # an IPA statement or label for that name may carry. Used to keep labels and for --status's measurement.
 LANGUAGE_ALIASES = {
     "serbo-croatian": {"sh", "hbs", "sr", "srp", "hr", "hrv", "bs", "bos"},
@@ -158,7 +158,7 @@ LANGUAGE_ALIASES = {
     "kirundi": {"rn", "run"},
     "greenlandic": {"kl", "kal"},
     "guernesiais": {"nrf"},
-    # The English Wikipedia article titles that replaced a name in notes.tsv (ruled 2026-11-22 by Jens Nordmark
+    # The English Wikipedia article titles that replaced a name in regions.tsv (ruled 2026-11-22 by Jens Nordmark
     # (@nordmarj)), given the codes pycountry gave the old name; folded, so `northern sami` is `Northern Sámi`.
     "northern sami": {"se", "sme"}, "lule sami": {"smj"}, "southern sami": {"sma"}, "chewa": {"ny", "nya"},
     "northern sotho": {"nso"}, "inupiaq": {"ik", "ipk"}, "kalmyk oirat": {"xal"}, "sikkimese bhutia": {"sip"},
@@ -604,7 +604,7 @@ def _fold(text: str) -> str:
 
 
 def codes_for_language_name(name: str) -> set[str]:
-    """The ISO 639 codes a language name in notes.tsv may be tagged with in Wikidata."""
+    """The ISO 639 codes a language name in regions.tsv may be tagged with in Wikidata."""
     folded = _fold(name)
     codes = set(LANGUAGE_ALIASES.get(folded, ()))
     try:
@@ -793,7 +793,7 @@ def live_codes(config: Path = Path("config.toml")) -> list[str]:
 
 
 def note_languages(notes: Path = NOTES_FILE) -> dict[str, set[str]]:
-    """``code -> the ISO 639 codes of the languages its notes.tsv row names`` - read, never written."""
+    """``code -> the ISO 639 codes of the languages its regions.tsv row names`` - read, never written."""
     from . import notedata
 
     if not Path(notes).exists():
@@ -1217,7 +1217,7 @@ def status(dest: Path = DEST, notes: Path = NOTES_FILE) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="pronunciation", description=__doc__.split("\n")[0])
     ap.add_argument("--pull", action="store_true", help=f"fetch every live region's items into {DEST}")
-    ap.add_argument("--status", action="store_true", help="count what the mirror holds, against notes.tsv")
+    ap.add_argument("--status", action="store_true", help="count what the mirror holds, against regions.tsv")
     ap.add_argument("--codes", type=datasets.resolve, help="a file of region codes, one per line, instead of deriving them")
     ap.add_argument("--only", nargs="*", default=None, help="pull just these codes (a trial); --dest advised")
     ap.add_argument("--add", nargs="+", metavar="CODE", help="pull just these codes and merge them into the store")

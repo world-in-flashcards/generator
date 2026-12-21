@@ -67,7 +67,7 @@ from pathlib import Path
 from . import audio, safewrite
 from . import datasets
 
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 ENTITIES = datasets.resolve("assets/notes/entities.tsv")
 NATIVE_TABLE = audio.TABLE
 TYPES = datasets.resolve("assets/notes/types.tsv")
@@ -260,7 +260,7 @@ def lookup(word: str, exact: dict[str, list[Key]], folded: dict[str, list[Key]])
 
 
 def load_cards(notes: Path = NOTES, entities: Path = ENTITIES) -> dict[str, dict[str, str]]:
-    """code -> its `placeEng` and `capitalEng`, for every live card in `notes.tsv`."""
+    """code -> its `placeEng` and `capitalEng`, for every live card in `regions.tsv`."""
     rows = audio._read_tsv(Path(notes))
     live = None
     if Path(entities).exists():

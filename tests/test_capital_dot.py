@@ -2,7 +2,7 @@
 
 Requested 2026-10-19 by Jens Nordmark (@nordmarj): the dot is drawn inside Anki over the map already
 rendered, so the coordinate must be mapped to the map's pixels by the render's own framing - and the real
-coordinate lives in notes.tsv, "since its unchanging".
+coordinate lives in regions.tsv, "since its unchanging".
 """
 
 import csv
@@ -25,7 +25,7 @@ from src.notes import FIELD_NAMES, build_note, guid_for
 from wif_map.render import DEFAULT_SPEC, card_layout, image_fraction
 from src import datasets
 
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 
 
 # --- the schema ------------------------------------------------------------------------------------
@@ -47,7 +47,7 @@ def test_the_coordinate_is_editable_and_the_dot_generated():
 
 
 def test_a_typed_dot_is_refused_and_a_typed_coordinate_read(tmp_path):
-    path = tmp_path / "notes.tsv"
+    path = tmp_path / "regions.tsv"
     path.write_text("code\tcapitalDot\nSWE\tx\n", encoding="utf-8")
     with pytest.raises(notedata.NoteDataError) as refused:
         notedata.load(path)

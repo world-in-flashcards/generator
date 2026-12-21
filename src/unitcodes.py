@@ -19,7 +19,7 @@ field                 kind       what
 ====================  =========  ==========================================================
 
 **The four ISO fields are the code, or a lookup from it**, so they are derived when the deck is
-built, like `admin`, and the master file may not set them: a copy of the code in `notes.tsv`
+built, like `admin`, and the master file may not set them: a copy of the code in `regions.tsv`
 could drift from the code, the same reason a caption's level is composed at build time.
 Each is empty where no code exists - the 16 non-ISO country cards (Kosovo, Northern Cyprus,
 Somaliland ...) and a subdivision with no register code of its own and no agreed key. A reader

@@ -75,7 +75,7 @@ def test_the_config_draws_each_country_as_ruled():
 
 
 def test_cuando_cubango_is_defunct_and_drawn_by_gadm():
-    assert defunct.drawn_by(datasets.resolve("assets/notes/notes.tsv"))["AGO.5_1"] == "gadm"
+    assert defunct.drawn_by(datasets.resolve("assets/notes/regions.tsv"))["AGO.5_1"] == "gadm"
     row = defunct.load(datasets.resolve("assets/notes/defunct.tsv"))["AGO.5_1"]
     assert "AO-CDO" in row["defunct_successors"] and "AO-CGO" in row["defunct_successors"]
 

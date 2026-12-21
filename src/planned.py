@@ -172,10 +172,10 @@ def ordered(units: Iterable[Unit]) -> list[Unit]:
 
 
 def card_codes(notes_dir: Path | None = None) -> set[str]:
-    """Every code that is a card's: the rows of `notes.tsv` and of `second_level_units.tsv`."""
+    """Every code that is a card's: the rows of `regions.tsv` and of `second_level_units.tsv`."""
     root = Path(notes_dir if notes_dir is not None else datasets.tables())
     codes: set[str] = set()
-    for name in ("notes.tsv", "second_level_units.tsv"):
+    for name in ("regions.tsv", "second_level_units.tsv"):
         path = root / name
         if not path.exists():
             continue
@@ -609,7 +609,7 @@ def editions(units: Sequence[Unit], notes_file: Path | None = None, report_dir: 
     (`wikipedia.native_plan`, a planned unit having no row of its own)."""
     from . import wikidata, wikipedia
 
-    languages = wikipedia.row_languages(Path(notes_file) if notes_file else datasets.resolve("assets/notes/notes.tsv"))
+    languages = wikipedia.row_languages(Path(notes_file) if notes_file else datasets.resolve("assets/notes/regions.tsv"))
     records = {r.code: r for r in wikidata.load_report(report_dir)}
     out = {}
     for u in units:

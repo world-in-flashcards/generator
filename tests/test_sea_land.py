@@ -72,7 +72,7 @@ def test_a_large_country_is_decided_by_the_land_test_alone():
 
 
 def test_only_the_cards_the_guard_turns_off_carry_it_in_their_key(tmp_path):
-    cfg = SimpleNamespace(notes_file=tmp_path / "notes.tsv", eez_path="x", eez_mode="always",
+    cfg = SimpleNamespace(notes_file=tmp_path / "regions.tsv", eez_path="x", eez_mode="always",
                           eez_max_land_km2=10_000.0)
     off, on = Store(6_000.0, GAZA_SEA), Store(811.0, WIDE_SEA)
     part = ("sea_land", {"algorithm": workers.SEA_LAND_ALGORITHM_VERSION})

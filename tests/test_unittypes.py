@@ -61,7 +61,7 @@ def test_the_retired_table_is_not_read_by_the_build():
 def test_the_research_archive_is_frozen():
     """`unit_types.tsv` holds the type research that 3,794 `#why` cells cite by path.
 
-    An edit here reaches no card - the category cell in `notes.tsv` is where a correction goes, and
+    An edit here reaches no card - the category cell in `regions.tsv` is where a correction goes, and
     `geo-deck --fill-status --rederive` then recomposes the status from it. So a change to this file
     is almost certainly a correction in the wrong place, and this fails rather than let it vanish.
     Hashed with the BOM and line endings normalised, so a checkout's line endings cannot trip it.
@@ -73,4 +73,4 @@ def test_the_research_archive_is_frozen():
     assert hashlib.sha256(text.encode("utf-8")).hexdigest() == (
         "fa9e3942a2a45b1acbde2052393a122aa310bbd6747b14b2fb6906def8d482f9"), (
         "assets/notes/unit_types.tsv is a retired archive and changes nothing on a card: correct the "
-        "unit's `category` cell in assets/notes/notes.tsv, then run `geo-deck --fill-status --rederive`")
+        "unit's `category` cell in assets/notes/regions.tsv, then run `geo-deck --fill-status --rederive`")

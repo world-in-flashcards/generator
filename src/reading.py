@@ -141,7 +141,7 @@ What is checked, before anything is written
 code validation keeps. A fabricated quote in one row is a reason to distrust the batch, not to
 apply the other 49.
 
-- the code has a row in `notes.tsv`, and the field is one the master file may set;
+- the code has a row in `regions.tsv`, and the field is one the master file may set;
 - every cited page is in the mirror **at the cited revision** - a cite of another revision is a
   reader quoting a page nobody can fetch back;
 - the quote appears in a cited page, whitespace aside, as raw wikitext or as the cleaned prose a

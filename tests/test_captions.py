@@ -96,7 +96,7 @@ def test_every_reference_in_a_caption_parses_and_names_a_card_of_the_table():
             except ValueError as exc:
                 bad.append(f"{row['code']} {field}: {exc}")
                 continue
-            bad += [f"{row['code']} {field}: names {code}, no row of notes.tsv" for code in sorted(named - codes)]
+            bad += [f"{row['code']} {field}: names {code}, no row of regions.tsv" for code in sorted(named - codes)]
     assert not bad, "\n".join(bad)
 
 

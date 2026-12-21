@@ -61,7 +61,7 @@ SEPARATOR = "|"
 
 # What a person may write in `verdict`. Anything else is reported when the file is read.
 OPEN = ""
-RESOLVED = "resolved"        # decided, and the value is in notes.tsv
+RESOLVED = "resolved"        # decided, and the value is in regions.tsv
 NOT_A_PROBLEM = "not-a-problem"   # the sources differ and ours is right as it stands
 NO_ANSWER = "no-answer"      # looked, and there is nothing to put here; the `-` sentinel
 DEFERRED = "deferred"        # a real question, not now

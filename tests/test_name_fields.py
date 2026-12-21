@@ -1,6 +1,6 @@
 """Guards on the shape of the name fields in the real master file.
 
-These read `assets/notes/notes.tsv` itself rather than a fixture. That is deliberate: the
+These read `assets/notes/regions.tsv` itself rather than a fixture. That is deliberate: the
 defects they catch are *data* defects, and a fixture cannot regress. The file is committed
 and irreplaceable, so a test that reads it costs nothing and is the only thing standing
 between a hand edit and a silent flip.

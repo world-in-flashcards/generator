@@ -1374,9 +1374,9 @@ def severity(r, th: dict):
 
 
 def card_names() -> dict[str, str]:
-    """Each country card's name from notes.tsv, for the Markdown only. The file is read twice, as
+    """Each country card's name from regions.tsv, for the Markdown only. The file is read twice, as
     the report was first made: column 1 for every country row first, then `placeEng` where filled."""
-    path = datasets.tables() / "notes.tsv"
+    path = datasets.tables() / "regions.tsv"
     names: dict[str, str] = {}
     if not path.exists():
         return names

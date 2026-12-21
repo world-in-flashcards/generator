@@ -6,7 +6,7 @@ from src import notedata
 from src.notedata import EDITABLE_FIELDS, GENERATED_FIELDS, NoteDataError
 
 
-def write(tmp_path, text, name="notes.tsv", bom=True):
+def write(tmp_path, text, name="regions.tsv", bom=True):
     path = tmp_path / name
     with io.open(path, "w", encoding="utf-8-sig" if bom else "utf-8", newline="") as fh:
         fh.write(text)
@@ -209,7 +209,7 @@ def test_seeding_again_never_touches_curated_rows(tmp_path):
     # The import already refuses to overwrite a filled cell, so re-importing is safe.
     # Rewriting the file from scratch here would be the one operation that could destroy
     # hand-typed work, so seeding only adds rows.
-    p = tmp_path / "notes.tsv"
+    p = tmp_path / "regions.tsv"
     notedata.write_seed(p, [("FIN", "Finland"), ("NOR", "Norway")])
     header, rows = notedata.read_table(p)
     cap = header.index("capitalEng")
@@ -235,7 +235,7 @@ def test_seeding_again_never_touches_curated_rows(tmp_path):
 def test_a_code_that_leaves_the_coverage_set_keeps_its_row(tmp_path):
     # Somebody may have curated it. Dropping the row silently is the loss this guards
     # against; a stale row costs one line.
-    p = tmp_path / "notes.tsv"
+    p = tmp_path / "regions.tsv"
     notedata.write_seed(p, [("FIN", "Finland"), ("AZE", "Azerbaijan")])
     kept, added = notedata.write_seed(p, [("FIN", "Finland")])
     assert (kept, added) == (2, 0)
@@ -246,7 +246,7 @@ def test_a_code_that_leaves_the_coverage_set_keeps_its_row(tmp_path):
 def test_a_new_editable_field_gains_a_column_on_the_next_seed(tmp_path):
     # `status` arrived after the file existed. Appending the column is the only way a new
     # field ever gets one, since re-seeding otherwise copies the old header through.
-    p = tmp_path / "notes.tsv"
+    p = tmp_path / "regions.tsv"
     notedata.write_seed(p, [("FIN", "Finland")])
     header, rows = notedata.read_table(p)
     # Simulate the file predating a field by dropping its column and one row's cell.
@@ -267,7 +267,7 @@ def test_a_new_editable_field_gains_a_column_on_the_next_seed(tmp_path):
 def test_adding_a_column_never_moves_an_existing_value(tmp_path):
     # Appended, never inserted: a hand-typed cell must not change column. The file predates a field in the
     # middle of the schema (`capitalOri`), with values typed on both sides of where it would sit.
-    p = tmp_path / "notes.tsv"
+    p = tmp_path / "regions.tsv"
     notedata.write_seed(p, [("FIN", "Finland")])
     header, _ = notedata.read_table(p)
     old_header = [c for c in header if c != "capitalOri"]
@@ -332,12 +332,12 @@ def test_a_quote_typed_into_the_file_raw_is_misread_or_rewritten():
 
 
 def test_the_master_file_round_trips_byte_for_byte(tmp_path):
-    """Reading the whole committed `notes.tsv` and writing it back changes no byte: every cell is in the form the
+    """Reading the whole committed `regions.tsv` and writing it back changes no byte: every cell is in the form the
     csv writer gives it. A cell that is not was typed into the file's text; a fill then rewrites it - and where the
     cell was quoted, misreads it first (BQ-BO, BQ-SA and BQ-SE, found 2026-12-08)."""
     from src import datasets
 
-    data = datasets.resolve("assets/notes/notes.tsv").read_bytes()
+    data = datasets.resolve("assets/notes/regions.tsv").read_bytes()
     assert data.startswith(b"\xef\xbb\xbf")
     data = data.replace(b"\r\n", b"\n")  # a checkout may hold the table with either line ending
     raw = data.decode("utf-8-sig")
@@ -346,7 +346,7 @@ def test_the_master_file_round_trips_byte_for_byte(tmp_path):
     assert changed == [], f"rows not in the csv writer's form: {changed[:10]}"
     assert back == raw
     # and through the file's own write path: a seed with nothing to add leaves the bytes as they are
-    copy = tmp_path / "notes.tsv"
+    copy = tmp_path / "regions.tsv"
     copy.write_bytes(data)
     kept, added = notedata.write_seed(copy, [])
     assert added == 0 and copy.read_bytes() == data

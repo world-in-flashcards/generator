@@ -38,7 +38,7 @@ def test_prose_may_contain_a_colon_a_semicolon_and_a_url():
 
 
 def test_a_url_is_pulled_back_out_without_its_trailing_punctuation():
-    # A bracket pair is part of the URL (36 notes.tsv URLs end in one, `..._(Bahamas)`); a bracket
+    # A bracket pair is part of the URL (36 regions.tsv URLs end in one, `..._(Bahamas)`); a bracket
     # or full stop the prose put round it is not.
     assert attribution.sources("see https://example.org/a_(b) and https://example.org/c.") == [
         "https://example.org/a_(b)", "https://example.org/c"]
@@ -128,7 +128,7 @@ def test_an_import_adds_its_reason_without_erasing_one_already_there(tmp_path):
     from src.config import RunConfig
 
     typed = "placeEng: corrected by hand 2026-09-08; the dataset is stale"
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     notes.write_text(f"code\tplaceEng\tcapitalEng\tcapitalCoord\t#why\n"
                      f"FIN\tFinland\tHelsinki\t\t{typed}\n", encoding="utf-8-sig")
     capitalpick.table_path(notes).write_text(

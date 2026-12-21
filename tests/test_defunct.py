@@ -39,7 +39,7 @@ def test_the_committed_table_reads_and_none_of_its_units_is_still_in_the_master_
 
     # Libya's shabiyat, its first rows, moved back the same day; North Korea's two came on
     # 2026-10-03 with the country's switch to Overture.
-    notes = datasets.tables("notes.tsv")
+    notes = datasets.tables("regions.tsv")
     gone = defunct.codes(notes)
     assert {"PRK.14_1", "PRK.8_1"} <= gone
     _, rows = read_table(notes)
@@ -71,8 +71,8 @@ def test_a_row_without_a_known_drawing_dataset_is_refused(tmp_path, drawn_by):
 def test_drawn_by_reads_the_dataset_beside_the_notes_file(tmp_path):
     (tmp_path / defunct.FILE).write_text(
         "\t".join(defunct.LEAD) + "\nPRK.14_1\tnever operated\tKP-03\t\truled\tgadm\n", encoding="utf-8")
-    assert defunct.drawn_by(tmp_path / "notes.tsv") == {"PRK.14_1": "gadm"}
-    assert defunct.drawn_by(tmp_path / "elsewhere" / "notes.tsv") == {}
+    assert defunct.drawn_by(tmp_path / "regions.tsv") == {"PRK.14_1": "gadm"}
+    assert defunct.drawn_by(tmp_path / "elsewhere" / "regions.tsv") == {}
 
 
 def _store(tmp_path):
@@ -198,6 +198,6 @@ def test_level_one_expands_a_country_with_its_defunct_units(tmp_path):
 def test_a_defunct_units_media_has_folders_of_its_own():
     """Ruled 2026-10-03: stored apart, so a later unit given the same code cannot collide with it."""
     assert defunct.build_dir(Path("build/media")) == Path("build/defunct")
-    assert defunct.media_dir(datasets.resolve("assets/notes/notes.tsv")) == datasets.REPO / "assets/defunct/media"
+    assert defunct.media_dir(datasets.resolve("assets/notes/regions.tsv")) == datasets.REPO / "assets/defunct/media"
     source = (ROOT / "src" / "cli.py").read_text(encoding="utf-8")
     assert "defunct_cache if code.value in gone else cache" in source

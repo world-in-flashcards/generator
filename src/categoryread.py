@@ -50,7 +50,7 @@ from pathlib import Path
 from src import attribution, mirror, notedata
 from . import datasets
 
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 OUT = Path("reports/categoryread")
 KEYFILE = Path("openrouter.key")
 URL = "https://openrouter.ai/api/v1/chat/completions"

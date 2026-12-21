@@ -301,7 +301,7 @@ def test_a_pick_is_not_written_while_a_capital_card_is_missing_from_the_capitals
 def _narrow_fixture(tmp_path, monkeypatch):
     """A table of three cards (A's two cities in its capital's order, not the alphabet's) and a gather in which
     every card's sources moved: a narrowed pick must move only the cards it names."""
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     path = cp.table_path(notes)
     before = {("A", "Muan"): _row("A", "Muan"), ("A", "Gwangju"): _row("A", "Gwangju"),
               ("B", "Two"): _row("B", "Two"), ("C", "Three"): _row("C", "Three")}

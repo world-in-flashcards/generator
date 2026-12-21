@@ -472,7 +472,7 @@ def carved_levels(iso3: str) -> set[int]:
 def carve_gadm(adm1: gpd.GeoDataFrame, adm2: gpd.GeoDataFrame, iso3: str,
                adm3: gpd.GeoDataFrame | None = None) -> gpd.GeoDataFrame:
     """``adm1`` (indexed by GID_1) with every `GADM_CARVED` unit of ``iso3`` added and removed from its parent
-    (`wif_map.readers.carve_gadm`); its native name is left empty (`notes.tsv` adjudicates it)."""
+    (`wif_map.readers.carve_gadm`); its native name is left empty (`regions.tsv` adjudicates it)."""
     return _readers.carve_gadm(adm1, adm2, iso3, adm3, carved=GADM_CARVED, label="boundaries.GADM_CARVED")
 
 # Inland water. Natural Earth's own country polygons are inconsistent about it: the
@@ -890,7 +890,7 @@ ANTARCTICA = "ATA"
 #
 #   code: (the card's derived name, a point that must lie in the unclaimed land: lon, lat)
 #   The point is a guard, not a selector: every piece the rule leaves is kept. The name is only the
-#   derived `placeEng` - no dataset names the land - and `notes.tsv` holds the adjudicated one.
+#   derived `placeEng` - no dataset names the land - and `regions.tsv` holds the adjudicated one.
 # The rows: assets/notes/level0_units.tsv, rows `antarctic-unclaimed`.
 ANTARCTIC_UNCLAIMED: dict[str, tuple[str, float, float]] = _JUDGEMENTS['ANTARCTIC_UNCLAIMED']
 # A piece of the unclaimed land under this many square kilometres (EPSG:3031) is a slit the
@@ -1234,7 +1234,7 @@ class ClaimantUnit(NamedTuple):
     lon: float               # a point the result must cover
     lat: float
     ground: str              # OWN_HELD | OWN_CLAIMED: how its own ground is drawn on its own card
-    name: str                # the dataset value for `placeEng`; notes.tsv holds the adjudicated one
+    name: str                # the dataset value for `placeEng`; regions.tsv holds the adjudicated one
     category: str            # likewise for `category`, the claimant's own type word
     less: tuple[tuple[float, float], ...] = ()   # CLAIM_COUNTRY: parts near these points are left out
 
@@ -4531,7 +4531,7 @@ class BoundaryStore:
         so `admin` is empty and the country tag is its own, as on Somaliland's and Northern Cyprus's
         cards, whose status is the polity type and names no state - and the layer's own word for the
         polygon (`TYPE`: `Breakaway`, `Indeterminate`) as the dataset's category, lowercased as
-        every category cell is (`types.tsv`); `notes.tsv` holds the adjudicated one."""
+        every category cell is (`types.tsv`); `regions.tsv` holds the adjudicated one."""
         row = self._country_row(code.value)
         return RegionRecord(
             code=code,
@@ -4549,7 +4549,7 @@ class BoundaryStore:
         """A card drawn from Natural Earth's geography regions (`NE_GEOGRAPHY_UNITS`): its polygon, **no
         sovereign** - so `admin` is empty and the country tag is its own - and the layer's `FEATURECLA`
         (`Dragons-be-here`) as the dataset's category, lowercased as every category cell is (`types.tsv`);
-        `notes.tsv` holds the adjudicated one."""
+        `regions.tsv` holds the adjudicated one."""
         row = self._country_row(code.value)
         return RegionRecord(
             code=code,
@@ -4693,7 +4693,7 @@ class BoundaryStore:
     def _claimant_record(self, code: RegionCode) -> RegionRecord:
         """A claimant-subdivision card (`CLAIMANT_UNITS`): its recipe's ground, its claimant as the
         sovereign - so `admin` is the claimant's card name, as on any of its subdivisions - and the
-        table's name and category as the dataset values, which `notes.tsv` adjudicates."""
+        table's name and category as the dataset values, which `regions.tsv` adjudicates."""
         unit = CLAIMANT_UNITS[code.value]
         if code.country != unit.claimant:
             raise LookupError(f"{code.value} is a card of {unit.claimant}'s, not of {code.country}'s")
@@ -4790,7 +4790,7 @@ class BoundaryStore:
     def _union_record(self, code: RegionCode) -> RegionRecord:
         """An other-area card drawn as the union of listed cards (`TIER_UNIONS`): its members' records' ground joined,
         so it is exactly their cards' ground, their credits, and the table's name and category as the dataset values,
-        which `notes.tsv` adjudicates. **Raises LookupError** where a member is no card of the same country."""
+        which `regions.tsv` adjudicates. **Raises LookupError** where a member is no card of the same country."""
         name, category, members = TIER_UNIONS[code.value]
         records, problems = [], []
         for member in members:

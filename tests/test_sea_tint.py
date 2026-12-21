@@ -85,7 +85,7 @@ def test_only_a_listed_card_carries_the_rule(monkeypatch):
     from src import workers
 
     monkeypatch.setattr(workers, "sea_test_turns_off", lambda store, cfg, code: False)
-    cfg = SimpleNamespace(notes_file=NOTES / "notes.tsv", eez_path=Path("x.zip"), eez_mode="always")
+    cfg = SimpleNamespace(notes_file=NOTES / "regions.tsv", eez_path=Path("x.zip"), eez_mode="always")
     listed = RegionCode(value=sorted(ROWS)[0], level=Level.ADM1, country="ZZZ")
     assert "sea_tint" in dict(prepared.own_card_parts(None, cfg, listed))
     assert "sea_tint" not in dict(prepared.own_card_parts(None, cfg, CARD))

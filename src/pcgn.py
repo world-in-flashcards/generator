@@ -12,7 +12,7 @@ Nordmark (@nordmarj)).
 
 `--extract` reads the PDFs themselves (pypdf's layout-mode text state, the cells Word clips) and
 writes one row per first-level unit; `--measure` joins each row to a card through its ISO 3166-2 code
-only and compares the factfile with `notes.tsv` and `capital_points.tsv`, writing candidate questions
+only and compares the factfile with `regions.tsv` and `capital_points.tsv`, writing candidate questions
 to `reports/pcgn_disagreements.tsv` - never to `assets/notes/`. Both read only; no note data is changed.
 
 The list of files is read from gov.uk's own content API for the publication page (the same page,
@@ -1614,7 +1614,7 @@ def extract(dest: Path = DEST, only: list[str] | None = None, log=print) -> tupl
 # code is listed for a person with the card its name would point at - a pointer, never a join.
 
 KEYS = Path("reports/keys.tsv")
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 MEASURE_REPORT = Path("reports/pcgn_measure.json")
 DISAGREEMENTS = Path("reports/pcgn_disagreements.tsv")
 DISAGREEMENT_COLUMNS = ("code", "field", "kind", "pcgn", "ours", "distance_km", "cite", "factfile", "page",

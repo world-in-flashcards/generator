@@ -443,7 +443,7 @@ def stored_web(tmp_path):
     web = tmp_path / "web"
     got = snapshot.store_web("https://stat.example/saare", "EE-74", "", root=web, http=Http(Response(PAGE)))
     header = list(notedata.COLUMNS) + list(notedata.EXTRA_COLUMNS)
-    notes = tmp_path / "notes.tsv"
+    notes = tmp_path / "regions.tsv"
     row = [""] * len(header)
     row[0] = "EE-74"
     with io.open(notes, "w", encoding="utf-8-sig", newline="") as h:
@@ -561,7 +561,7 @@ def test_every_kind_of_cite_is_checked_against_its_store(tmp_path):
     dump = tmp_path / "allCountries.txt"
     dump.write_bytes(b"2802361\tBelgium\n3175395\tItaly\n")
     absent = hashlib.sha256(b"never stored").hexdigest()[:16]
-    (tables / "notes.tsv").write_text(
+    (tables / "regions.tsv").write_text(
         "code\t#why\n"
         f"BEL\tplaceEng: wiki:en:20@200 ;; note: wiki:en:20@150, wiki:en:20@100, wiki:de:7@70 and wiki:en:20 (no revision)\n"
         f"BEL\tflag1: {page['cite']} {spoiled['cite']} web:{sha} web:{absent} web:{absent} web:zz\n"
@@ -577,7 +577,7 @@ def test_every_kind_of_cite_is_checked_against_its_store(tmp_path):
         f"data:{bundle}": "stored", f"data:{absent}": "missing",
         "geonames:2802361": "stored", "geonames:99": "missing"}
     lost = {r["cite"]: r for r in rows}[f"web:{absent}"]
-    assert (lost["kind"], lost["cites"], lost["tables"]) == ("web", 2, "notes.tsv:2")
+    assert (lost["kind"], lost["cites"], lost["tables"]) == ("web", 2, "regions.tsv:2")
     lines = snapshot.cite_check_lines(rows)
     assert lines[0] == "wiki: 5 cites of 5 sources; not stored: 3 cites of 3 sources (missing 1, no page 1, no revision 1)"
     assert lines[1] == "web: 6 cites of 5 sources; not stored: 4 cites of 3 sources (bytes differ 1, missing 1, not a hash 1)"

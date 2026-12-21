@@ -285,7 +285,7 @@ def choose(values, level: int, category: str, admin: str, types,
     `unincorporated territory of the United States` and `special administrative region of
     China` cannot be composed from anything.
 
-    A hand-typed cell in `notes.tsv` beats either, by the master file's one-cell precedence
+    A hand-typed cell in `regions.tsv` beats either, by the master file's one-cell precedence
     rule, so a unit whose political status genuinely exceeds its unit type can still say so.
     """
     if level == 0:

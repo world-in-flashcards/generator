@@ -1,6 +1,6 @@
 """Why each cell of the master file says what it says.
 
-`assets/notes/notes.tsv` records *what* a person decided. This is the column that records
+`assets/notes/regions.tsv` records *what* a person decided. This is the column that records
 **why**, per field, in prose - the source consulted, the reasoning, the doubt. It exists
 because the file is about to be filled from web research, and a value whose basis nobody
 wrote down is a value nobody can check later without doing the research again.

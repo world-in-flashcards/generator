@@ -13,7 +13,7 @@ sitelink. Nothing here searches a title or guesses one: a region with no item, s
 **Which editions.** English for every region that has a page, and the edition of the language
 the row's native fields are written in. The evidence is taken in order, first that answers:
 
-1. the row's own ``language`` cell in ``assets/notes/notes.tsv`` (``Irish / English``);
+1. the row's own ``language`` cell in ``assets/notes/regions.tsv`` (``Irish / English``);
 2. for a second-level card whose own is empty, the ``language`` cell of the first-level card it
    lies in (the ``parent`` of its row in ``second_level_units.tsv``): a language official across
    a region is official in each of its parts, so a province of Catalonia is read in Catalan and
@@ -244,7 +244,7 @@ LANGUAGE_WIKIS: dict[str, tuple[str, ...]] = {
     "tumbuka": ("tum",), "kurukh": ("kru",), "haryanvi": ("bgc",), "bushi": ("buc",),
     "fiji": ("fj",), "abaza": ("abq",), "khanty": ("kca",), "mansi": ("mns",),
     "nenets": ("yrk",), "chukchi": ("ckt",), "dargwa": ("dar",), "tabasaran": ("tab",),
-    # The English Wikipedia article titles that replaced a name in notes.tsv (ruled 2026-11-22 by Jens Nordmark
+    # The English Wikipedia article titles that replaced a name in regions.tsv (ruled 2026-11-22 by Jens Nordmark
     # (@nordmarj)); the old names above stay, for tables written before.
     "kiribati": ("gil",), "tetun": ("tet",), "kalmyk oirat": ("xal",), "ovambo": ("ng", "kj"), "boro": ("bo-in",),
 }
@@ -841,7 +841,7 @@ def _say(text: str) -> None:
 
 
 def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
-         reports_dir: Path = Path("reports"), notes_file: Path = datasets.resolve("assets/notes/notes.tsv"),
+         reports_dir: Path = Path("reports"), notes_file: Path = datasets.resolve("assets/notes/regions.tsv"),
          followups: bool = True, planned=None) -> int:
     """Store the English and native pages of the live regions; with ``planned`` (units of
     `second_level_planned.tsv`, each with an item), of those units instead, indexed under each unit's key in the

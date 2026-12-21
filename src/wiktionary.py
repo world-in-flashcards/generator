@@ -85,7 +85,7 @@ from . import wikipedia
 from . import datasets
 
 DEST = wikipedia.DEST
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 INDEX_FILE = "wiktionary_index.tsv"
 MISSES_FILE = "wiktionary_misses.tsv"
 INDEX_COLUMNS = ("scope", "kind", "wiki", "title", "pageid", "revid", "file", "why", "status")

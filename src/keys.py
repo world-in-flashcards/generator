@@ -130,9 +130,9 @@ NOTES_DIR = datasets.tables()
 NOTES_REL = Path("assets/notes")
 ENTITIES_FILE = NOTES_DIR / "entities.tsv"
 HISTORY_FILE = NOTES_DIR / "code_history.tsv"
-NOTES_FILE = NOTES_DIR / "notes.tsv"
+NOTES_FILE = NOTES_DIR / "regions.tsv"
 DEFUNCT_FILE = NOTES_DIR / "defunct.tsv"
-# The second-level cards (`src/secondlevel.py`): live cards whether or not notes.tsv has a row for them yet.
+# The second-level cards (`src/secondlevel.py`): live cards whether or not regions.tsv has a row for them yet.
 SECOND_LEVEL_FILE = NOTES_DIR / "second_level_units.tsv"
 REPORT = Path("reports/keys.tsv")
 
@@ -476,7 +476,7 @@ def _join(values: Iterable[str]) -> str:
 
 
 def card_tables(rev: str | None = None, root: Path = ROOT) -> dict[str, str]:
-    """``code -> live|defunct`` from notes.tsv, second_level_units.tsv and defunct.tsv: the working tree, or a git
+    """``code -> live|defunct`` from regions.tsv, second_level_units.tsv and defunct.tsv: the working tree, or a git
     revision."""
     def text(path: Path) -> str:
         if rev is None:
@@ -882,7 +882,7 @@ def _show_at(root: Path, rev: str, path: Path) -> str:
 
 
 def removal_events(root: Path = ROOT, rev: str = "HEAD") -> list[dict]:
-    """Per commit touching notes.tsv up to ``rev``: the codes it removed and added, oldest first - the generator's
+    """Per commit touching regions.tsv up to ``rev``: the codes it removed and added, oldest first - the generator's
     commits from before the move of 2026-11-18, then the data repo's up to the commit ``rev`` pins."""
     fmt = "--format=%H%x09%ad%x09%s"
     log = [(root, line) for line in _git(root, "log", "--reverse", fmt, "--date=short", rev, "--",

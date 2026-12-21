@@ -3,7 +3,7 @@
 Ruled 2026-11-15 by Jens Nordmark (@nordmarj): `#why` stays off the card (its prose is for whoever maintains the
 tables), but **the sources it cites are listed in `source`, under a heading of their own**, beside
 the map, picture and audio credits `source` carries. A learner gets the links, never the reasoning; the
-reasoning stays in `notes.tsv`.
+reasoning stays in `regions.tsv`.
 
 Every cite `#why` writes is turned into a link, and nothing else is:
 

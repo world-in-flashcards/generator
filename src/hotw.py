@@ -874,7 +874,7 @@ def live_codes(notes_path: Path | None = None) -> set[str]:
     """Every code of the deck, both levels."""
     from . import notedata
 
-    _, rows = notedata.read_table(datasets.resolve(notes_path or "assets/notes/notes.tsv"))
+    _, rows = notedata.read_table(datasets.resolve(notes_path or "assets/notes/regions.tsv"))
     return {r[0].strip() for r in rows if r and r[0].strip()}
 
 
@@ -1059,7 +1059,7 @@ def load_tiers(regions: fotw.Regions, notes_path: Path | None = None) -> dict[st
     with no second-level card has one entry, a country with no unit none."""
     from . import notedata
 
-    header, rows = notedata.read_table(datasets.resolve(notes_path or "assets/notes/notes.tsv"))
+    header, rows = notedata.read_table(datasets.resolve(notes_path or "assets/notes/regions.tsv"))
     col = header.index("category") if "category" in header else None
     category = {r[0].strip(): (r[col] if col is not None and col < len(r) else "") for r in rows if r and r[0].strip()}
     out: dict[str, list[tuple[frozenset, int]]] = {}

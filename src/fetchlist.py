@@ -148,9 +148,9 @@ def cites(root: Path) -> set[tuple]:
 
 
 def citing(root: Path, wanted: set[tuple]) -> dict[tuple, list[str]]:
-    """``cite -> the codes whose row of `notes.tsv` cites it``, for the cites ``wanted``."""
+    """``cite -> the codes whose row of `regions.tsv` cites it``, for the cites ``wanted``."""
     out: dict[tuple, set[str]] = collections.defaultdict(set)
-    path = Path(root) / "notes.tsv"
+    path = Path(root) / "regions.tsv"
     for row in read_table(path)[1] if path.exists() else ():
         for wiki, pageid in WIKI_CITE.findall("\t".join(v for v in row.values() if isinstance(v, str))):
             if ("wiki", wiki, pageid) in wanted:

@@ -27,7 +27,7 @@ unwritten, `ج` /d͡ʒ/, `ق` /q/, the emphatics with `ˤ`. Stress by the standa
 syllable (CVVC, CVCC), else a heavy penult (CVV, CVC), else the antepenult. The type word the card
 keeps (`محافظة`, `ولاية` ...) is left out (ruled 2026-09-15).
 
-**Measured before use** against every sourced Arabic IPA in `notes.tsv` (:func:`measure`; frozen in
+**Measured before use** against every sourced Arabic IPA in `regions.tsv` (:func:`measure`; frozen in
 `tests/vocalised_pairs.tsv`, held from below by `tests/test_vocalised.py`).
 
 **Adopted 2026-10-21 by Jens Nordmark (@nordmarj): the factfile route only, Standard Arabic the target,
@@ -56,7 +56,7 @@ from pathlib import Path
 from . import judgements as _judgements
 from . import datasets
 
-NOTES = datasets.resolve("assets/notes/notes.tsv")
+NOTES = datasets.resolve("assets/notes/regions.tsv")
 WIKI = datasets.path("wikipedia")
 PCGN_TABLE = datasets.path("pcgn/adm1.tsv")
 PAIRS = Path("tests/vocalised_pairs.tsv")

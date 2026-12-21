@@ -967,7 +967,7 @@ class Half:
     wikis: tuple[tuple[str, str], ...]          # (wiki code, the language it is the wiki of)
 
 
-def native_halves(notes: Path = datasets.resolve("assets/notes/notes.tsv"),
+def native_halves(notes: Path = datasets.resolve("assets/notes/regions.tsv"),
                   entities: Path = datasets.resolve("assets/notes/entities.tsv")) -> list[Half]:
     """Every live card's native halves, split as the build splits them, with their languages' wikis."""
     from . import wikipedia, wiktionary
@@ -988,7 +988,7 @@ def native_halves(notes: Path = datasets.resolve("assets/notes/notes.tsv"),
     return out
 
 
-def half_languages(halves: list[Half], notes: Path = datasets.resolve("assets/notes/notes.tsv")
+def half_languages(halves: list[Half], notes: Path = datasets.resolve("assets/notes/regions.tsv")
                    ) -> dict[tuple[str, str, int], tuple[str, ...]]:
     """(code, field, half) -> the half's languages, for :func:`refusal`. As :func:`native_halves` gives them, except
     that the cities of a split capital each take every language of the card: `wiktionary.halves` pairs halves with

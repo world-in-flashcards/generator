@@ -37,7 +37,7 @@ def fixture_entity(monkeypatch):
 
 
 def write(tmp_path, text):
-    path = tmp_path / "notes.tsv"
+    path = tmp_path / "regions.tsv"
     with io.open(path, "w", encoding="utf-8-sig", newline="") as fh:
         fh.write(text)
     return path
@@ -142,7 +142,7 @@ def test_no_committed_level_one_status_contradicts_its_own_category_cell():
     from, which is why `status` exists at all. Read from the committed file rather than a
     fixture, because what it catches is a data defect and a fixture cannot regress.
     """
-    path = datasets.resolve("assets/notes/notes.tsv")
+    path = datasets.resolve("assets/notes/regions.tsv")
     rows = list(csv.DictReader(io.open(path, encoding="utf-8-sig"), delimiter="\t"))
     bad = []
     for row in rows:

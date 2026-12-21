@@ -370,7 +370,7 @@ def test_the_committed_table_reads_and_names_likoma():
 
 
 def test_the_table_sits_beside_the_master_file():
-    cfg = SimpleNamespace(notes_file=Path("somewhere/notes/notes.tsv"))
+    cfg = SimpleNamespace(notes_file=Path("somewhere/notes/regions.tsv"))
     assert boundaries.panel_water_path(cfg) == Path("somewhere/notes") / boundaries.PANEL_WATER_FILE
 
 

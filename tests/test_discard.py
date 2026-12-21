@@ -45,7 +45,7 @@ def world(tmp_path):
     checked, staging, notes = tmp_path / "assets", tmp_path / "commons", tmp_path / "notes"
     checked.mkdir()
     notes.mkdir()
-    (notes / "notes.tsv").write_text("code\n", encoding="utf-8")
+    (notes / "regions.tsv").write_text("code\n", encoding="utf-8")
     stage(staging, {"TLS.1_1-e1.png": "Aileu municipio.png",
                     "SOM.12_1-f1.svg": "Flag of Puntland.svg",
                     "US-OH-e2.svg": "Seal of Ohio.svg"})
@@ -219,7 +219,7 @@ def test_an_already_rejected_role_without_no_image_still_does_nothing(world):
 
 def carry_out(world, decisions, today="2026-09-17"):
     _, staging, notes = world
-    table = infobox.table_path(notes / "notes.tsv")
+    table = infobox.table_path(notes / "regions.tsv")
     discard.remove_files(decisions)
     infobox.record_rejections(table, discard.rejected_rows(decisions, today), None)
     existing = questions_mod.load(notes / questions_mod.FILE)
@@ -371,7 +371,7 @@ def test_unrejecting_drops_the_row_and_reopens_the_question_but_fetches_nothing(
     decision = decide(world, discard.Ruling("TLS.1_1", "emblem1", reason="a map poster"))
     table = carry_out(world, [decision])
     changed = discard.unreject(discard.Ruling("TLS.1_1", "emblem1", reason="it is the real arms"),
-                               table=table, notes_file=notes / "notes.tsv", today="2026-09-18",
+                               table=table, notes_file=notes / "regions.tsv", today="2026-09-18",
                                apply=True, old=None)
     assert [r["filename"] for r in changed["rejected"]] == ["Aileu municipio.png"]
     assert infobox.load_rejected(table, None) == []
@@ -383,8 +383,8 @@ def test_unrejecting_drops_the_row_and_reopens_the_question_but_fetches_nothing(
 
 def test_unrejecting_leaves_a_no_image_ruling_a_person_typed(world):
     _, _, notes = world
-    table = infobox.table_path(notes / "notes.tsv")
-    path = noimage.table_path(notes / "notes.tsv")
+    table = infobox.table_path(notes / "regions.tsv")
+    path = noimage.table_path(notes / "regions.tsv")
     noimage.merge(path, [
         {"code": "TLS.1_1", "role": "emblem", "reason": "no emblem of its own",
          "source": "https://example.org/a", "#note": "read by a person 2026-09-16"},
@@ -393,7 +393,7 @@ def test_unrejecting_leaves_a_no_image_ruling_a_person_typed(world):
          "#note": f"{discard.NO_IMAGE_MARKER} on 2026-09-17, carrying out the ruling"}])
     for code, field in (("TLS.1_1", "emblem1"), ("SOM.12_1", "flag1")):
         discard.unreject(discard.Ruling(code, field, reason="reversed"), table=table,
-                         notes_file=notes / "notes.tsv", today="2026-09-18", apply=True, old=None)
+                         notes_file=notes / "regions.tsv", today="2026-09-18", apply=True, old=None)
     assert set(noimage.load(path)) == {("TLS.1_1", "emblem")}
 
 
@@ -402,7 +402,7 @@ def test_a_dry_run_unreject_changes_nothing(world):
     table = carry_out(world, [decide(world, discard.Ruling("TLS.1_1", "emblem1", reason="poster"))])
     before = Path(table).read_text(encoding="utf-8-sig")
     changed = discard.unreject(discard.Ruling("TLS.1_1", "emblem1"), table=table,
-                               notes_file=notes / "notes.tsv", today="2026-09-18",
+                               notes_file=notes / "regions.tsv", today="2026-09-18",
                                apply=False, old=None)
     assert len(changed["rejected"]) == 1
     assert Path(table).read_text(encoding="utf-8-sig") == before
@@ -412,7 +412,7 @@ def two_rejections(notes: Path) -> Path:
     """NI-LE's state on 2026-10-19: the cell's Commons seal rejected 2026-09-16, and Flags of the
     World's drawing of the same arms rejected on 2026-10-19, the day Jens Nordmark (@nordmarj)
     overturned that rejection."""
-    table = infobox.table_path(notes / "notes.tsv")
+    table = infobox.table_path(notes / "regions.tsv")
     with io.open(table, "w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=infobox.REJECTED_COLUMNS, delimiter="\t",
                                 lineterminator="\n")
@@ -428,7 +428,7 @@ def test_unreject_lifts_only_the_named_files_rejection(world):
     _, _, notes = world
     table = two_rejections(notes)
     changed = discard.unreject(discard.Ruling("NI-LE", "emblem1", reason="accepted as shared"),
-                               table=table, notes_file=notes / "notes.tsv", today="2026-10-19",
+                               table=table, notes_file=notes / "regions.tsv", today="2026-10-19",
                                apply=True, old=None, filename="ni)le.gif")
     assert [r["filename"] for r in changed["rejected"]] == ["ni)le.gif"]
     assert [r["filename"] for r in infobox.load_rejected(table, None)] == \
@@ -442,7 +442,7 @@ def test_unreject_without_a_filename_refuses_a_cell_with_several_rejected_files(
     with pytest.raises(discard.DiscardProblem, match=r"2 files: Seal of Leon, Nicaragua\.svg, "
                                                      r"ni\)le\.gif"):
         discard.unreject(discard.Ruling("NI-LE", "emblem1"), table=table,
-                         notes_file=notes / "notes.tsv", today="2026-10-19", apply=True, old=None)
+                         notes_file=notes / "regions.tsv", today="2026-10-19", apply=True, old=None)
     assert Path(table).read_text(encoding="utf-8-sig") == before
 
 
@@ -451,7 +451,7 @@ def test_unreject_refuses_a_filename_the_cell_never_rejected(world):
     table = two_rejections(notes)
     with pytest.raises(discard.DiscardProblem, match="no rejected.tsv row for 'ni\\)ri.gif'"):
         discard.unreject(discard.Ruling("NI-LE", "emblem1"), table=table,
-                         notes_file=notes / "notes.tsv", today="2026-10-19", apply=False,
+                         notes_file=notes / "regions.tsv", today="2026-10-19", apply=False,
                          old=None, filename="ni)ri.gif")
 
 
@@ -523,7 +523,7 @@ def repo(tmp_path, monkeypatch):
             "KR-99-f1.png\thttps://en.wikipedia.org/wiki/File:Flag_of_Elsewhere.svg"
             "\tPublic domain\t\t\tno\r\n"]
     (checked / "sources.tsv").write_bytes("".join(rows).encode("utf-8"))
-    (notes / "notes.tsv").write_text("code\n", encoding="utf-8")
+    (notes / "regions.tsv").write_text("code\n", encoding="utf-8")
     git(tmp_path, "add", "-A")
     git(tmp_path, "commit", "-q", "-m", "checked layer")
     stage(staging, {"KR-41-f1.png": "Flag of Gyeonggi Province.svg"})
@@ -623,7 +623,7 @@ def test_the_store_and_the_thumbnail_cache_are_copies_too(tmp_path):
 
 def carry_out_checked(repo, decision, today="2026-09-27"):
     _, _, _, notes = repo
-    table = infobox.table_path(notes / "notes.tsv")
+    table = infobox.table_path(notes / "regions.tsv")
     discard.remove_files([decision])
     infobox.record_rejections(table, discard.rejected_rows([decision], today), None)
     existing = questions_mod.load(notes / questions_mod.FILE)
@@ -669,13 +669,13 @@ def test_unreject_restores_the_checked_file_and_its_row_from_git(repo):
     git(root, "commit", "-q", "-m", "drop the logotype")           # the removal is committed
 
     dry = discard.unreject(discard.Ruling("KR-41", "flag1", reason="reversed"), table=table,
-                           notes_file=notes / "notes.tsv", today="2026-09-28", apply=False,
+                           notes_file=notes / "regions.tsv", today="2026-09-28", apply=False,
                            old=None)
     assert dry["restored"] == [checked / "KR-41-f1.png"]
     assert not (checked / "KR-41-f1.png").exists()
 
     changed = discard.unreject(discard.Ruling("KR-41", "flag1", reason="reversed"), table=table,
-                               notes_file=notes / "notes.tsv", today="2026-09-28", apply=True,
+                               notes_file=notes / "regions.tsv", today="2026-09-28", apply=True,
                                old=None)
     assert changed["restored"] == [checked / "KR-41-f1.png"]
     assert (checked / "KR-41-f1.png").read_bytes() == picture_bytes
@@ -838,7 +838,7 @@ def test_a_checked_flag2_is_reachable_and_unreject_restores_only_that_slot(repo)
              "date": "2026-09-01"}
     infobox.record_rejections(table, [other], None)
     discard.unreject(discard.Ruling("KR-41", "flag2"), table=table,
-                     notes_file=notes / "notes.tsv", today="2026-10-04", apply=True, old=None)
+                     notes_file=notes / "regions.tsv", today="2026-10-04", apply=True, old=None)
     assert (checked / "KR-41-f2.png").exists()
     assert [r["filename"] for r in infobox.load_rejected(table, None)] == \
         ["Flag of Gyeonggi Province.svg"]                       # flag1's ruling untouched
@@ -852,7 +852,7 @@ def test_a_carried_out_verdict_does_not_reach_the_checked_file_in_its_slot(repo)
     2026-09-17 - done, not refused, and never removable by that verdict."""
     _, checked, staging, notes = repo
     (staging / "KR-41-f1.png").unlink()                                 # the staged file, removed
-    table = infobox.table_path(notes / "notes.tsv")
+    table = infobox.table_path(notes / "regions.tsv")
     infobox.record_rejections(table, [{"code": "KR-41", "role": "flag", "filename": "Flag of France.svg",
                                        "reason": "the sovereign's flag", "evidence": "removed", "date": "2026-09-17"}], None)
     cite(notes, "KR-41", "flag1", note="ruled 2026-09-17 under the national-flag ruling; carried out 2026-09-17")
@@ -882,7 +882,7 @@ def test_unreject_restores_an_uncommitted_removal_too(repo):
     before = (checked / "sources.tsv").read_bytes()
     table = carry_out_checked(repo, decide_checked(
         repo, discard.Ruling("KR-41", "flag1", reason="x", checked=True)))
-    discard.unreject(discard.Ruling("KR-41", "flag1"), table=table, notes_file=notes / "notes.tsv",
+    discard.unreject(discard.Ruling("KR-41", "flag1"), table=table, notes_file=notes / "regions.tsv",
                      today="2026-09-28", apply=True, old=None)
     assert (checked / "KR-41-f1.png").exists()
     assert (checked / "sources.tsv").read_bytes() == before
