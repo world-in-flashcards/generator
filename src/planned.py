@@ -68,10 +68,11 @@ NOT_A_CARD = "A planned unit: no key is minted and no card is built from this ro
 SPARQL_BATCH = 200
 PAUSE_SECONDS = 1.0
 
-_CODE_RE = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,3}$")
+# A card's code, its tail up to four characters (`secondlevel._CODE_RE`).
+_CODE_RE = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,4}$")
 _ISO3_RE = re.compile(r"^[A-Z]{3}$")
 _ITEM_RE = re.compile(r"^Q[1-9]\d*$")
-_PARENT_RE = re.compile(r"^(?:[A-Z]{2}-[A-Z0-9]{1,3}|[A-Z]{3}\.\d+_\d+)$")
+_PARENT_RE = re.compile(r"^(?:[A-Z]{2}-[A-Z0-9]{1,4}|[A-Z]{3}\.\d+_\d+)$")
 
 
 class PlannedTableError(ValueError):

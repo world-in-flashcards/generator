@@ -10,6 +10,7 @@ Accepted forms
     FI                      ISO 3166-1 alpha-2, normalised to alpha-3 by the caller
     FIN.1_1                 GADM GID_1, first-level subdivision
     FI-18                   ISO 3166-2, first-level subdivision (Natural Earth)
+    ZA-DC21                 a provisional code of ISO 3166-2's shape, its tail up to four characters
     # comment / blank       ignored in code files
 """
 
@@ -29,8 +30,10 @@ GID1_RE = re.compile(r"^([A-Za-z]{3})\.(\d+)_(\d+)$")
 # GADM's second level extends the same scheme by one segment: FRA.11.3_1. Only GADM is
 # accepted here - GID_2 is its identity, and the other two sources have no equivalent.
 GID2_RE = re.compile(r"^([A-Za-z]{3})\.(\d+)\.(\d+)_(\d+)$")
-# ISO 3166-2, as Natural Earth's admin-1 layer carries it: FI-18, ES-AN, US-CA.
-ISO3166_2_RE = re.compile(r"^([A-Za-z]{2})-([A-Za-z0-9]{1,3})$")
+# ISO 3166-2, as Natural Earth's admin-1 layer carries it: FI-18, ES-AN, US-CA; and a provisional code of its
+# shape with a tail of four characters, which no ISO 3166-2 code has (South Africa's district municipalities keyed
+# on the Municipal Demarcation Board's codes, ZA-DC21: ruled 2026-12-21 by Jens Nordmark (@nordmarj)).
+ISO3166_2_RE = re.compile(r"^([A-Za-z]{2})-([A-Za-z0-9]{1,4})$")
 
 COUNTRY = "country"
 SUBDIVISION = "subdivision"

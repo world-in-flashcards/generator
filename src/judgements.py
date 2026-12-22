@@ -75,7 +75,8 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                           ("pcgn", "card-country"): "pcgn.CARD_COUNTRY",
                           ("fotw", "country-page"): "fotw.NON_ISO_COUNTRY_PAGES",
                           ("gadm", "kept"): "OVERTURE_KEPT_GADM",
-                          ("cod", "tier-code"): "secondlevel.CODAB_TIER_CODES"},
+                          ("cod", "tier-code"): "secondlevel.CODAB_TIER_CODES",
+                          ("gb", "assigned"): "GB_ASSIGNED_CODES", ("gadm", "filed-in"): "GADM_FILED_IN"},
     "unit_items.tsv": {("cod", "yes"): "CODAB_ITEMS", ("wikidata", "yes"): "WIKIDATA_ITEMS",
                        ("wb", "yes"): "WORLDBANK_ITEMS", ("ovt", "refused"): "OVERTURE_ITEM_REFUSED",
                        ("ovt", "not-a-unit"): "OVERTURE_NOT_UNITS", ("wikidata", "by-code"): "wikidata.ITEMS_BY_CODE"},
@@ -113,7 +114,8 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                          ("gadm", "non-admin-type"): "GADM_NON_ADMIN_TYPES",
                          ("gadm", "native-alternative"): "NATIVE_ALTERNATIVE",
                          ("gadm", "native-alternative-by-code"): "NATIVE_ALTERNATIVE_BY_CODE"},
-    "dataset_types.tsv": {("ne",): "NE_TYPE_CATEGORY", ("cod",): "CODAB_CATEGORY", ("wb",): "WORLDBANK_CATEGORY"},
+    "dataset_types.tsv": {("ne",): "NE_TYPE_CATEGORY", ("cod",): "CODAB_CATEGORY", ("wb",): "WORLDBANK_CATEGORY",
+                          ("gb",): "GB_CATEGORY"},
     "source_terms.tsv": {("gb",): "GEOBOUNDARIES_TERMS", ("gadm",): "GADM_LICENCE_EXCEPTIONS"},
     "code_keys.tsv": {("confirmed",): "crosswalk.CONFIRMED_KEYS", ("refused",): "crosswalk.SOURCE_REFUSALS",
                       ("ruled",): "unitcodes.RULED_CODES", ("provisional",): "iso3166_2.PROVISIONAL",
@@ -332,7 +334,8 @@ def load(notes: Path = NOTES) -> dict[str, object]:
 def _one(table, name, r, put, out, where) -> None:
     """One row into the constant it belongs to, in the shape that constant had."""
     if table == "dataset_codes.tsv":
-        if name in ("CODAB_CODES", "WORLDBANK_CODES", "OVERTURE_COUNTY_CODES", "secondlevel.CODAB_TIER_CODES"):
+        if name in ("CODAB_CODES", "WORLDBANK_CODES", "OVERTURE_COUNTY_CODES", "secondlevel.CODAB_TIER_CODES",
+                    "GB_ASSIGNED_CODES"):
             inner = out[name].setdefault(r["country"], {})
             if r["unit"] in inner:
                 raise ValueError(f"{name} {r['country']}/{r['unit']} is listed twice")
@@ -343,6 +346,13 @@ def _one(table, name, r, put, out, where) -> None:
         elif name in ("worldbank.CODE_ALIASES", "fotw.NON_ISO_COUNTRY_PAGES"):
             put(name, r["code"], r["unit"], where)
         elif name == "pcgn.EXTRA_ALPHA2":
+            put(name, r["country"], r["unit"], where)
+        elif name == "GADM_FILED_IN":
+            # GADM files the country's first level under this unit of another country's file: the unit *is* the
+            # country, so its code is the country's own.
+            if r["code"] != r["country"]:
+                raise ValueError(f"the unit {r['unit']} is the country {r['country']}, so its code is {r['country']}, "
+                                 f"not {r['code']!r}")
             put(name, r["country"], r["unit"], where)
         elif name == "OVERTURE_COUNTRY_NOT_UNITS":
             if r["code"] != "-":

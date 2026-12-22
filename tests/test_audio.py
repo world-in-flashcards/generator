@@ -55,9 +55,20 @@ def test_duration_transcode_and_the_language_anomalies_refuse():
     # MA-SAL's two English fields: a file titled `Sale` says the English word, not Salé (ruled 2026-12-15)
     # TZ-ZN's recording of its capital is six seconds of silence after the name (ruled 2026-12-19)
     # Four Philippine cards' recordings of a namesake or a word (ruled 2026-12-17): Jordan, Kalinga, San Jose, Pili
+    # ZA-DC2's and HKG.11_1's English capitals: recordings of Worcester, Massachusetts and Aberdeen, Scotland
+    # (ruled 2026-12-22)
     assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX", "MA-SAL",
                                              "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS", "TZ-ZN", "CI-MG", "CI-R32",
-                                             "CD-BU", "NE-2"}
+                                             "CD-BU", "NE-2", "DZ-01", "MAC", "ZA-DC2", "HKG.11_1"}
+    # MAC's Portuguese half `Macau`: a file tied to its item says the full official name (ruled 2026-12-22)
+    assert ("MAC", "placeOri 2", "Portuguese-Macau full name.ogg") in audio.REFUSED
+    # the `Zgh` series' Standard Moroccan Amazigh `adrar` on Algeria's Adrar Province, both of its files (ruled
+    # 2026-12-21): the Tamazight half takes neither
+    assert {k for k in audio.REFUSED if k[0] == "DZ-01"} == {
+        ("DZ-01", "placeOri 2", f) for f in ("Zgh adrar ⴰⴷⵔⴰⵔ.ogg", "Zgh-shi ⴰⴷⵔⴰⵔ adrar.ogg")}
+    adrar = dict(code="DZ-01", half=2, spelling="ⴰⴷⵔⴰⵔ", language="Tamazight", match="less-type-word")
+    assert audio.refusal(cand(**adrar, file="Zgh adrar ⴰⴷⵔⴰⵔ.ogg")) == "language anomaly"
+    assert audio.refusal(cand(**adrar, file="Zgh-shi ⴰⴷⵔⴰⵔ adrar.ogg")) == "language anomaly"
     assert {k for k in audio.REFUSED if k[0] == "PH-KAL"} == {("PH-KAL", "placeEng", "EN-AU ck1 Kalinga.ogg")}
     assert {k for k in audio.REFUSED if k[0] == "MA-SAL"} == {
         ("MA-SAL", f, "LL-Q1860 (eng)-BigDom-Sale.wav") for f in ("placeEng", "capitalEng")}
@@ -585,9 +596,10 @@ def test_a_title_names_its_language_only_by_a_tag():
     assert audio.title_language("Pt-pt Leiria FF.ogg") == "pt"
     assert audio.title_language("FR-BE-BW--Kisangani.ogg") == "fr"
     assert audio.title_language("en-uk-David.ogg") == "en"
-    assert audio.title_language("Zh-nan-czhu, tai5 uang1.ogg") == "nan"          # Min Nan, not Mandarin
-    assert audio.title_language("LL-Q9186 (yue)-Justinrleung-臺灣.wav") == "yue"
-    for untagged in ("Hanoi.ogg", "La Paz.ogg", "Cao Bang.ogg", "Alytus.ogg", "Yue-yat6bun2.ogg"):
+    assert audio.title_language("Zh-nan-czhu, tai5 uang1.ogg") == "zh-min-nan"   # Min Nan, not Mandarin
+    assert audio.title_language("LL-Q9186 (yue)-Justinrleung-臺灣.wav") == "zh-yue"
+    assert audio.title_language("Zh-hak-Hakka.ogg") == "hak"
+    for untagged in ("Hanoi.ogg", "La Paz.ogg", "Cao Bang.ogg", "Alytus.ogg", "Yuengling.ogg", "Yue.ogg"):
         assert audio.title_language(untagged) == "", untagged
     assert audio.commons_title("it-Lombardia.ogg") == "It-Lombardia.ogg"
 
@@ -1316,6 +1328,99 @@ def test_standard_moroccan_amazigh_is_searched_in_its_own_language():
     assert audio.prefixes_for("zgh") == ["LL-Q7598268 (zgh)-"]
 
 
+def _amazigh(code, field, n, spelling, short=""):
+    return half(code, field, n, spelling, short, ("Standard Moroccan Amazigh",), (("zgh", "Standard Moroccan Amazigh"),))
+
+
+def test_the_zgh_series_says_the_tifinagh_its_title_writes():
+    # ruled 2026-12-21: `Zgh <latin> <tifinagh>`, `Zgh-shi ...` and `Zgh shi ...` say the Tifinagh they write
+    assert audio.zgh_series("Zgh midelt ⵎⵉⴷⵍⵜ.ogg") == (frozenset(), "ⵎⵉⴷⵍⵜ")
+    assert audio.zgh_series("File:Zgh_tinrhir_ⵜⵉⵏⵖⵉⵔ.oga") == (frozenset(), "ⵜⵉⵏⵖⵉⵔ")
+    assert audio.zgh_series("Zgh shi ifran ⵉⴼⵔⴰⵏ.ogg") == (frozenset({"shi"}), "ⵉⴼⵔⴰⵏ")
+    assert audio.zgh_series("Zgh-shi TaTa ⵟⴰⵟⴰ.ogg") == (frozenset({"shi"}), "ⵟⴰⵟⴰ")
+    assert audio.zgh_series("Zgh-shi ⴰⴷⵔⴰⵔ adrar.ogg") == (frozenset({"shi"}), "ⴰⴷⵔⴰⵔ")         # Tifinagh first
+    assert audio.zgh_series("Zgh-shi-ⴰⵎⵥ-amẓ.ogg") == (frozenset({"shi"}), "ⴰⵎⵥ")
+    assert audio.zgh_series("Zgh-shi tawrirt n izran ⵜⴰⵡⵔⵉⵔⵜ ⵏ ⵉⵣⵔⴰⵏ.ogg") == (frozenset({"shi"}), "ⵜⴰⵡⵔⵉⵔⵜ ⵏ ⵉⵣⵔⴰⵏ")
+    assert audio.zgh_series("Zgh-shi-tmz tawrirt ⵜⴰⵡⵔⵉⵔⵜ.ogg") == (frozenset({"shi", "tmz"}), "ⵜⴰⵡⵔⵉⵔⵜ")
+    assert audio.zgh_series("Zgh shi tzm afus ⴰⴼⵓⵙ.oga") == (frozenset({"shi", "tzm"}), "ⴰⴼⵓⵙ")
+    # two Tifinagh words, or none: no word the tool reads
+    assert audio.zgh_series("Zgh ideqqi ⵉⴷⵇⵇⵉ tzm idqi ⵉⴷⵇⵉ.oga") == (frozenset(), "")
+    assert audio.zgh_series("Zgh shi abaxxu ⴰⴱⴰⵅⵅⵓ (ⴰⴱⴻⵅⵅⵓ).ogg") == (frozenset({"shi"}), "")
+    assert audio.zgh_series("Zgh demnat2.ogg") == (frozenset(), "")
+    for other in ("Ary j-jdida جّديدة zgh ⵊⵊⴷⵉⴷⴰ.oga", "LL-Q7598268 (zgh)-Lhoussine AIT TAYFST-ⴰⵣⵉⵍⴰⵍ.wav",
+                  "Zghawa.ogg", "Shi ifran ⵉⴼⵔⴰⵏ.ogg",
+                  "Zgh plake otovoye Tandjî-Rabat ⵛⴼⵛⴰⵡⵏ.jpg", "Zgh-fl asfi-pt Bijhe-gr ⴰⵙⴼⵉ.jpg"):   # pictures
+        assert audio.zgh_series(other) is None, other
+    # only `Zgh` alone, or with Tachelhit or `tmz` beside it, is Standard Moroccan Amazigh (both ruled 2026-12-21)
+    assert audio.ZGH_WITH == {"shi", "tmz"}
+    assert audio.zgh_word("Zgh shi ifran ⵉⴼⵔⴰⵏ.ogg") == "ⵉⴼⵔⴰⵏ"
+    assert audio.zgh_word("Zgh-shi-tmz tawrirt ⵜⴰⵡⵔⵉⵔⵜ.ogg") == "ⵜⴰⵡⵔⵉⵔⵜ"
+    assert audio.zgh_word("Zgh tmz shi ayt bogemmaz ⴰⵢⵜ ⴱⵓⴳⵎⵎⴰⵣ.ogg") == "ⴰⵢⵜ ⴱⵓⴳⵎⵎⴰⵣ"
+    assert audio.zgh_word("Zgh tzm izem ⵉⵣⵎ.ogg") == ""                 # any other tag still keeps a file out
+    assert audio.zgh_word("Zgh-shi-tzm aydi ⴰⵢⴷⵉ.ogg") == ""
+    assert audio.zgh_word("Zgh-ary aççefçaf ⴰⵚⵚⴼⵚⴰⴼ.ogg") == ""
+    assert audio.title_language("Zgh midelt ⵎⵉⴷⵍⵜ.ogg") == "zgh"
+    assert audio.title_language("Zgh-shi TaTa ⵟⴰⵟⴰ.ogg") == "zgh"
+    assert audio.title_language("Zgh-shi-tmz tawrirt ⵜⴰⵡⵔⵉⵔⵜ.ogg") == "zgh"
+    assert audio.title_language("Zgh tzm izem ⵉⵣⵎ.ogg") == ""
+    assert {"Zgh ", "Zgh-"} <= set(audio.SERIES)                  # listed whole by prefix, as every series is
+
+
+def test_the_zgh_series_joins_a_standard_moroccan_amazigh_half_on_its_exact_spelling():
+    halves = [_amazigh("MA-MID", "placeOri", 2, "ⵜⴰⵙⴳⴰ ⵏ ⵎⵉⴷⵍⵜ", "ⵎⵉⴷⵍⵜ"), _amazigh("MA-MID", "capitalOri", 2, "ⵎⵉⴷⵍⵜ"),
+              _amazigh("MA-TAT", "placeOri", 2, "ⵜⴰⵙⴳⴰ ⵏ ⵟⴰⵟⴰ", "ⵟⴰⵟⴰ"),
+              _amazigh("MA-TAI", "capitalOri", 2, "ⵜⴰⵡⵔⵉⵔⵜ"),
+              _amazigh("MA-AZI", "placeOri", 2, "ⵜⴰⵙⴳⴰ ⵏ ⵓⵣⵉⵍⴰⵍ", "ⵓⵣⵉⵍⴰⵍ"),
+              half("MA-MID", "placeOri", 1, "إقليم ميدلت", "ميدلت", ("Arabic",), (("ar", "Arabic"),)),
+              half("XX-1", "placeOri", 1, "ⵎⵉⴷⵍⵜ", "", ("Tachelhit",), (("shi", "Tachelhit"),))]
+    listed = {"Zgh ": ["Zgh midelt ⵎⵉⴷⵍⵜ.ogg", "Zgh midelt.ogg", "Zgh tzm ⵓⵣⵉⵍⴰⵍ.ogg", "Zgh azilal ⴰⵣⵉⵍⴰⵍ.ogg"],
+              "Zgh-": ["Zgh-shi TaTa ⵟⴰⵟⴰ.ogg", "Zgh-shi-tmz tawrirt ⵜⴰⵡⵔⵉⵔⵜ.ogg", "Zgh-shi-tzm tawrirt ⵜⴰⵡⵔⵉⵔⵜ.oga"]}
+    rows = audio.series_candidates(halves, listed)
+    got = {(r["code"], r["field"], r["half"], r["match"], r["spelling"], r["language"], r["file"]) for r in rows}
+    assert got == {
+        ("MA-MID", "placeOri", "2", "less-type-word", "ⵎⵉⴷⵍⵜ", "Standard Moroccan Amazigh", "Zgh midelt ⵎⵉⴷⵍⵜ.ogg"),
+        ("MA-MID", "capitalOri", "2", "exact", "ⵎⵉⴷⵍⵜ", "Standard Moroccan Amazigh", "Zgh midelt ⵎⵉⴷⵍⵜ.ogg"),
+        ("MA-TAT", "placeOri", "2", "less-type-word", "ⵟⴰⵟⴰ", "Standard Moroccan Amazigh", "Zgh-shi TaTa ⵟⴰⵟⴰ.ogg"),
+        ("MA-TAI", "capitalOri", "2", "exact", "ⵜⴰⵡⵔⵉⵔⵜ", "Standard Moroccan Amazigh",
+         "Zgh-shi-tmz tawrirt ⵜⴰⵡⵔⵉⵔⵜ.ogg")}
+    # a Tachelhit half is not joined by the series, nor the Arabic half; a free form is not the construct state
+    assert {r["source"] for r in rows} == {audio.SERIES_SOURCE} and {r["tie"] for r in rows} == {"spelling-only"}
+    # the `#why` names the rule that let it count
+    tata = cand(code="MA-TAT", half=2, spelling="ⵟⴰⵟⴰ", language="Standard Moroccan Amazigh", match="less-type-word",
+                file="Zgh-shi TaTa ⵟⴰⵟⴰ.ogg", sources=(audio.SERIES_SOURCE,))
+    assert "the rule of 2026-12-21" in audio.why_for(tata, 1) and "tagged Tachelhit as well" in audio.why_for(tata, 1)
+    midelt = cand(code="MA-MID", half=2, spelling="ⵎⵉⴷⵍⵜ", language="Standard Moroccan Amazigh",
+                  file="Zgh midelt ⵎⵉⴷⵍⵜ.ogg", sources=(audio.SERIES_SOURCE,))
+    assert "the rule of 2026-12-21" in audio.why_for(midelt, 1) and "Tachelhit" not in audio.why_for(midelt, 1)
+    tawrirt = cand(code="MA-TAI", field="capitalOri", half=2, spelling="ⵜⴰⵡⵔⵉⵔⵜ", language="Standard Moroccan Amazigh",
+                   file="Zgh-shi-tmz tawrirt ⵜⴰⵡⵔⵉⵔⵜ.ogg", sources=(audio.SERIES_SOURCE,))
+    assert "tagged `tmz` (Tamazight) besides counts too" in audio.why_for(tawrirt, 1)
+    assert "`tmz`" not in audio.why_for(tata, 1)
+
+
+def test_the_zgh_series_counts_where_a_wiktionary_entry_uses_it():
+    halves = [_amazigh("MA-TIN", "capitalOri", 2, "ⵜⵉⵏⵖⵉⵔ")]
+    counting, untagged = audio.enwiktionary_candidates(
+        halves, {("en", "ⵜⵉⵏⵖⵉⵔ"): ["Zgh tinrhir ⵜⵉⵏⵖⵉⵔ.oga", "Zgh-shi-tzm tinrhir ⵜⵉⵏⵖⵉⵔ.ogg"]})
+    assert [r["file"] for r in counting] == ["Zgh tinrhir ⵜⵉⵏⵖⵉⵔ.oga"]
+    assert [r["file"] for r in untagged] == ["Zgh-shi-tzm tinrhir ⵜⵉⵏⵖⵉⵔ.ogg"]     # a tag not ruled on: a reader's
+
+
+def test_the_measurement_lists_the_zgh_series_by_its_prefixes(tmp_path, monkeypatch):
+    tata = _amazigh("MA-TAT", "placeOri", 2, "ⵜⴰⵙⴳⴰ ⵏ ⵟⴰⵟⴰ", "ⵟⴰⵟⴰ")
+    monkeypatch.setattr(audio, "native_halves", lambda: [tata])
+    monkeypatch.setattr(audio, "_open_wiktionaries", lambda cache: set())
+    commons = _Commons(files={"Zgh-shi TaTa ⵟⴰⵟⴰ.ogg": "Lucyin"}, listings={"Zgh-": ["Zgh-shi TaTa ⵟⴰⵟⴰ.ogg"]})
+    out = tmp_path / "measurement"
+    audio.measure_more(out_dir=out, untagged_path=tmp_path / "untagged.tsv", log=lambda *a: None,
+                       cache=_base_cache(tmp_path, commons))
+    assert {"Zgh ", "Zgh-"} <= {a.get("aiprefix") for a in commons.asked}
+    [row] = audio._read_tsv(out / audio.MORE_CANDIDATES)
+    assert (row["code"], row["field"], row["half"], row["spelling"], row["language"], row["source"], row["file"],
+            row["match"]) == ("MA-TAT", "placeOri", "2", "ⵟⴰⵟⴰ", "Standard Moroccan Amazigh", "commons-title-series",
+                              "Zgh-shi TaTa ⵟⴰⵟⴰ.ogg", "less-type-word")
+
+
 def test_a_batch_of_titles_stays_short_enough_for_commons_to_answer():
     from urllib.parse import urlencode
 
@@ -1340,6 +1445,88 @@ def test_the_title_probe_asks_commons_in_batches_it_answers(tmp_path):
     assert set(infos) == set(tifinagh) and not infos[tifinagh[0]]["missing"]
     assert commons.requests >= 2
     assert all(len(urlencode({"titles": a["titles"]})) <= audio.TITLES_BYTES for a in commons.asked)
+
+
+def _cantonese(code, field, spelling, short="", english=True):
+    langs = ("Cantonese", "English") if english else ("Cantonese",)
+    wikis = (("zh-yue", "Cantonese"), ("en", "English")) if english else (("zh-yue", "Cantonese"),)
+    return half(code, field, 1, spelling, short, langs, wikis)
+
+
+def test_cantonese_and_hokkien_titles_are_read_as_their_editions():
+    # ruled 2026-12-22, "Fix, measure, then apply": the tags `yue` and `nan` are the editions `zh-yue` and `zh-min-nan`
+    from src import wikipedia
+
+    assert wikipedia.wikis_for_language("Cantonese", "HKG") == ("zh-yue",)
+    assert wikipedia.wikis_for_language("Taiwanese Hokkien", "TWN") == ("zh-min-nan",)
+    assert audio.title_language("LL-Q9186 (yue)-Justinrleung-香港.wav") == "zh-yue"
+    assert audio.title_language("File:Zh-yue-香港.ogg") == "zh-yue"
+    assert audio.title_language("Zh-yue-南京.opus") == "zh-yue"
+    assert audio.title_language("LL-Q36495 (nan)-Kokhanloong2019-福建.wav") == "zh-min-nan"
+    assert audio.title_language("Zh-nan-czhu, Dong1-hua5 Ming5-gog4.ogg") == "zh-min-nan"
+    assert audio.title_language("LL-Q9192 (cmn)-Assassas77-香港.wav") == "zh"          # Mandarin as before
+    # Lingua Libre's Cantonese series now serves the Cantonese edition, and no other
+    assert audio.prefixes_for("zh-yue") == ["LL-Q9186 (yue)-"]
+    assert "LL-Q9186 (yue)-" not in audio.prefixes_for("zh")
+    assert audio.prefixes_for("zh-min-nan") == []                  # no Min Nan series is listed
+
+
+def test_a_yue_title_is_cantonese():
+    # ruled 2026-12-22, "Teach the tool, take it": English Wiktionary's `Yue-<jyutping>` recordings are Cantonese
+    for title in ("Yue-jung1waan4.ogg", "File:Yue-gwong2zau1.opus", "Yue-yat6bun2.ogg", "Yue-香港.oga", "yue-香港.oga"):
+        assert audio.title_language(title) == "zh-yue", title
+    for other in ("Yuen Long.ogg", "Yue.ogg", "Yue Fei.ogg", "Hyue-x.ogg"):
+        assert audio.title_language(other) == "", other
+
+
+def test_a_yue_file_an_english_wiktionary_entry_uses_counts_for_a_cantonese_half_only():
+    central = [_cantonese("HKG.1_1", "capitalOri", "中環"), _cantonese("HKG.3_1", "capitalOri", "中環")]
+    canton = half("CN-GD", "capitalOri", 1, "广州", "", ("Mandarin Chinese",), (("zh", "Mandarin Chinese"),))
+    japan = half("JPN", "placeOri", 1, "日本", "", ("Japanese",), (("ja", "Japanese"),))
+    entries = {("en", "中環"): ["Yue-jung1waan4.ogg"], ("en", "广州"): ["Yue-gwong2zau1.opus"],
+               ("en", "日本"): ["Yue-yat6bun2.ogg", "Ja-nihon.ogg"]}
+    counting, untagged = audio.enwiktionary_candidates(central + [canton, japan], entries)
+    assert sorted((r["code"], r["language"], r["file"]) for r in counting) == [
+        ("HKG.1_1", "Cantonese", "Yue-jung1waan4.ogg"), ("HKG.3_1", "Cantonese", "Yue-jung1waan4.ogg"),
+        ("JPN", "Japanese", "Ja-nihon.ogg")]
+    assert untagged == []          # a `Yue-` file on a Mandarin or a Japanese half is refused, not left to a reader
+    # the same in a half's own-language Wiktionary
+    counting, untagged = audio.wiktionary_candidates([canton, japan], {("zh", "广州"): ["Yue-gwong2zau1.opus"],
+                                                                       ("ja", "日本"): ["Yue-yat6bun2.ogg"]})
+    assert counting == [] and untagged == []
+    # the `#why` names the rule that let it count
+    c = cand(code="HKG.1_1", field="capitalOri", spelling="中環", language="Cantonese", file="Yue-jung1waan4.ogg",
+             sources=(audio.ENWIKT_SOURCE,))
+    assert "the rule of 2026-12-22: a `Yue-` title is Cantonese" in audio.why_for(c, 1)
+    assert "Yue-" not in audio.why_for(cand(file="LL-Q9186 (yue)-Justinrleung-香港.wav"), 1).split("; says")[1]
+
+
+def test_lingua_libres_cantonese_series_joins_a_cantonese_half_only():
+    halves = [_cantonese("HKG", "placeOri", "香港"),
+              half("CN-GD", "capitalOri", 1, "香港", "", ("Mandarin Chinese",), (("zh", "Mandarin Chinese"),))]
+    got = audio.lingua_libre_candidates(halves, {"LL-Q9186 (yue)-": ["LL-Q9186 (yue)-Justinrleung-香港.wav"],
+                                                 "LL-Q9192 (cmn)-": ["LL-Q9192 (cmn)-Assassas77-香港.wav"]})
+    assert sorted((r["code"], r["language"], r["file"], r["_speaker"]) for r in got) == [
+        ("CN-GD", "Mandarin Chinese", "LL-Q9192 (cmn)-Assassas77-香港.wav", "Assassas77"),
+        ("HKG", "Cantonese", "LL-Q9186 (yue)-Justinrleung-香港.wav", "Justinrleung")]
+
+
+def test_a_hokkien_file_counts_for_a_hokkien_half_in_its_own_wiktionary():
+    hokkien = half("XX", "placeOri", 1, "臺灣", "", ("Taiwanese Hokkien",), (("zh-min-nan", "Taiwanese Hokkien"),))
+    mandarin = half("YY", "placeOri", 1, "臺灣", "", ("Taiwanese Mandarin",), (("zh", "Taiwanese Mandarin"),))
+    counting, untagged = audio.wiktionary_candidates(
+        [hokkien, mandarin], {("zh-min-nan", "臺灣"): ["Zh-nan-czhu, tai5 uang1.ogg"],
+                              ("zh", "臺灣"): ["Zh-nan-czhu, tai5 uang1.ogg"]})
+    assert [(r["code"], r["language"], r["file"]) for r in counting] == [
+        ("XX", "Taiwanese Hokkien", "Zh-nan-czhu, tai5 uang1.ogg")]
+    assert untagged == []
+
+
+def test_the_title_probe_asks_a_cantonese_half_under_both_its_tags():
+    hk = _cantonese("HKG", "placeOri", "香港", english=False)
+    titles = {r["file"] for r in audio.title_candidates([hk])}
+    assert titles == {f"{tag}-香港.{ext}" for tag in ("Zh-yue", "Yue") for ext in audio.PROBE_EXTENSIONS}
+    assert audio.probe_tags("gl") == ("Gl",) and audio.probe_tags("zh-yue") == ("Zh-yue", "Yue")
 
 
 def _capital_record(item, label, files, code="IT-FC"):

@@ -687,7 +687,7 @@ def _card_by_iso(keys: Path) -> dict[str, str]:
         for col in ("iso3166_2", "crosswalk_key", "iso_candidate"):
             if r.get(col):
                 hits[r[col]].add(r["code"])
-        if re.fullmatch(r"[A-Z]{2}-[A-Z0-9]{1,3}", r["code"]):
+        if re.fullmatch(r"[A-Z]{2}-[A-Z0-9]{1,4}", r["code"]):
             hits[r["code"]].add(r["code"])
         for old in (r.get("former_codes") or "").replace(",", " ").split():
             hits[old].add(r["code"])

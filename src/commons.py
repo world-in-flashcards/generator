@@ -227,6 +227,24 @@ FAIR_USE = "Fair use"
 SET_ASIDE_NONFREE = ("a non-free upload to English Wikipedia; no unfree picture ships "
                      "(ruled 2026-10-20 by Jens Nordmark (@nordmarj))")
 
+# **Public domain in the United States alone is not free enough**: every picture the deck ships
+# is shareable (ruled 2026-10-20 by Jens Nordmark (@nordmarj)), and there is no "too simple to
+# copyright" route (ruled 2026-10-21 by Jens Nordmark (@nordmarj)). English Wikipedia keeps files
+# that are free only in the United States - a logo too simple to copyright there
+# (`{{PD-ineligible-USonly}}`), a work published there long ago (`{{PD-US}}`) - and its licence
+# record reads `PD` / `Public domain` for the first kind exactly as for a file free everywhere.
+# The file page tells them apart: every tag of that kind files the page under
+# :data:`US_ONLY_CATEGORY` (measured 2026-12-22 on Hong Kong's `Eastern D.svg`, `SaiKung D.svg`
+# and `Yuen Long District Council logo.svg`), and `{{PD-US}}` states its terms as
+# :data:`US_ONLY_TERMS`. A page that carries both a US-only tag and a free one is set aside too:
+# the US-only tag is taken as stated.
+US_ONLY_CATEGORY = "Category:All free in US media"
+US_ONLY_TERMS = "public domain in the united states"
+US_ONLY_SHORT = re.compile(r"^PD-US(?:-?only)?$", re.IGNORECASE)
+SET_ASIDE_US_ONLY = ("public domain in the United States only; every picture shipped is shareable and "
+                     "there is no \"too simple to copyright\" route (ruled 2026-10-20 and 2026-10-21 by "
+                     "Jens Nordmark (@nordmarj))")
+
 # `assets/notes/choices.tsv`: the file a person chose for a region's flag or emblem, over what
 # Wikidata names - or one a reading put forward (`by` = `reading`), which only a person's
 # choice outranks the looks with. In `assets/` because it is a ruling, and no script can rebuild one.
@@ -747,6 +765,8 @@ def apply_licences(found: list[Candidate], licences) -> list[Candidate]:
     **A non-free upload to English Wikipedia** has a licence (:data:`FAIR_USE`) and a rationale on
     its own file page, which :func:`metadata` reads, so it is set aside with its own reason
     (:data:`SET_ASIDE_NONFREE`): no unfree picture ships (ruled 2026-10-20 by Jens Nordmark (@nordmarj)).
+    **A file free in the United States alone** (:func:`is_us_only`) is set aside likewise
+    (:data:`SET_ASIDE_US_ONLY`), with the evidence as its detail.
     """
     out: list[Candidate] = []
     for c in found:
@@ -757,6 +777,8 @@ def apply_licences(found: list[Candidate], licences) -> list[Candidate]:
                           f"credited to {credit}" if credit else "")
         elif not c.set_aside and is_unfree(meta):
             c = Candidate(c.code, c.role, c.filename, SET_ASIDE_NONFREE, meta.get("licence", ""))
+        elif not c.set_aside and is_us_only(meta):
+            c = Candidate(c.code, c.role, c.filename, SET_ASIDE_US_ONLY, is_us_only(meta))
         out.append(c)
     return out
 
@@ -766,6 +788,25 @@ def is_unfree(meta) -> bool:
     or a licence written `Fair use`."""
     meta = meta or {}
     return bool(meta.get("nonfree")) or meta.get("licence", "").strip().lower() == FAIR_USE.lower()
+
+
+def is_us_only(meta) -> str:
+    """Why a file's licence record says it is free in the United States alone, or ``""``.
+
+    Three signs, any one enough: the file page is filed under :data:`US_ONLY_CATEGORY`
+    (``us_only``, which :func:`local_metadata` reads for English Wikipedia's own uploads), the licence's short
+    name is `PD-US` or `PD-USonly`, or its terms read `Public domain in the United States`.
+    """
+    meta = meta or {}
+    licence = str(meta.get("licence", "")).strip()
+    terms = _clean(str(meta.get("terms", ""))).strip().lower()
+    if meta.get("us_only"):
+        return f"the file page is in {US_ONLY_CATEGORY}"
+    if US_ONLY_SHORT.match(licence):
+        return f"licence {licence}"
+    if terms == US_ONLY_TERMS:
+        return "licence terms: Public domain in the United States"
+    return ""
 
 
 def apply_rejections(found: list[Candidate], rejected) -> list[Candidate]:
@@ -1223,7 +1264,8 @@ def metadata(filenames, session: requests.Session | None = None,
         batch = names[start:start + METADATA_BATCH]
         response = _get(http, API, params={
             "action": "query", "format": "json", "prop": "imageinfo",
-            "iiprop": "extmetadata", "iiextmetadatafilter": "LicenseShortName|" + CREDIT_FILTER,
+            "iiprop": "extmetadata",
+            "iiextmetadatafilter": "LicenseShortName|UsageTerms|" + CREDIT_FILTER,
             "titles": "|".join("File:" + n for n in batch),
         })
         # The API normalises titles (underscores, first-letter case), so map them back.
@@ -1236,6 +1278,7 @@ def metadata(filenames, session: requests.Session | None = None,
             out[original] = {
                 "licence": _clean(meta.get("LicenseShortName", {}).get("value", "")),
                 "credit": credit_of(meta),
+                "terms": _clean(meta.get("UsageTerms", {}).get("value", "")),
             }
             if needs_page(meta):
                 reread.add(original)
@@ -1269,10 +1312,13 @@ def local_metadata(filenames, session: requests.Session | None = None) -> dict[s
     names = list(dict.fromkeys(filenames))
     for start in range(0, len(names), METADATA_BATCH):
         batch = names[start:start + METADATA_BATCH]
+        # The page's categories, filtered to the one that marks a file free in the United States
+        # alone (:func:`is_us_only`): at most one per page, so a batch never continues.
         response = _get(http, EN_API, params={
-            "action": "query", "format": "json", "prop": "imageinfo",
+            "action": "query", "format": "json", "prop": "imageinfo|categories",
             "iiprop": "extmetadata",
-            "iiextmetadatafilter": "LicenseShortName|" + CREDIT_FILTER + "|NonFree",
+            "iiextmetadatafilter": "LicenseShortName|UsageTerms|" + CREDIT_FILTER + "|NonFree",
+            "clcategories": US_ONLY_CATEGORY, "cllimit": "max",
             "titles": "|".join("File:" + n for n in batch),
         })
         payload = response.json().get("query", {})
@@ -1292,6 +1338,8 @@ def local_metadata(filenames, session: requests.Session | None = None) -> dict[s
                 "source": EN_FILE_PAGE + quote(original.replace(" ", "_")),
                 "repository": LOCAL,
                 "nonfree": _clean(meta.get("NonFree", {}).get("value", "")).lower() == "true",
+                "terms": _clean(meta.get("UsageTerms", {}).get("value", "")),
+                "us_only": any(c.get("title") == US_ONLY_CATEGORY for c in page.get("categories", ())),
             }
             if needs_page(meta):
                 reread.add(original)
@@ -2223,6 +2271,8 @@ def judge_walk(finds, evidence: WalkEvidence) -> list[dict]:
             state, detail = WALK_NO_LICENCE, SET_ASIDE_NO_LICENCE
         elif is_unfree(lic):
             state, detail = WALK_NO_LICENCE, SET_ASIDE_NONFREE
+        elif is_us_only(lic):
+            state, detail = WALK_NO_LICENCE, SET_ASIDE_US_ONLY
         elif asset_role in ev.filled.get(code, ()):
             state, detail = WALK_FILLED, "an asset layer already fills this role"
         elif (code, asset_role) in ev.ruled:

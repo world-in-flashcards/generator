@@ -995,6 +995,84 @@ def test_a_licence_written_fair_use_is_unfree_without_the_flag():
     assert got[0].set_aside == commons.SET_ASIDE_NONFREE
 
 
+class CategorisedWikis(TwoWikis):
+    """English Wikipedia answering `prop=imageinfo|categories` as it does, filtered by `clcategories`."""
+
+    def __init__(self, commons_pages, english_pages, categories):
+        super().__init__(commons_pages, english_pages)
+        self.categories = categories
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        answer = super().get(url, params, headers, timeout)
+        if url == commons.EN_API and "categories" in params.get("prop", ""):
+            wanted = params.get("clcategories", "")
+            for page in answer.payload["query"]["pages"].values():
+                cats = [c for c in self.categories.get(page["title"].removeprefix("File:"), ())
+                        if not wanted or c in wanted.split("|")]
+                if cats:
+                    page["categories"] = [{"ns": 14, "title": c} for c in cats]
+        return answer
+
+
+def us_page(licence, terms):
+    page = file_page(licence, "Somebody")
+    page["imageinfo"][0]["extmetadata"]["UsageTerms"] = {"value": terms}
+    return page
+
+
+# English Wikipedia's own records, as read on 2026-12-22: Hong Kong's district logo is tagged
+# `{{PD-ineligible-USonly}}` and its record reads `PD` / `Public domain` like any free file; only
+# its category tells; Sancti Spiritus's arms are `{{PD-US}}`; Jeju's seal is plain `{{PD}}`.
+EASTERN = "Eastern D.svg"
+SANCTI = "Coat of arms of Sancti Spiritus Province.svg"
+JEJU = "Seal of Jeju.svg"
+US_TERMS = '<a href="//en.wikipedia.org/wiki/Public_domain" title="Public domain">Public domain</a> in the United States'
+
+
+@pytest.fixture
+def us_only_wikis(monkeypatch):
+    monkeypatch.setattr(commons.time, "sleep", lambda seconds: None)
+    return CategorisedWikis(
+        commons_pages={},
+        english_pages={EASTERN: us_page("PD", "Public domain"),
+                       SANCTI: us_page("PD-US", US_TERMS),
+                       JEJU: us_page("PD", "Public domain")},
+        categories={EASTERN: ["Category:Governmental logos", commons.US_ONLY_CATEGORY,
+                              "Category:All free in US media trademark"],
+                    SANCTI: ["Category:All free media"], JEJU: ["Category:All free media"]})
+
+
+def test_a_file_free_in_the_united_states_alone_is_set_aside(us_only_wikis):
+    # No "too simple to copyright" route and every picture shareable (ruled 2026-10-20 and
+    # 2026-10-21 by Jens Nordmark (@nordmarj)): a local upload free only in the United States is
+    # refused like a non-free one, by the one licence check both fetches share.
+    licences = commons.metadata([EASTERN, SANCTI, JEJU], us_only_wikis)
+    assert licences[EASTERN]["us_only"] and licences[EASTERN]["licence"] == "PD"
+    assert not licences[SANCTI]["us_only"] and not licences[JEJU]["us_only"]
+    asked = [p for url, p in us_only_wikis.asked if url == commons.EN_API]
+    assert asked, "English Wikipedia was asked"
+    found = [commons.Candidate("HKG.2_1", "arms", EASTERN), commons.Candidate("CUB.14_1", "arms", SANCTI),
+             commons.Candidate("KR-49", "arms", JEJU)]
+    got = commons.apply_licences(found, licences)
+    assert [c.set_aside for c in got] == [commons.SET_ASIDE_US_ONLY, commons.SET_ASIDE_US_ONLY, ""]
+    assert got[0].detail == f"the file page is in {commons.US_ONLY_CATEGORY}"
+    assert got[1].detail == "licence PD-US"
+
+
+def test_the_us_only_signs_each_suffice_and_nothing_else_trips_them():
+    assert commons.is_us_only({"licence": "PD", "us_only": True})
+    assert commons.is_us_only({"licence": "PD-USonly"}) and commons.is_us_only({"licence": "pd-us"})
+    assert commons.is_us_only({"licence": "Public domain", "terms": US_TERMS})
+    for free in ({"licence": "Public domain", "terms": "Public domain"}, {"licence": "PD-US-expired"},
+                 {"licence": "CC BY-SA 4.0"}, {"licence": "PD", "terms": "Public domain in the United States and Cuba"},
+                 {}):
+        assert not commons.is_us_only(free), free
+    # A non-free file keeps its own, earlier reason.
+    got = commons.apply_licences([commons.Candidate("X", "flag", "A.png")],
+                                 {"A.png": {"licence": "Fair use", "us_only": True}})
+    assert got[0].set_aside == commons.SET_ASIDE_NONFREE
+
+
 def test_a_file_with_no_licence_and_no_fair_use_rationale_is_still_refused(tmp_path, two_wikis):
     # Quebec's arms: no licence template on Commons, and English Wikipedia only mirrors the
     # Commons file (`shared`) rather than holding a non-free upload of its own. Nothing licenses
@@ -1336,7 +1414,7 @@ def test_a_credit_is_the_artist_else_the_attribution(no_pause):
     assert got["Both.svg"]["credit"] == "Ana"                                   # `Artist` wins where it speaks
     assert got["Flag of Zaragoza (province).svg"]["credit"] == "Willtron"       # a licence template's author
     # Both keys are asked for, and nothing more is asked once every file has an author.
-    assert wiki.asked == [("imageinfo", "LicenseShortName|Artist|Attribution",
+    assert wiki.asked == [("imageinfo", "LicenseShortName|UsageTerms|Artist|Attribution",
                            "File:Both.svg|File:Flag of Zaragoza (province).svg")]
 
 
@@ -1349,9 +1427,9 @@ def test_a_coat_of_arms_template_names_the_author_the_api_does_not(no_pause):
                      wikitext={arms: COA_PAGE % "{{U|Spedona}}",
                                "Silent.gif": "from: http://example.org/flags.htm\n{{GFDL|migration=relicense}}"})
     got = commons.metadata([arms, "Named.svg", "Silent.gif", "Unlicensed.png"], wiki, fallback=False)
-    assert got[arms] == {"licence": "CC BY-SA 3.0", "credit": "Spedona"}
+    assert got[arms] == {"licence": "CC BY-SA 3.0", "credit": "Spedona", "terms": ""}
     assert got["Silent.gif"]["credit"] == ""           # a page that names nobody keeps an empty credit
-    assert got["Unlicensed.png"] == {"licence": "", "credit": ""}
+    assert got["Unlicensed.png"] == {"licence": "", "credit": "", "terms": ""}
     # The wikitext is asked for once, and only for the licensed files the API named nobody for.
     assert [a for a in wiki.asked if a[0] == "revisions"] == [("revisions", "", "File:" + arms + "|File:Silent.gif")]
     assert not [a for a in wiki.asked if a[0] == "parse"]

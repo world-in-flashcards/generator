@@ -113,6 +113,109 @@ def test_a_settlement_infobox_whose_type_is_an_area_is_refused():
     assert not cp.settlement(_page("Rock Sound", 3, categories=(), lead="{{Infobox magazine | name = R }}"))[0]
 
 
+# --- a disambiguated #why title: the bare title is another place -------------------------------------
+
+ABERDEEN_WHY = "the District Office's locality https://en.wikipedia.org/wiki/Aberdeen,_Hong_Kong"
+
+
+def _aberdeen_cache(hong_kong_is_a_place: bool) -> dict:
+    lead = ("{{Infobox Chinese | t = 香港仔 }}\n'''Aberdeen''' is an area on southwest [[Hong Kong Island]]."
+            if hong_kong_is_a_place else "{{Infobox Chinese | t = 香港仔 }}\n'''Aberdeen''' is a harbour.")
+    return {"title:Aberdeen, Hong Kong": _page("Aberdeen, Hong Kong", 23910387, 5, 22.2478, 114.1517,
+                                               categories=("Urban areas of Hong Kong",), lead=lead),
+            "pageid:23910387": _page("Aberdeen, Hong Kong", 23910387, 5, 22.2478, 114.1517, asked="pageid:23910387",
+                                     categories=("Urban areas of Hong Kong",), lead=lead),
+            "title:Aberdeen": _page("Aberdeen", 1, 7, 57.15, -2.11, categories=("Cities in Scotland",))}
+
+
+def test_where_the_why_names_a_disambiguated_title_the_bare_title_is_never_asked():
+    p = _plan("Aberdeen", why=ABERDEEN_WHY)
+    assert (p["why"], p["exact"], cp.asked_titles(p)) == (["Aberdeen, Hong Kong"], "", ["Aberdeen, Hong Kong"])
+    row = cp.decide(p, _aberdeen_cache(hong_kong_is_a_place=False))
+    assert (row["status"], row["title_used"], row["lat"]) == (cp.NOT_A_SETTLEMENT, "Aberdeen, Hong Kong", "")
+    assert "'Aberdeen' " not in row["note"] and "57.15" not in row["note"]
+    # no #why title: the exact title is asked, as before
+    assert cp.asked_titles(_plan("Aberdeen")) == ["Aberdeen"] and _plan("Aberdeen")["exact"] == "Aberdeen"
+    # a #why naming the bare title itself keeps it
+    assert cp.asked_titles(_plan("Aberdeen", why="[[Aberdeen]]")) == ["Aberdeen"]
+
+
+def test_a_why_cite_by_page_id_to_a_disambiguated_title_drops_the_bare_title_too():
+    p = _plan("Aberdeen", why="wiki:en:23910387@5")
+    assert p["why"] == [] and p["why_ids"] == [23910387]
+    row = cp.decide(p, _aberdeen_cache(hong_kong_is_a_place=False))
+    assert (row["status"], row["title_used"], row["lat"]) == (cp.NOT_A_SETTLEMENT, "Aberdeen, Hong Kong", "")
+
+
+def test_the_disambiguated_article_gives_its_own_point():
+    row = cp.decide(_plan("Aberdeen", why=ABERDEEN_WHY), _aberdeen_cache(hong_kong_is_a_place=True))
+    assert (row["status"], row["title_used"], row["pageid"], row["lat"], row["lon"]) == \
+        (cp.POINT, "Aberdeen, Hong Kong", 23910387, "22.247800", "114.151700")
+
+
+def test_fetch_never_asks_the_bare_title_where_the_why_names_a_disambiguated_one(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(wikipedia, "PAUSE_SECONDS", 0)
+    notes = tmp_path / "regions.tsv"
+    notes.write_text(f"\ufeffcode\tcapitalEng\t#why\nHKG.11_1\tAberdeen\tcapitalEng: {ABERDEEN_WHY}\n",
+                     encoding="utf-8")
+    asked: list[str] = []
+
+    class Http:
+        def get(self, url, params=None, headers=None, timeout=None):
+            asked.extend((params.get("titles") or "").split("|"))
+            return _Response({"query": {"pages": []}})
+
+    cp.fetch(["HKG.11_1"], tmp_path, notes=notes, index=tmp_path / "none.tsv", http=Http(),
+             mirror=tmp_path / "wikipedia", sleep=lambda seconds: None)
+    assert [t for t in asked if t] == ["Aberdeen, Hong Kong"]
+
+
+# --- an infobox that holds only the name: the lead decides -------------------------------------------
+
+CHINESE = "{{Infobox Chinese\n| t = 元朗\n| j = jyun4 long5\n}}\n"
+
+
+@pytest.mark.parametrize("lead, place", [
+    (CHINESE + "'''Yuen Long''' is a town in the western north [[New Territories]], Hong Kong.", True),
+    (CHINESE + "'''Tai Po''' is an [[List of areas of Hong Kong|area]] in the [[New Territories]] of Hong Kong.",
+     True),
+    (CHINESE + "[[File:MK.jpg|thumb|Night in [[Mong Kok]]]]\n'''Mong Kok''' (), also spelled '''Mongkok''', "
+               "is an area in [[Kowloon]], [[Hong Kong]].", True),
+    (CHINESE + "'''Wong Tai Sin''' or '''Huang Daxian''' () is a Chinese Taoist deity popular in [[Jinhua]].", False),
+    (CHINESE + "'''Sha Tin District''' is one of the 18 [[districts of Hong Kong]].", False),
+    (CHINESE + "'''Southern District''' is a district of Hong Kong.", False),
+    (CHINESE + "'''Mai Po''' is a protected area in the New Territories.", False),
+    (CHINESE + "'''Kowloon''' (九龍) lies north of the harbour.", False),
+    ("{{Infobox saint | name = Wong Tai Sin }}\n" + CHINESE + "'''Wong Tai Sin''' is an area in Hong Kong.", False),
+])
+def test_under_infobox_chinese_the_leads_first_sentence_decides(lead, place):
+    assert cp.settlement(_page("X", 1, categories=("Urban areas of Hong Kong",), lead=lead))[0] is place
+
+
+def test_a_category_still_decides_before_the_lead():
+    lead = CHINESE + "'''Islands''' is an area of Hong Kong."
+    assert not cp.settlement(_page("Islands District", 1, categories=("Districts of Hong Kong",), lead=lead))[0]
+    assert cp.settlement(_page("Tuen Mun", 2, categories=("Populated coastal places in Hong Kong",),
+                               lead=CHINESE + "'''Tuen Mun''' or '''Castle Peak'''."))[0]
+
+
+_CACHE = cp.DEST / cp.CACHE_FILE
+
+
+@pytest.mark.skipif(not _CACHE.exists(), reason="the stored capital pages are not on this machine")
+def test_the_stored_hong_kong_pages():
+    cache = cp.read_cache()
+    titles = ("Aberdeen, Hong Kong", "Wan Chai", "Mong Kok", "Sham Shui Po", "Tai Po", "Yuen Long")
+    stored = {t: cache.get(f"title:{t}") for t in titles + ("Wong Tai Sin",)}
+    if any(a is None for a in stored.values()):
+        pytest.skip("a Hong Kong page is not in this cache")
+    assert [t for t in titles if not cp.settlement(stored[t])[0]] == []
+    assert not cp.settlement(stored["Wong Tai Sin"])[0]           # the deity's article
+    row = cp.decide(_plan("Aberdeen", why=ABERDEEN_WHY), cache)
+    assert (row["status"], row["title_used"]) == (cp.POINT, "Aberdeen, Hong Kong")
+    assert abs(float(row["lat"]) - 22.25) < 0.05 and abs(float(row["lon"]) - 114.15) < 0.05
+
+
 # --- redirects and followups -------------------------------------------------------------------------
 
 def test_a_redirect_is_followed_and_written_down():

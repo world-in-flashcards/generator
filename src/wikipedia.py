@@ -842,7 +842,7 @@ def _say(text: str) -> None:
 
 def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
          reports_dir: Path = Path("reports"), notes_file: Path = datasets.resolve("assets/notes/regions.tsv"),
-         followups: bool = True, planned=None) -> int:
+         followups: bool = True, planned=None, unanswered: set[str] = frozenset()) -> int:
     """Store the English and native pages of the live regions; with ``planned`` (units of
     `second_level_planned.tsv`, each with an item), of those units instead, indexed under each unit's key in the
     ``planned_*`` files and leaving the cards' files as they stand. A planned unit has no row of its own, so its
@@ -850,7 +850,12 @@ def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
 
     The run writes from the Wikidata report in ``reports_dir`` and refuses, writing nothing, when the report is
     missing or empty, or when ``only`` reaches a region the report holds no record for (one the store's gaps already
-    give as unanswered excepted): the rows of a region left out of the report would leave the store with it."""
+    give as unanswered excepted): the rows of a region left out of the report would leave the store with it.
+
+    ``unanswered`` names regions the report was just refreshed for and Wikidata did not answer (a new card whose unit
+    has no item, as Niue's Alofi North and Alofi South): a narrowed pull cannot otherwise tell them from a stale
+    report, and so could never store a new card that has no item. They are excepted as the store's no-record gaps are,
+    and written as such gaps, as a full pull writes them; a region the report does hold a record for is refused."""
     from . import wikidata
     from .notedata import country_of
 
@@ -871,7 +876,11 @@ def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
     codes = live_codes() if planned is None else [u.key for u in planned]
     if only and planned is None:
         codes = [c for c in codes if c in only or country_of(c) in only]
-        unanswered = {g["code"] for g in read_tsv(dest / gaps_file) if g["reason"] == NO_RECORD_REASON}
+        answered = sorted(c for c in unanswered if c in records)
+        if answered:
+            raise ValueError(f"named as unanswered, but the report holds a record for: {' '.join(answered)}")
+        unanswered = set(unanswered) | {g["code"] for g in read_tsv(dest / gaps_file)
+                                        if g["reason"] == NO_RECORD_REASON}
         unrecorded = [c for c in codes if c not in records and c not in unanswered]
         if unrecorded:
             raise wikidata.ReportMissing(

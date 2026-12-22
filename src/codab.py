@@ -176,6 +176,68 @@ def read_level(iso3: str, level: int, dest: Path = DEST):
     return out.set_index("pcode")
 
 
+# The language tag COD-AB gives a name column that holds a code, not a name: South Africa's `adm1_name1`, `adm2_name1`
+# and `adm3_name1` hold the Municipal Demarcation Board's codes (`WC`, `DC21`, `ETH`), tagged so; measured on the
+# edition, no other country's column carries the tag. A tier's reader keeps such a column as it is, for a route
+# that reads it, and never takes it for a name.
+CODE_TAG = "id"
+# The name columns a unit has at a level, with their tags: ``adm{n}_name`` tagged ``lang``, ``adm{n}_name1`` ``lang1``...
+NAME_SLOTS = ("", "1", "2", "3")
+
+
+def _tagged_names(row, level: int) -> list[tuple[str, str]]:
+    """``[(tag, name)]`` of a unit's name columns at a level, in the columns' order, the empty ones left out."""
+    out = []
+    for slot in NAME_SLOTS:
+        lang, name = row.get(f"lang{slot}"), row.get(f"adm{level}_name{slot}")
+        if isinstance(name, str) and name.strip():
+            out.append((lang.strip() if isinstance(lang, str) else "", name.strip()))
+    return out
+
+
+def tier_names(row, level: int) -> tuple[str, str]:
+    """``(English name, native name)`` of a unit at any level: the first name tagged English, else the first name; the
+    first name tagged neither English nor `CODE_TAG`, else the English name. A column tagged `CODE_TAG` is no name."""
+    names = [(lang, name) for lang, name in _tagged_names(row, level) if lang != CODE_TAG]
+    english = next((name for lang, name in names if lang == "en"), names[0][1] if names else "")
+    native = next((name for lang, name in names if lang and lang != "en"), english)
+    return english, native
+
+
+def read_tier(iso3: str, level: int, dest: Path = DEST):
+    """One country's units at a level as a tier of cards is drawn from them (`BoundaryStore.admin2_cod`), indexed by
+    P-code: ``pcode``, ``name_en`` and ``name_local`` (`tier_names`), ``version``, ``valid_on``, every name column
+    and its tag as the edition has them (``adm2_name``, ``lang``, ``adm2_name1``, ``lang1``...), and the geometry;
+    rows sharing a P-code dissolved. **Raises FileNotFoundError** where the pinned edition is absent or half pulled,
+    and LookupError where it holds no unit of the country at that level, never an empty frame: a tier is never read
+    from anything else."""
+    import geopandas as gpd
+    import pyogrio
+
+    if not is_present(dest):
+        raise FileNotFoundError(f"no complete COD-AB edition {EDITION} at {path(dest)} ({FILE_BYTES} bytes); "
+                                f"`uv run python -m src.codab --pull`")
+    if not iso3.isalpha() or len(iso3) != 3 or level not in (1, 2, 3, 4):
+        raise ValueError(f"not a COD-AB layer: {iso3!r} admin{level}")
+    pyogrio.set_gdal_config_options({"OGR_ORGANIZE_POLYGONS": "ONLY_CCW"})
+    names = [f"adm{level}_name{slot}" for slot in NAME_SLOTS] + [f"lang{slot}" for slot in NAME_SLOTS]
+    frame = pyogrio.read_dataframe(source(dest), layer=f"admin{level}", where=f"iso3 = '{iso3.upper()}'",
+                                   columns=[f"adm{level}_pcode", "iso3", *names, "version", "valid_on"])
+    if frame.empty:
+        raise LookupError(f"COD-AB edition {EDITION} holds no admin{level} unit of {iso3}")
+    records = frame.drop(columns=["geometry", "iso3"]).to_dict("records")
+    pairs = [tier_names(r, level) for r in records]
+    columns = {"pcode": frame[f"adm{level}_pcode"].astype(str).values,
+               "name_en": [english for english, _ in pairs], "name_local": [native for _, native in pairs],
+               "version": frame["version"].astype(str).values,
+               "valid_on": frame["valid_on"].astype(str).str[:10].values}
+    columns.update({column: [r[column] if isinstance(r[column], str) else "" for r in records] for column in names})
+    out = gpd.GeoDataFrame(columns, geometry=frame.geometry.values, crs=frame.crs).to_crs("EPSG:4326")
+    if not out["pcode"].is_unique:
+        out = out.dissolve(by="pcode", as_index=False, aggfunc="first")
+    return out.set_index("pcode", drop=False).sort_index()
+
+
 def read_unit(iso3: str, level: int, pcode: str, dest: Path = DEST):
     """One unit's polygon at any level, by its P-code - for ``boundaries.OVERTURE_PIECES_MOVED``'s clips.
 

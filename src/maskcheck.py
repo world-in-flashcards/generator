@@ -599,8 +599,16 @@ def ruled_by_hand(row: dict) -> bool:
     return BY_HAND in note and (not says_not_the_name(note) or CONFIRMED_NOT_THE_NAME in note)         and SUPERSEDED not in note
 
 
-def where(quad, rows) -> tuple[str, list[int]]:
-    """Where a finding lies against a file's table rows ``[(line, row), ...]``, and the lines there."""
+def where(quad, rows, arc=()) -> tuple[str, list[int]]:
+    """Where a finding lies against a file's table rows ``[(line, row), ...]``, and the lines there.
+
+    A row is there when it holds :data:`OVERLAP_AT` of the reading, or the reading holds that much
+    of the row. A polar reading is measured by its ``arc`` (:meth:`Window.arc_of`), the chain of
+    short quads along its letters, never by ``quad``, the upright box round the whole curve: that
+    box is mostly the disc inside the ring and the lettering beside it, so a painted name at one
+    end of an arc lies inside the box of the type phrase read along the rest of it - iLembe's
+    `UMASIPALA WESIFUNDA`, left legible as a type phrase is, held 0.65 of the painted `ILEMBE`
+    band in its box and 0.18 of it in its arc."""
     from .textmask import MaskProblem, paints, parse_quad
 
     there = []
@@ -611,7 +619,11 @@ def where(quad, rows) -> tuple[str, list[int]]:
             other = parse_quad(row["quad"])
             # Either way round: a whole line in the table over one word read here, or one word
             # boxed in the table inside a whole line read here.
-            if max(covered(quad, other), covered(other, quad)) >= OVERLAP_AT:
+            if arc:
+                share = max(_chain_inside(arc, other), covered_by(other, arc))
+            else:
+                share = max(covered(quad, other), covered(other, quad))
+            if share >= OVERLAP_AT:
                 there.append((line, row))
         except MaskProblem:
             continue
@@ -862,6 +874,20 @@ def covered_by(quad, others) -> float:
     if not points:
         return 0.0
     return sum(any(_in_quad(p, other) for other in others) for p in points) / len(points)
+
+
+def _chain_inside(chain, other) -> float:
+    """Share of a chain of quads' own area (a polar reading's arc) inside the shape ``other``,
+    sampled as :func:`covered_by` samples one quad, each piece weighted by its points."""
+    inside = total = 0
+    for piece in chain:
+        x0, y0, x1, y1 = _bbox(piece)
+        points = [(x0 + (x1 - x0) * (i + 0.5) / COVER_GRID, y0 + (y1 - y0) * (j + 0.5) / COVER_GRID)
+                  for i in range(COVER_GRID) for j in range(COVER_GRID)]
+        points = [p for p in points if _in_quad(p, piece)]
+        total += len(points)
+        inside += sum(_in_quad(p, other) for p in points)
+    return inside / total if total else 0.0
 
 
 def _in_quad(point, quad) -> bool:

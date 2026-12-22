@@ -184,6 +184,9 @@ TABLES = [
     ("OVERTURE_CARVED_FROM", {"Q4": "XX-02"}, "country", ("VNM", "BRA")),
     ("OVERTURE_PIECES_MOVED", {"VN-01": (("id", None),)}, "country", ("VNM", "BRA")),
     ("CODAB_CODES", {"MLI": {"ML01": "ML-1"}}, "country", ("MLI", "BRA")),
+    ("GADM_FILED_IN", {"BRA": "FIN.BRA"}, "country", ("BRA", "IND")),
+    ("GB_ASSIGNED_CODES", {"EST": {"ID1": "EE-X"}}, "country", ("EST", "LVA")),
+    ("GB_CATEGORY", {"EST": "village"}, "country", ("EST", "LVA")),
 ]
 
 

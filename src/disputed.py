@@ -164,7 +164,7 @@ def codes(cell: str) -> tuple[str, ...]:
     return tuple(c.strip() for c in cell.split(",") if c.strip())
 
 
-CODE_RE = re.compile(r"^[A-Z]{3}$|^[A-Z]{2}-[A-Z0-9]{1,3}$|^[A-Z]{3}\.\d+_\d+$")
+CODE_RE = re.compile(r"^[A-Z]{3}$|^[A-Z]{2}-[A-Z0-9]{1,4}$|^[A-Z]{3}\.\d+_\d+$")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$|^-$")
 KEY_RE = re.compile(r"^[BC]\d\d$|^[OK]\d\d$")
 # Natural Earth's own keys (`BRK_A3`); an `O`-key is an Overture part (`boundaries.OVERTURE_DISPUTED_PARTS`), a

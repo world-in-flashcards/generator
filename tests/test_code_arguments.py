@@ -166,6 +166,48 @@ def test_a_dry_run_from_the_items_asks_no_query_service_and_writes_nothing(tmp_p
     assert not (tmp_path / "reports").exists()
 
 
+def dispatched(monkeypatch, *flags):
+    """What `geo-deck --fetch-commons AA-1X <flags>` hands `_fetch_commons`."""
+    got = {}
+
+    def record(cfg, countries, directory, **kwargs):
+        got.update(kwargs, countries=countries)
+        return 0
+
+    monkeypatch.setattr(cli.RunConfig, "load", classmethod(lambda cls, path: SimpleNamespace()))
+    monkeypatch.setattr(cli, "_fetch_commons", record)
+    assert cli.main(["--fetch-commons", *flags, "AA-1X"]) == 0
+    return got
+
+
+def test_the_commons_fetch_is_a_dry_run_unless_applied(monkeypatch):
+    # As every other fetch and fill: a run that stages, removes and rewrites attribution rows is
+    # asked for by name, so a picture held out of the layers is not brought back by a bare rerun.
+    assert dispatched(monkeypatch)["dry_run"] is True
+    assert dispatched(monkeypatch, "--apply")["dry_run"] is False
+    # `--dry-run` keeps its meaning, alone or beside --apply.
+    assert dispatched(monkeypatch, "--dry-run")["dry_run"] is True
+    assert dispatched(monkeypatch, "--dry-run", "--apply")["dry_run"] is True
+
+
+def test_a_picture_held_out_with_no_rejected_row_is_named_by_the_dry_run(tmp_path, monkeypatch, capsys):
+    # A held-out picture whose slot is empty again is staged by the next applied fetch: the dry
+    # run names it before anything is written, and only a `rejected.tsv` row keeps it out.
+    status, staging, _ = run_fetch(tmp_path, monkeypatch, item_statements=True, dry_run=True)
+    assert "would stage AA-1X-f1.svg <- Flag of X.svg" in capsys.readouterr().out
+    assert sorted(p.name for p in staging.iterdir()) == ["AA-1X-f1.png"]
+
+    ruled = tmp_path / "ruled"
+    ruled.mkdir()
+    (ruled / infobox.REJECTED_FILE).write_text(
+        "\t".join(infobox.REJECTED_COLUMNS) + "\n"
+        "AA-1X\tflag\tFlag of X.svg\ta logo on a plain field\truled by hand\t2026-12-22\n", encoding="utf-8")
+    status, staging, _ = run_fetch(ruled, monkeypatch, item_statements=True, dry_run=True)
+    said = capsys.readouterr().out
+    assert "would stage AA-1X-f1.svg" not in said
+    assert f"set aside: Flag of X.svg - {commons.SET_ASIDE_REJECTED}" in said
+
+
 def test_a_code_the_report_does_not_hold_loses_nothing_and_is_named(tmp_path, monkeypatch, capsys):
     # A code with no Wikidata record has nothing chosen because nothing was read; its staged
     # files are not "no longer chosen". The report must hold a record for some other code.

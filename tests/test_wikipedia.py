@@ -811,6 +811,24 @@ def test_a_pull_whose_report_holds_the_regions_rewrites_only_theirs(tmp_path, mo
     assert all(_store_bytes(dest)[name] == data for name, data in before.items() if name.endswith(".json"))
 
 
+def test_a_region_named_unanswered_is_stored_as_a_no_record_gap(tmp_path, monkeypatch):
+    # A new card whose unit has no item: the refreshed report holds no record for it, which a narrowed pull cannot
+    # tell from a stale report unless the caller names it.
+    dest, reports, wikidata = _stored_world(tmp_path, monkeypatch)
+    _write_report(wikidata, reports, ["LIE", "FJI"])
+    before = _store_bytes(dest)
+    with pytest.raises(wikidata.ReportMissing):
+        wp.pull(dest, only={"FJI"}, reports_dir=reports, followups=False)
+    assert _store_bytes(dest) == before
+    with pytest.raises(ValueError, match="holds a record for: FJI"):     # never a region the report answers
+        wp.pull(dest, only={"FJI"}, reports_dir=reports, followups=False, unanswered={"FJI", "FJ-C"})
+    assert _store_bytes(dest) == before
+    assert wp.pull(dest, only={"FJI"}, reports_dir=reports, followups=False, unanswered={"FJ-C"}) == 0
+    assert sorted((g["code"], g["reason"]) for g in wp.read_tsv(dest / wp.GAPS_FILE)) == [
+        ("FJ-C", wp.NO_RECORD_REASON), (_UNANSWERED, wp.NO_RECORD_REASON)]
+    assert {r.code for r in wp.read_index(dest / wp.INDEX_FILE)} == {"LIE", "FJI"}
+
+
 def test_the_pull_reads_the_report_from_the_configured_reports_folder(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

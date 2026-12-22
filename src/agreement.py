@@ -322,11 +322,11 @@ def edition(dataset: str, iso3: str, data_dir: Path, overture_release: str | Non
     regions it changed.
     """
     from . import datastamp
-    from .boundaries import GADM_CODE_ALIASES
+    from .boundaries import gadm_file_code
 
     data_dir = datasets.resolve(data_dir)
     if dataset == "gadm":
-        alias = GADM_CODE_ALIASES.get(iso3, iso3)
+        alias = gadm_file_code(iso3)
         # With the repairs that redraw this country's ground (`datastamp.gadm_repairs`: GADM_MISFILED_GROUND,
         # GADM_CARVED and its version, GADM_GROUND_MOVED), sliced: a country none touches is stamped exactly
         # as before, and a comparison made before a repair reads as stale.

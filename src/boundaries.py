@@ -17,6 +17,7 @@ the geometry of this code, and what should be drawn around it for context.
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import re
 import shutil
@@ -146,6 +147,18 @@ _GB_OSM = ("OpenStreetMap, Wambacher", "© OpenStreetMap contributors, ODbL-1.0"
 _GB_SENTINEL = ("Sentinel-2 10 m land cover, 2021", "CC BY 4.0")
 # The rows: assets/notes/source_terms.tsv, rows `gb`.
 GEOBOUNDARIES_TERMS: dict[tuple[str, int], tuple[str, str]] = _JUDGEMENTS['GEOBOUNDARIES_TERMS']
+# A country whose geoBoundaries ADM1 file writes no `shapeISO` at all, its units given their card codes here by their
+# `shapeID`, per country, never derived at run time (Niue's 14 villages, ruled 2026-12-21 by Jens Nordmark
+# (@nordmarj)). The file is then read on these rows alone: a unit with no row, a row naming no unit of the file, a code
+# given twice, or any `shapeISO` written in the file refuses the country. A `shapeID` names a unit of one build of the
+# file, so a new build refuses until the rows are read again. Every code is provisional (`iso3166_2.PROVISIONAL`).
+#   ISO3: {shapeID: card code}
+# The rows: assets/notes/dataset_codes.tsv, rows `gb assigned`.
+GB_ASSIGNED_CODES: dict[str, dict[str, str]] = _JUDGEMENTS['GB_ASSIGNED_CODES']
+# The unit type of a card geoBoundaries draws whose code the register gives no category for (the assigned ones):
+# geoBoundaries writes no type per unit, as COD-AB's provisional codes take theirs from `CODAB_CATEGORY`.
+# The rows: assets/notes/dataset_types.tsv, rows `gb`.
+GB_CATEGORY: dict[str, str] = _JUDGEMENTS['GB_CATEGORY']
 
 
 def _unique(items: list[str]) -> list[str]:
@@ -718,6 +731,26 @@ GADM_CODE_ALIASES = {
     # mapping is a true fact about GADM's filing, not a guess, and it would be needed
     # again the moment that policy changed.
 }
+# A country whose first level GADM files inside another country's file, one level down: Hong Kong's 18 districts
+# are GADM 4.1's China file at level 2 under the unit CHN.HKG (ruled 2026-12-21 by Jens Nordmark (@nordmarj)), and
+# GADM has no file of Hong Kong's own. `adm1` reads that unit's children as the country's first level, each keyed on
+# its own GID, which must already carry the country's code (`HKG.1_1`): no code is rewritten.
+#   ISO3: the GADM unit (GID_1 of the holder's file) that is the country
+# The rows: assets/notes/dataset_codes.tsv, rows `gadm filed-in`.
+GADM_FILED_IN: dict[str, str] = _JUDGEMENTS['GADM_FILED_IN']
+# Bumped by hand when the way `BoundaryStore._gadm_filed_in` reads a filed-in country changes. In those countries'
+# keys only (`datastamp.country_component`).
+GADM_FILED_IN_ALGORITHM_VERSION = 1
+
+
+def gadm_file_code(iso3: str) -> str:
+    """The code of the GADM file that holds a country's first level: the holder of the unit `GADM_FILED_IN` names,
+    else the country's alias (`GADM_CODE_ALIASES`), else the country's own code."""
+    if iso3 in GADM_FILED_IN:
+        return GADM_FILED_IN[iso3].split(".")[0]
+    return GADM_CODE_ALIASES.get(iso3, iso3)
+
+
 # Two entries were removed here, both worth naming so they are not reinstated:
 #
 # "CLP": "XCL" was unreachable when it was removed: Natural Earth files Clipperton in the map-units
@@ -1390,6 +1423,34 @@ def repair_gb_codes(raw: pd.Series, iso3: str, level: int) -> pd.Series:
                                     label="boundaries.GB_CODE_REPAIRS")
 
 
+def assigned_gb_codes(gdf: gpd.GeoDataFrame, raw: pd.Series, iso3: str, path) -> pd.Series:
+    """The card codes of a geoBoundaries ADM1 file whose units `GB_ASSIGNED_CODES` codes by `shapeID`, in the file's
+    row order. ``raw`` is the file's `shapeISO`, cleaned. **Raises LookupError**, every problem at once, where the
+    file writes any `shapeISO` (the register's code would be hidden by ours), where a unit has no row, where a row
+    names no unit of the file, or where a code is given twice."""
+    table = GB_ASSIGNED_CODES[iso3]
+    problems = []
+    if "shapeID" not in gdf.columns:
+        raise LookupError(f"{path} has no shapeID column, which boundaries.GB_ASSIGNED_CODES keys {iso3}'s units on")
+    written = sorted({value for value in raw if value})
+    if written:
+        problems.append(f"the file writes shapeISO {', '.join(written)}, so its units are not coded by hand")
+    ids = gdf["shapeID"].map(_text)
+    missing = sorted(f"{name or '?'} ({sid})" for sid, name in zip(ids, gdf["shapeName"].map(_text)) if sid not in table)
+    if missing:
+        problems.append(f"no code for {', '.join(missing)}")
+    stale = sorted(set(table) - set(ids))
+    if stale:
+        problems.append(f"no unit {', '.join(stale)} in the file (a new build renumbers shapeID)")
+    twice = sorted(code for code, n in collections.Counter(table.values()).items() if n > 1)
+    if twice:
+        problems.append(f"{', '.join(twice)} given to more than one unit")
+    if problems:
+        raise LookupError(f"geoBoundaries' ADM1 file of {iso3} ({path}) against boundaries.GB_ASSIGNED_CODES: "
+                          + "; ".join(problems))
+    return ids.map(table).astype(object)
+
+
 GADM_ADM1_LAYER_RE = re.compile(r"ADM_?ADM_1$|^ADM_1$", re.IGNORECASE)
 
 # GADM's GID_1 is meant to read <ISO3>.<n>_<v>, and in 253 of the 254 files it does.
@@ -1995,6 +2056,7 @@ class BoundaryStore:
         self._admin1_gb: dict = {}   # iso3 -> its ADM1 file; (iso3, level) -> another level's (`gb2`)
         self._admin1_ovt: dict[str, gpd.GeoDataFrame] = {}
         self._admin2_ovt: dict[str, gpd.GeoDataFrame] = {}
+        self._admin2_cod: dict[str, gpd.GeoDataFrame] = {}
         self._admin1_cod: dict[str, gpd.GeoDataFrame] = {}
         self._admin1_wb: dict[str, gpd.GeoDataFrame] = {}
         # The mirror sits beside the boundary datasets: data/boundaries -> data/overture.
@@ -3080,13 +3142,17 @@ class BoundaryStore:
             alpha2 = ""  # without the country table, take the codes exactly as written
         raw = gdf[GEOBOUNDARIES_ISO_COLUMN].astype("string").str.strip().str.upper()
         raw = raw.fillna("").astype(str).map(_text)  # "NA"/"N/A" mean absent, not a code
-        # Codes the file writes wrong (`GB_CODE_REPAIRS`), rewritten from the defective value before anything else.
-        raw = repair_gb_codes(raw, iso3, level)
-        codes = raw.map(lambda value: normalise_iso3166_2(value, iso3, alpha2))
-        # Estonia's counties and four Indian states arrive on codes ISO has since replaced.
-        # Rewritten here so no stale code reaches a RegionCode, the same seam and the same
-        # reason as to_project_gid for GADM's XKO/ZNC - the code is the GUID's only input.
-        codes = codes.map(iso3166_2.current)
+        if level == 1 and iso3 in GB_ASSIGNED_CODES:
+            # A file with no `shapeISO`, its units given their codes by `shapeID` (`GB_ASSIGNED_CODES`).
+            codes = assigned_gb_codes(gdf, raw, iso3, path)
+        else:
+            # Codes the file writes wrong (`GB_CODE_REPAIRS`), rewritten from the defective value before anything else.
+            raw = repair_gb_codes(raw, iso3, level)
+            codes = raw.map(lambda value: normalise_iso3166_2(value, iso3, alpha2))
+            # Estonia's counties and four Indian states arrive on codes ISO has since replaced.
+            # Rewritten here so no stale code reaches a RegionCode, the same seam and the same
+            # reason as to_project_gid for GADM's XKO/ZNC - the code is the GUID's only input.
+            codes = codes.map(iso3166_2.current)
         addressable = codes.str.match(r"^[A-Z]{2}-\S+$", na=False)
         if not addressable.any():
             raise LookupError(
@@ -3394,6 +3460,21 @@ class BoundaryStore:
         self._admin2_ovt[iso3] = gdf
         return gdf
 
+    def admin2_cod(self, iso3: str) -> gpd.GeoDataFrame:
+        """OCHA COD-AB's second-level units of one country (its `admin2` layer), by P-code, from the pinned edition
+        mirrored beside the boundary datasets (`codab.read_tier`): each unit's names, its name columns and their tags
+        as the edition has them, its version and the date it is valid from.
+
+        **Keyed on no ISO code**: a P-code is OCHA's, so a unit is reached on geometry or a code column and identified
+        by its P-code (`secondlevel.measure`); the frame of a second level drawn from it is `second_level_frame`'s.
+        Raises FileNotFoundError where the edition is absent or half pulled and LookupError where it has no unit of
+        the country at the level, never an empty frame and never another dataset in its place."""
+        if iso3 not in self._admin2_cod:
+            from . import codab
+
+            self._admin2_cod[iso3] = codab.read_tier(iso3, 2, self.data_dir.parent / "codab")
+        return self._admin2_cod[iso3]
+
     def _county_clip(self, iso3: str, clip: tuple[str, int | None, str]) -> BaseGeometry:
         """An :data:`OVERTURE_COUNTY_CUTS` clip: an Overture division's land area, or a COD-AB unit, by its own key."""
         dataset, level, key = clip
@@ -3671,18 +3752,22 @@ class BoundaryStore:
         if iso3 in self._adm1:
             return self._adm1[iso3]
 
-        gadm_code = GADM_CODE_ALIASES.get(iso3, iso3)
-        gpkg = self.data_dir / f"gadm41_{gadm_code}.gpkg"
-        self._fetch(GADM_URL_TEMPLATE.format(iso3=gadm_code), gpkg)
+        if iso3 in GADM_FILED_IN:
+            # GADM files the country's first level inside another country's file, one level down.
+            gdf = self._gadm_filed_in(iso3)
+        else:
+            gadm_code = GADM_CODE_ALIASES.get(iso3, iso3)
+            gpkg = self.data_dir / f"gadm41_{gadm_code}.gpkg"
+            self._fetch(GADM_URL_TEMPLATE.format(iso3=gadm_code), gpkg)
 
-        layers = [name for name, _ in pyogrio.list_layers(gpkg)]
-        adm1_layers = [name for name in layers if GADM_ADM1_LAYER_RE.search(name)]
-        if not adm1_layers:
-            raise LookupError(
-                f"{iso3} has no first-level subdivision layer in GADM "
-                f"(layers present: {', '.join(layers)}). It is probably a single-level country."
-            )
-        gdf = gpd.read_file(gpkg, layer=adm1_layers[0], engine="pyogrio")
+            layers = [name for name, _ in pyogrio.list_layers(gpkg)]
+            adm1_layers = [name for name in layers if GADM_ADM1_LAYER_RE.search(name)]
+            if not adm1_layers:
+                raise LookupError(
+                    f"{iso3} has no first-level subdivision layer in GADM "
+                    f"(layers present: {', '.join(layers)}). It is probably a single-level country."
+                )
+            gdf = gpd.read_file(gpkg, layer=adm1_layers[0], engine="pyogrio")
         gdf = drop_unidentified(gdf, "GID_1")
         gdf["GID_1"] = gdf["GID_1"].map(normalise_gid).map(lambda g: to_project_gid(g, iso3))
         gdf = gdf.set_index("GID_1", drop=False)
@@ -3729,6 +3814,41 @@ class BoundaryStore:
         gdf = self._gadm_part_repairs(gdf, iso3, 1)
         self._adm1[iso3] = gdf
         return gdf
+
+    def _gadm_filed_in(self, iso3: str) -> gpd.GeoDataFrame:
+        """The first level of a country GADM files inside another country's file (`GADM_FILED_IN`): the children of
+        the unit that is the country, from the holder's level-2 layer, read as a first level - each column of the
+        level (`GID_2`, `NAME_2`, `NL_NAME_2`, `ENGTYPE_2` ...) under the first level's name (`GID_1`, `NAME_1` ...),
+        the parent's own columns (its `GID_1`, `NAME_1`, `NL_NAME_1`) dropped, `GID_0` and `COUNTRY` as the file
+        writes them. Units sharing a GID are joined, as `adm2` joins them. **Raises LookupError** where the unit has
+        no children, or where a child's GID does not carry the country's code: the codes are the cards' identity, and
+        rewriting one would be a judgement no row made."""
+        parent = GADM_FILED_IN[iso3]
+        holder = parent.split(".")[0]
+        gpkg = self.data_dir / f"gadm41_{holder}.gpkg"
+        self._fetch(GADM_URL_TEMPLATE.format(iso3=holder), gpkg)
+        layers = [name for name, _ in pyogrio.list_layers(gpkg)]
+        found = [name for name in layers if GADM_ADM2_LAYER_RE.search(name)]
+        if not found:
+            raise LookupError(f"{iso3}: GADM's {holder} file has no second-level layer to read the units under "
+                              f"{parent} from (layers present: {', '.join(layers)})")
+        gdf = gpd.read_file(gpkg, layer=found[0], engine="pyogrio")
+        gdf = gdf[gdf["GID_1"].map(_text) == parent]
+        gdf = drop_unidentified(gdf, "GID_2")
+        if gdf.empty:
+            raise LookupError(f"{iso3}: GADM's {holder} file has no second-level unit under {parent} "
+                              f"(boundaries.GADM_FILED_IN)")
+        gids = gdf["GID_2"].map(normalise_gid)
+        foreign = sorted({g for g in gids if not g.startswith(iso3 + ".")})
+        if foreign:
+            raise LookupError(f"{iso3}: GADM files the units under {parent} as {', '.join(foreign)}, which do not "
+                              f"carry the code {iso3}, so they cannot be {iso3}'s cards as they are")
+        gdf = gdf.drop(columns=[c for c in gdf.columns if c.endswith("_1")])
+        gdf = gdf.rename(columns={c: c[:-2] + "_1" for c in gdf.columns if c.endswith("_2")})
+        gdf["GID_1"] = gids.values
+        if not gdf["GID_1"].is_unique:
+            gdf = gdf.dissolve(by="GID_1", as_index=False, sort=True)
+        return gdf.reset_index(drop=True)
 
     def _gadm_part_repairs(self, gdf: gpd.GeoDataFrame, iso3: str, level: int) -> gpd.GeoDataFrame:
         """``gdf`` (GADM's units of ``iso3`` at ``level``) with the rows of `GADM_PARTS_DROPPED` and
@@ -4841,6 +4961,24 @@ class BoundaryStore:
                 geometry=row.geometry,
                 sources=_unique([OVERTURE_ATTRIBUTION, *gap_sources]),
             )
+        if unit.dataset == "cod":
+            from . import codab
+
+            parent = ""
+            try:
+                parent = _text(self._country_row(code.country).get("NAME_EN"))
+            except LookupError:  # pragma: no cover - a unit without its country
+                pass
+            return RegionRecord(
+                code=code,
+                name_en=_named(code, row["name_en"], "COD-AB"),
+                name_native=native_name(row["name_local"], code.country, unit.unit),
+                category=unit.category,
+                admin=parent,
+                continent=self._continent_of(code.country),
+                geometry=row.geometry,
+                sources=_unique([codab.ATTRIBUTION, *gap_sources]),
+            )
         n = unit.level
         return RegionRecord(
             code=code,
@@ -5078,8 +5216,10 @@ class BoundaryStore:
             # cities without anyone deciding which is which.
             #
             # `region` remains for the codes the register does not hold - seventeen when
-            # measured - because a placeholder is honest where an invented type is not.
-            category=iso3166_2.category(code.value, code.country) or "region",
+            # measured - because a placeholder is honest where an invented type is not; a country whose
+            # units are coded by hand names their type (`GB_CATEGORY`).
+            category=(iso3166_2.category(code.value, code.country) or GB_CATEGORY.get(code.country)
+                      or "region"),
             admin=parent,
             continent=self._continent_of(code.country),
             geometry=row.geometry,

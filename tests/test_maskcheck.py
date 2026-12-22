@@ -71,6 +71,65 @@ def test_where_a_finding_lies_against_the_table():
     assert maskcheck.where(top, painted) == (maskcheck.PAINTED, [12])
 
 
+# iLembe's flag drawing (ZA-DC29-f1): the name ILEMBE painted by a band at the start of the lower
+# arc, the Zulu type phrase UMASIPALA WESIFUNDA after it turned off by hand, as a type phrase is.
+ILEMBE_ROWS = [
+    (30835, {"quad": "band 0.2690 0.6720 0.0255  0.2740 0.6880 0.0255  0.2900 0.7289 0.0255  0.3166 0.7729 0.0255  "
+                     "0.3450 0.8090 0.0255  0.3540 0.8170 0.0255", "text": "ILEMBE", "kind": "exact", "use": "yes",
+             "#note": "drawn by hand: the card's name ILEMBE at the start of the lower arc"}),
+    (30836, {"quad": "band 0.4038 0.8628 0.0208  0.4492 0.8798 0.0208  0.4958 0.8851 0.0231  0.5423 0.8807 0.0208  "
+                     "0.5875 0.8614 0.0231  0.6298 0.8306 0.0231  0.6676 0.7889 0.0208  0.7005 0.7389 0.0208  "
+                     "0.7286 0.6827 0.0208", "text": "UMASIPALA WESIFUNDA", "kind": "hand", "use": "no",
+             "#note": "left unpainted by hand: the Zulu type phrase; a type phrase is never masked"}),
+]
+# The polar reading of the type phrase as `--check-masks` made it: its upright box, which holds most
+# of the painted band, and its arc, which holds little of it.
+PHRASE_BOX = (0.292, 0.6417, 0.8263, 0.6417, 0.8263, 0.9435, 0.292, 0.9435)
+PHRASE_ARC = ((0.3529, 0.7713, 0.4387, 0.7886, 0.4203, 0.9423, 0.292, 0.9136),
+              (0.4387, 0.7886, 0.522, 0.7806, 0.5475, 0.9332, 0.4203, 0.9423),
+              (0.522, 0.7806, 0.5959, 0.7502, 0.6632, 0.8894, 0.5475, 0.9332),
+              (0.5959, 0.7502, 0.6546, 0.7019, 0.7584, 0.8166, 0.6632, 0.8894),
+              (0.6546, 0.7019, 0.6946, 0.6417, 0.8263, 0.7226, 0.7584, 0.8166))
+
+
+def _chain_along(points, half):
+    """Quads ``half`` either side of a polyline, one per segment: a polar reading's arc."""
+    out = []
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        length = ((bx - ax) ** 2 + (by - ay) ** 2) ** 0.5
+        nx, ny = -(by - ay) / length * half, (bx - ax) / length * half
+        out.append((ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny))
+    return tuple(out)
+
+
+ILEMBE_LINE = [(0.2690, 0.6720), (0.2740, 0.6880), (0.2900, 0.7289), (0.3166, 0.7729), (0.3450, 0.8090),
+               (0.3540, 0.8170)]
+
+
+def test_a_kept_type_phrase_read_along_an_arc_is_not_painted_by_the_band_beside_it():
+    # By its upright box the reading lies over the painted band: the old verdict, a false defect.
+    assert maskcheck.where(PHRASE_BOX, ILEMBE_ROWS)[0] == maskcheck.PAINTED
+    # By its own arc it lies on the type phrase turned off by hand, and the paint is not there.
+    assert maskcheck.where(PHRASE_BOX, ILEMBE_ROWS, PHRASE_ARC) == (maskcheck.RULED, [30836])
+
+
+def test_a_name_read_through_its_band_along_an_arc_is_still_painted():
+    # The name itself read through the paint, the type phrase turned off by hand right after it.
+    name = _chain_along(ILEMBE_LINE, 0.03)
+    box = maskcheck._bbox(name[0])
+    assert maskcheck.where(box, ILEMBE_ROWS, name) == (maskcheck.PAINTED, [30835])
+    # A reading running on from the half-painted name into the kept type phrase is painted, not
+    # ruled: the paint lies inside the letters read, so the name reads through or beside it.
+    run_on = name + PHRASE_ARC[:2]
+    place, lines = maskcheck.where(box, ILEMBE_ROWS, run_on)
+    assert place == maskcheck.PAINTED and 30835 in lines
+    # Half the name's letters outside the band, the other half under it: still painted.
+    half = _chain_along(ILEMBE_LINE[2:], 0.03) + _chain_along([(0.3540, 0.8170), (0.40, 0.86)], 0.03)
+    assert maskcheck.where(box, ILEMBE_ROWS, half)[0] == maskcheck.PAINTED
+    # And with no row at all where the arc runs, it is a missed box, as before.
+    assert maskcheck.where(box, [], name) == (maskcheck.NO_BOX, [])
+
+
 def test_an_arabic_reading_in_visual_order_still_spells_the_name():
     """The Arabic recogniser read Qena's governorate line as `انف ةظفاحم` and Tabuk's as
     `كوبت`, right to left; reversed, they are the logical order the name is written in."""
@@ -397,7 +456,9 @@ def test_a_polar_quad_is_boxed_round_its_arc_and_chained_along_it():
     quad = [(10, 5), (width - 10, 5), (width - 10, height - 5), (10, height - 5)]
     box = window.quad_of(quad)
     arc = window.arc_of(quad)
-    assert len(arc) > 3
+    # About one piece a line-height long: here 189 by 65 window pixels, three pieces.
+    pieces = round((width - 20) / ((height - 10) * maskcheck.ARC_SEGMENT))
+    assert len(arc) == max(1, min(maskcheck.ARC_MAX, pieces)) and len(arc) > 1
     # The box holds every point of the chain: the arc bulges past the chord of its corners.
     xs = [q[i] for q in arc for i in (0, 2, 4, 6)]
     ys = [q[i] for q in arc for i in (1, 3, 5, 7)]

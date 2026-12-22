@@ -317,7 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="fetch the flags and emblems Wikidata names for the given countries into "
              "data/commons/, a staging folder - never into assets/media/; a card's own code "
-             "(a first-level or second-level unit) names that card alone",
+             "(a first-level or second-level unit) names that card alone. Dry run unless --apply",
     )
     p.add_argument(
         "--item-statements",
@@ -330,7 +330,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run",
         action="store_true",
         help="with --fetch-commons: ask and decide as a run would, print every decision, and "
-             "download, remove and write nothing",
+             "download, remove and write nothing - the default without --apply, and a dry run "
+             "even with it",
     )
     p.add_argument(
         "--outdated",
@@ -506,7 +507,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --apply-reading: turn every ruling that contradicts a filled cell into a "
              "question instead of writing it",
     )
-    p.add_argument("--apply", action="store_true", help="with a --fill-* flag, actually write")
+    p.add_argument("--apply", action="store_true", help="with a --fill-* flag, --fetch-infobox, "
+                                                        "--fetch-commons or another mode that is a "
+                                                        "dry run by default, actually write")
     p.add_argument("--no-download", action="store_true", help="fail instead of fetching boundary data")
     p.add_argument("--force-render", action="store_true", help="ignore the render cache")
     p.add_argument("--maps-only", action="store_true",
@@ -634,8 +637,12 @@ def main(argv: list[str] | None = None) -> int:
                               apply=args.apply)
 
     if args.fetch_commons:
+        # A dry run unless --apply, as every other fetch and fill: a run stages, removes and
+        # rewrites the staging folder's attribution rows, and a picture held out of the layers
+        # with no table row comes back with it. `--dry-run` keeps its meaning, and wins.
         return _fetch_commons(cfg, [c.upper() for c in args.codes], datasets.path("commons"),
-                              item_statements=args.item_statements, dry_run=args.dry_run)
+                              item_statements=args.item_statements,
+                              dry_run=args.dry_run or not args.apply)
 
     if args.commons_categories:
         return _commons_categories(cfg, [c.upper() for c in args.codes],
@@ -5435,7 +5442,8 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
         with_statements = sum(1 for c in codes if c in found_statements)
         print(f"{with_statements} of {len(codes)} regions had their statements read; "
               f"{len(commons_mod.gaps(found))} region/role pair(s) left with nothing trusted")
-        print("dry run: nothing downloaded, removed or written; run again without --dry-run to stage")
+        print("dry run: nothing downloaded, removed or written; run again with --apply (and without "
+              "--dry-run) to stage")
         return 0 if not not_read else 1
 
     def progress(done, total):
@@ -5731,7 +5739,7 @@ def _check_masks_part(cfg: RunConfig, countries: list[str], index: int, of: int,
                     for reading in line.readings:
                         found = maskcheck.match(reading.text, forms, parts, short, abbreviations)
                         if found:
-                            place, there = maskcheck.where(line.quad, by_sha.get(sha, []))
+                            place, there = maskcheck.where(line.quad, by_sha.get(sha, []), line.arc)
                             findings.append(maskcheck.Finding(value, asset, file, sha, reading.text, reading.reader,
                                                               round(reading.score, 2), found[0], found[1], place,
                                                               line.quad, tuple(there), line.variant, line.arc))

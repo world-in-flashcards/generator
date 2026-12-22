@@ -33,7 +33,7 @@ def test_a_departments_code_is_of_the_tables_shape(code):
     assert (unit.code, unit.parent, unit.category) == (code, parent, "department")
 
 
-@pytest.mark.parametrize("code", ["FR-2a", "FR-2A1B", "FRA.5.1_1", "FR.CS", "2A"])
+@pytest.mark.parametrize("code", ["FR-2a", "FR-2A1B5", "FRA.5.1_1", "FR.CS", "2A"])
 def test_a_code_of_another_shape_is_refused(code):
     assert not secondlevel._CODE_RE.match(code)
 

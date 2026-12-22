@@ -31,13 +31,17 @@ up by exact title, in this order, and nothing is ever searched:
    article whose title is ``capitalEng`` itself or ``capitalEng`` with a disambiguator (``Hamilton,
    Bermuda``, ``The Valley, Anguilla``, ``Matara (Cook Islands)``) - as a bare URL, a ``[[wikilink]]``
    or a ``wiki:en:<pageid>@<revid> (Title)`` cite - that title is used instead
-   (:func:`why_titles`). Two such titles naming different pages are :data:`AMBIGUOUS`.
+   (:func:`why_titles`). Two such titles naming different pages are :data:`AMBIGUOUS`. Where the ``#why``
+   names the capital's article with a disambiguator, the bare title is another place's (``Aberdeen`` beside
+   ``Aberdeen, Hong Kong``) and is never asked, nor read from the cache: if the named article gives no
+   point, the card has none.
 3. ``redirect``: the same, where the title asked for is a redirect; it is followed and the redirect
    written in ``note``.
 
 A title that resolves to a **disambiguation page** (``pageprops.disambiguation``), to **no page**, or to
-a page that is **not a settlement** (:func:`settlement`: its categories, else its infobox) gets no point,
-with the reason. A district, a region or an island is not a capital's point.
+a page that is **not a settlement** (:func:`settlement`: its categories, else its infobox, else - under an
+infobox that holds only the name, ``{{Infobox Chinese}}`` - its lead's first sentence) gets no point, with
+the reason. A district, a region or an island is not a capital's point.
 
 What is asked, and kept
 -----------------------
@@ -147,6 +151,16 @@ SETTLEMENT_INFOBOX = re.compile(
     r"Spanish city|Portuguese city|Greek Dimos|Hungarian settlement|Polish city|Czech city|"
     r"research station|military installation)\b", re.IGNORECASE)
 TYPE_PARAMS = ("settlement_type", "type")
+# An infobox that holds only a name's forms in other scripts - `{{Infobox Chinese}}` - says nothing of what the
+# page is about. Where one is the page's infobox, the lead's first sentence decides: `'''Yuen Long''' is a town
+# in ...`, `'''Tai Po''' is an area in ...`.
+NAME_INFOBOX = re.compile(r"^Infobox (?:Chinese|Chinese name|Korean name)\s*$", re.IGNORECASE)
+LEAD_IS = re.compile(
+    r"\bis (?:an?|the) ([^,.;:()\n]*?)(?=\s+(?:in|on|of|near|at|along|within|located|situated|between|from|to|by|"
+    r"with|that|which|whose|where)\b|\s*[,.;:()\n]|\s*$)", re.IGNORECASE)
+# `an area in Kowloon` - Hong Kong's word for a locality - is a place where it stands alone; a qualified area
+# (`a protected area`, `a local government area`) is not.
+LEAD_PLACE = re.compile(r"^area$", re.IGNORECASE)
 
 # --- the coordinates in the wikitext -----------------------------------------------------------------
 
@@ -524,13 +538,42 @@ def infobox_of(lead: str) -> tuple[str, str]:
     return name, kind
 
 
+def _plain_prose(text: str) -> str:
+    """Wikitext as prose: comments, references and templates dropped, files and images dropped, every other
+    link to its text."""
+    text = re.sub(r"<!--.*?-->", "", text or "", flags=re.DOTALL)
+    text = re.sub(r"<ref[^>]*/>", "", text)
+    text = re.sub(r"<ref[^>]*>.*?</ref>", "", text, flags=re.DOTALL)
+    before = None
+    while before != text:                       # innermost first, so nested templates and links unwind
+        before = text
+        text = re.sub(r"\{\{[^{}]*\}\}", "", text)
+        text = re.sub(r"\[\[\s*(?:File|Image)\s*:[^\[\]]*\]\]", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]", r"\1", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def lead_kind(lead: str) -> str:
+    """What the lead's first sentence says the page's subject is: ``'''Yuen Long''' is a town in ...`` ->
+    ``town``; "" where it says no ``is a``/``is an``/``is the``."""
+    prose = _plain_prose(lead)
+    start = prose.find("'''")
+    prose = prose[start:] if start >= 0 else prose
+    end = re.search(r"\.\s", prose)
+    sentence = (prose[:end.start()] if end else prose).replace("'''", "")
+    match = LEAD_IS.search(sentence)
+    return re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
+
+
 def settlement(answer: dict) -> tuple[bool, str]:
     """Whether the page is about a settlement (a city, town, village or station), and why.
 
     In order: a category naming a populated place (``Populated places in ...``, ``Villages in ...``)
     makes it one; a category whose subject is a set of areas (``Districts of ...``, ``Islands of ...``)
     refuses it; else its infobox decides - a settlement infobox is one unless its ``settlement_type``
-    names an area and no populated place. A page with neither is refused."""
+    names an area and no populated place. Where the infobox is one that holds only the name's forms
+    (:data:`NAME_INFOBOX`), the lead's first sentence decides as a type would (:func:`lead_kind`), an
+    unqualified ``area`` counting as a place. A page with neither is refused."""
     categories = answer.get("categories") or []
     places = [c for c in categories if SETTLEMENT_CATEGORY.search(c)]
     if places:
@@ -544,6 +587,13 @@ def settlement(answer: dict) -> tuple[bool, str]:
         if kind and AREA_TYPE.search(kind) and not SETTLEMENT_TYPE.search(kind):
             return False, f"{label}, an area"
         return True, label
+    if name and NAME_INFOBOX.match(name):
+        said = lead_kind(answer.get("lead", ""))
+        if said and (SETTLEMENT_TYPE.search(said) or LEAD_PLACE.match(said)) \
+                and not (AREA_TYPE.search(said) and not SETTLEMENT_TYPE.search(said)):
+            return True, f"{label}, its lead calls it {said!r}"
+        return False, (f"{label}, no populated-place category, its lead calls it {said!r}" if said
+                       else f"{label}, no populated-place category, its lead names no kind of place")
     return False, (f"{label}, no populated-place category" if name
                    else "no populated-place category and no settlement infobox")
 
@@ -644,15 +694,27 @@ def _same_answer(old: dict, new: dict) -> bool:
 
 def plan(code: str, cells: dict[str, str], followup_rows: list[dict]) -> dict:
     """What to ask for one card: its followup page ids, the titles and page ids its ``#why`` names, and its
-    exact title."""
+    exact title.
+
+    ``title`` is the capital's exact title; ``exact`` is the same where it may be asked, and "" where the
+    ``#why`` names the capital's article with a disambiguator (``Aberdeen, Hong Kong``): the bare title
+    (``Aberdeen``) is then another place's, and is never asked."""
     capital = cells.get("capitalEng", "")
     why = capital_why(cells)
     usable = bool(capital) and capital != "-" and SPLIT not in capital
+    title = normal_title(capital) if usable else ""
+    titles = why_titles(why, capital) if usable else []
     return {"code": code, "capital": capital,
             "followups": sorted({int(r["pageid"]) for r in followup_rows}),
-            "why": why_titles(why, capital) if usable else [],
+            "why": titles,
             "why_ids": sorted({int(m) for m in CITE_ID.findall(why)}) if usable else [],
-            "title": normal_title(capital) if usable else ""}
+            "title": title,
+            "exact": "" if any(t != title for t in titles) else title}
+
+
+def asked_titles(p: dict) -> list[str]:
+    """The titles a card's plan asks for: the ``#why``'s, then the exact title where it may be asked."""
+    return p["why"] + ([p["exact"]] if p["exact"] and p["exact"] not in p["why"] else [])
 
 
 def _real(answer: dict | None) -> bool:
@@ -674,14 +736,18 @@ def cite(pageid, revid) -> str:
 
 def candidates(p: dict, cache: dict[str, dict]) -> list[tuple[str, dict | None, str]]:
     """``(label, answer, source)`` for every page the card may name, in order of evidence: the ``#why``'s
-    titles, the pages its cites name whose title is the capital's, then the exact title."""
+    titles, the pages its cites name whose title is the capital's, then the exact title - never where a
+    ``#why`` title or cite names the capital's article with a disambiguator."""
     out: list[tuple[str, dict | None, str]] = [(t, cache.get(f"title:{t}"), "#why") for t in p["why"]]
+    exact = p["exact"]
     for pid in p.get("why_ids", ()):
         answer = cache.get(f"pageid:{pid}")
         if _real(answer) and names_capital(answer["title"], p["capital"]):
             out.append((f"{answer['title']} (wiki:{WIKI}:{pid})", answer, "#why cite"))
-    if p["title"] and p["title"] not in p["why"]:
-        out.append((p["title"], cache.get(f"title:{p['title']}"), "title"))
+            if normal_title(answer["title"]) != p["title"]:
+                exact = ""
+    if exact and exact not in p["why"]:
+        out.append((exact, cache.get(f"title:{exact}"), "title"))
     seen: set[int] = set()
     kept = []
     for label, answer, source in out:      # one page named twice is one candidate, at its first naming
@@ -848,7 +914,7 @@ def fetch(codes: list[str] | None = None, dest: Path = DEST, notes: Path = NOTES
     fu = followups(index)
     plans = [plan(c, cells[c], fu.get(c, [])) for c in codes]
     cache = read_cache(dest)
-    titles = sorted({t for p in plans for t in (p["why"] + ([p["title"]] if p["title"] else []))})
+    titles = sorted({t for p in plans for t in asked_titles(p)})
     pageids = sorted({pid for p in plans for pid in p["followups"] + p["why_ids"]})
     if not refresh:
         titles = [t for t in titles if f"title:{t}" not in cache]

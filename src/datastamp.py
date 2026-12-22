@@ -431,7 +431,8 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
     }
     alpha2 = _alpha2(store, iso3)
     if source == "gadm":
-        alias = boundaries.GADM_CODE_ALIASES.get(iso3, iso3)
+        # The file that holds the country's first level: its own, its alias's, or the holder's (`GADM_FILED_IN`).
+        alias = boundaries.gadm_file_code(iso3)
         payload["gadm"] = {
             "alias": alias,
             # One stat, on the one file this country uses. Covers level 2 as well: a level-2
@@ -439,6 +440,11 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "file": file_stamp(Path(store.data_dir) / f"gadm41_{alias}.gpkg"),
             "non_admin_types": sorted(boundaries.GADM_NON_ADMIN_TYPES),
         }
+        # A country GADM files inside another's (`GADM_FILED_IN`): the unit whose children are its first level, and
+        # how they are read. Sliced: a country with no row keeps its key exactly as before the table.
+        if iso3 in boundaries.GADM_FILED_IN:
+            payload["gadm"]["filed_in"] = {"unit": boundaries.GADM_FILED_IN[iso3],
+                                           "algorithm": boundaries.GADM_FILED_IN_ALGORITHM_VERSION}
         payload["gadm"].update(gadm_repairs(iso3, getattr(store, "overture_dir", None), Path(store.data_dir), store))
     elif source == "ne":
         payload["ne"] = {
@@ -456,6 +462,12 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
         # so the whole country moves, sliced as GADM's - a country with no entry keeps its key as before the table.
         if iso3 in boundaries.GB_MISFILED_GROUND:
             payload["gb"]["misfiled"] = [list(move) for move in boundaries.GB_MISFILED_GROUND[iso3]]
+        # Units coded by hand on their `shapeID` (`GB_ASSIGNED_CODES`), and their type (`GB_CATEGORY`): sliced the
+        # same way.
+        if iso3 in boundaries.GB_ASSIGNED_CODES:
+            payload["gb"]["assigned"] = dict(sorted(boundaries.GB_ASSIGNED_CODES[iso3].items()))
+        if iso3 in boundaries.GB_CATEGORY:
+            payload["gb"]["category"] = boundaries.GB_CATEGORY[iso3]
         # Islands added from Overture (`GB_ISLANDS_FROM_OVERTURE`): sliced the same way, each unit's Overture rows as
         # their WKB's sha256 (`ground_clip_digest`), never the release (ruled 2026-10-22 by Jens Nordmark
         # (@nordmarj)).
@@ -481,8 +493,12 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
         from . import secondlevel
 
         alias = boundaries.GADM_CODE_ALIASES.get(iso3, iso3)
+        tier_datasets = {u.dataset for u in secondlevel.of_country(iso3)}
+        # A tier COD-AB draws: the country's units as read (`BoundaryStore.admin2_cod`), never the edition's name;
+        # an edition that cannot be read stops the run here, as the frame would.
         drawn = ({"content": OVERTURE_CONTENT_VERSION, "counties": ovt_counties_digest(store, iso3)}
-                 if {u.dataset for u in secondlevel.of_country(iso3)} == {"ovt"} else
+                 if tier_datasets == {"ovt"} else
+                 {"cod_units": cod_units_digest(store, iso3)} if tier_datasets == {"cod"} else
                  {"file": file_stamp(Path(store.data_dir) / f"gadm41_{alias}.gpkg")})
         payload["level2"] = {
             "algorithm": secondlevel.ALGORITHM_VERSION,
@@ -690,6 +706,17 @@ def ovt_counties_digest(store, iso3: str):
     """A country's Overture counties as a second level's frame reads them (`BoundaryStore.admin2_ovt`): each division's
     id and `media.geometry_key`, sorted, as `ovt_regions_digest`."""
     return _ovt_frame_digest(store, "admin2_ovt", iso3, "division")
+
+
+def cod_units_digest(store, iso3: str) -> str:
+    """A country's COD-AB `admin2` units as a second level's frame reads them (`BoundaryStore.admin2_cod`): each
+    P-code, its version and its `media.geometry_key`, sorted. Unlike `ovt_counties_digest` it raises where the pinned
+    edition cannot be read: a tier drawn from COD-AB has no other source to fall back on."""
+    from . import media
+
+    frame = store.admin2_cod(iso3)
+    return _digest(sorted((str(pcode), str(version), media.geometry_key(geometry))
+                          for pcode, version, geometry in zip(frame["pcode"], frame["version"], frame.geometry)))
 
 
 def _ovt_frame_digest(store, reader: str, iso3: str, unit: str):

@@ -423,7 +423,7 @@ def caption_capitals(notes: Sequence["NoteData"]) -> None:
 # own slot) - Northern Ireland's flags, dropped 2026-10-07 - and one whose composed name would spell the card's own
 # answer, which a caption never does (captions ruled 2026-09-26).
 _REFERENCE_RE = re.compile(r"\{(?:(flag|emblem):)?([^{}]*)\}")
-_REFERENCE_CODE_RE = re.compile(r"^((?:[A-Z]{3}(?:\.\d+)+_\d+)|(?:[A-Z]{2}-[A-Z0-9]{1,3})|(?:[A-Z]{3}))"
+_REFERENCE_CODE_RE = re.compile(r"^((?:[A-Z]{3}(?:\.\d+)+_\d+)|(?:[A-Z]{2}-[A-Z0-9]{1,4})|(?:[A-Z]{3}))"
                                 r"(?:@((?:flag[1-5])|(?:emblem[12])))?$")
 _LEVEL_SPAN_RE = re.compile(r'^<span class="lvl">(.*?)(?:; )?</span>(.*)$', re.S)
 

@@ -408,6 +408,15 @@ def why_for(c: Candidate, rivals: int) -> str:
     spoken = "the half less its type word" if c.match == "less-type-word" else "the half as written"
     if c.other_case():
         spoken += ", its title in another case (the rule of 2026-12-19: a French title's case is ignored)"
+    zgh = zgh_series(c.file)
+    if zgh is not None:
+        spoken += (", the Tifinagh its title writes (the rule of 2026-12-21: the `Zgh` series counts"
+                   + ("; a file tagged Tachelhit as well counts for a Standard Moroccan Amazigh half"
+                      if "shi" in zgh[0] else "")
+                   + ("; a file tagged `tmz` (Tamazight) besides counts too" if "tmz" in zgh[0] else "")
+                   + ")")
+    if YUE_TAG.match(commons_title(c.file)):
+        spoken += ", its title tagged `Yue-` (the rule of 2026-12-22: a `Yue-` title is Cantonese)"
     tie = "tied by Wikidata to the card's item" if c.tied else "same spelling and language, not tied to the item"
     return (f"{FIELDS[c.field]}: {file_page(c.file)} ({sources}); says {spoken}, {c.spelling} in {c.language}; "
             f"{tie}; {c.duration:.2f} s; chosen of {rivals} counting; {RULE}; {REDO}")
@@ -881,6 +890,24 @@ SERIES: dict[str, tuple[str, str]] = {
     "Eu-": ("eu", r"^Eu-(?P<w>.+?)\.\w+$"),
     NAMED_PREFIX: ("", NAMED_TITLE.pattern),
 }
+# The `Zgh` series (ruled 2026-12-21 by Jens Nordmark (@nordmarj): "All four, tool learns it"): one recordist's
+# Standard Moroccan Amazigh recordings, titled `Zgh <latin> <tifinagh>.<ext>` (`Zgh midelt ⵎⵉⴷⵍⵜ.ogg`), with more
+# language tags after `Zgh` where the word is said alike in them (`Zgh shi ifran ⵉⴼⵔⴰⵏ.ogg`, `Zgh-shi TaTa ⵟⴰⵟⴰ.ogg`,
+# `shi` being Tachelhit), and the Latin and the Tifinagh in either order (`Zgh-shi ⴰⴷⵔⴰⵔ adrar.ogg`). A title says
+# the Tifinagh it writes, joined on the exact spelling as every series is; one that writes two Tifinagh words or
+# none (`Zgh ideqqi ⵉⴷⵇⵇⵉ tzm idqi ⵉⴷⵇⵉ.oga`, `Zgh demnat2.ogg`) says none the tool reads. A file tagged Tachelhit
+# as well counts for a Standard Moroccan Amazigh half (the same ruling), and so does one tagged `tmz` (Tamazight)
+# besides (ruled the same day by Jens Nordmark (@nordmarj): "Count it", on `Zgh-shi-tmz tawrirt ⵜⴰⵡⵔⵉⵔⵜ.ogg`); one
+# with any other tag beside `Zgh` (:data:`ZGH_TAGS`: Central Atlas Tamazight, Moroccan Arabic and the like) is not
+# read as Standard Moroccan Amazigh.
+ZGH_PREFIXES = ("Zgh ", "Zgh-")
+# The words the series writes after `Zgh` as language tags, read off its listing of 2026-12-21; `alt` marks an
+# alternative form. Of them, only :data:`ZGH_WITH` leaves a title Standard Moroccan Amazigh.
+ZGH_TAGS = frozenset({"shi", "tzm", "tmz", "ary", "rif", "kab", "fr", "alt"})
+ZGH_WITH = frozenset({"shi", "tmz"})
+ZGH_TITLE = re.compile(r"^Zgh(?P<tags>(?:[- ](?:" + "|".join(sorted(ZGH_TAGS)) + r")(?=[- ]))*)[- ](?P<body>.+)\.\w+$")
+TIFINAGH_RUN = re.compile(r"[\u2D30-\u2D7F]+(?: [\u2D30-\u2D7F]+)*")
+SERIES.update({prefix: ("zgh", ZGH_TITLE.pattern) for prefix in ZGH_PREFIXES})   # the word: :func:`series_word`
 # The countries a series may join, where its speaker records one country's names: (prefix, the wiki code of the
 # files' language) -> the ISO 3166-1 alpha-3 codes of those countries; a series not listed joins any card. The
 # Spanish files of the named-language series join Spain's cards only (ruled 2026-12-11 by Jens Nordmark
@@ -919,6 +946,19 @@ ISO3_TAGS = {
 ISO1_TAGS = frozenset(v for v in ISO3_TAGS.values() if len(v) == 2)
 # A Chinese variety written as the second part of a `Zh-` tag (`Zh-nan-...`, Min Nan) is its own language.
 VARIETY_SUBTAGS = frozenset({"nan", "yue", "cdo", "hak", "wuu", "gan", "hsn", "cjy", "cpx"})
+# A Chinese variety whose edition is coded otherwise than its tag (ruled 2026-12-22 by Jens Nordmark (@nordmarj),
+# "Fix, measure, then apply"): Lingua Libre's `LL-Q9186 (yue)-` and a `Zh-yue-` title are Cantonese, whose edition
+# is `zh-yue`; `(nan)` and `Zh-nan-` are Min Nan, whose edition, Taiwanese Hokkien's, is `zh-min-nan`
+# (`wikipedia.LANGUAGE_WIKIS`). Read as their bare tags they never met a half's edition, so no Cantonese or Hokkien
+# recording was joined to its half and Lingua Libre's Cantonese series served no edition.
+TAG_EDITIONS = {"yue": "zh-yue", "nan": "zh-min-nan"}
+ISO3_TAGS.update(TAG_EDITIONS)
+# A `Yue-` title is Cantonese (ruled 2026-12-22 by Jens Nordmark (@nordmarj), "Teach the tool, take it"): English
+# Wiktionary's Cantonese recordings are titled `Yue-<jyutping>.<ext>` (`Yue-jung1waan4.ogg` on the entry 中環), a
+# three-letter tag :data:`PREFIX_TAG` does not read. Most such titles write the name romanised, so they join a half
+# through an entry that uses them; one that writes the name as the card does (`Yue-香港.oga`) is asked by the title
+# probe too (:data:`PROBE_TAGS`).
+YUE_TAG = re.compile(r"^[Yy]ue(?:-| - )")
 LL_TAG = re.compile(r"^LL-Q\d+ \((?P<iso3>[a-z]{3})\)-")
 PREFIX_TAG = re.compile(r"^(?P<tag>[A-Za-z]{2})(?:-(?P<sub>[A-Za-z]{2,4}))*(?:-| - )")
 
@@ -933,11 +973,32 @@ def named_language(words: str) -> str:
     return wikis[0] if len(wikis) == 1 else ""
 
 
+def zgh_series(file: str) -> tuple[frozenset[str], str] | None:
+    """``(the tags after `Zgh`, the Tifinagh the title writes)`` for a recording of the `Zgh` series
+    (:data:`ZGH_TITLE`); the Tifinagh is empty where the title writes none or more than one run of it. None for any
+    other title, a picture of the same uploader's (`Zgh plake ... ⵛⴼⵛⴰⵡⵏ.jpg`, a road sign) among them."""
+    file = nfc(file.removeprefix("File:").replace("_", " "))
+    m = ZGH_TITLE.match(file)
+    if not m or file.rsplit(".", 1)[-1].lower() not in AUDIO_EXTENSIONS:
+        return None
+    runs = TIFINAGH_RUN.findall(m["body"])
+    return frozenset(t for t in re.split(r"[- ]", m["tags"]) if t), runs[0] if len(runs) == 1 else ""
+
+
+def zgh_word(file: str) -> str:
+    """The Tifinagh a title of the `Zgh` series says in Standard Moroccan Amazigh: the one run it writes, where
+    its tags beside `Zgh` are no more than :data:`ZGH_WITH`; empty otherwise."""
+    parsed = zgh_series(file)
+    return parsed[1] if parsed and parsed[0] <= ZGH_WITH else ""
+
+
 def title_language(file: str) -> str:
     """The language a pronunciation file's title names, as a wiki code (`LL-Q150 (fra)-...` and `Fr-Paris.ogg`
-    -> `fr`, `Zh-nan-...` -> `nan`, `Pronunciation of Burgos in Spanish.ogg` -> `es`); empty where the title names
-    none (`Hanoi.ogg`). A two-letter prefix counts only when a hyphen (or ` - `) follows it, so `La Paz.ogg` names no
-    language."""
+    -> `fr`, `Zh-hak-...` -> `hak`, `Pronunciation of Burgos in Spanish.ogg` -> `es`, `Zgh-shi TaTa ⵟⴰⵟⴰ.ogg` ->
+    `zgh`); empty where the title names none (`Hanoi.ogg`), or more than :data:`ZGH_WITH` beside `Zgh`. A two-letter
+    prefix counts only when a hyphen (or ` - `) follows it, so `La Paz.ogg` names no language. Cantonese and Min Nan
+    are read as their editions (:data:`TAG_EDITIONS`): `LL-Q9186 (yue)-...`, `Zh-yue-...` and `Yue-jung1waan4.ogg`
+    -> `zh-yue`, `Zh-nan-...` -> `zh-min-nan`."""
     file = nfc(file.removeprefix("File:").replace("_", " "))
     m = LL_TAG.match(file)
     if m:
@@ -945,13 +1006,18 @@ def title_language(file: str) -> str:
     m = NAMED_TITLE.match(file)
     if m:
         return named_language(m["lang"])
+    zgh = zgh_series(file)
+    if zgh is not None:
+        return "zgh" if zgh[0] <= ZGH_WITH else ""
+    if YUE_TAG.match(file):
+        return TAG_EDITIONS["yue"]
     m = PREFIX_TAG.match(file)
     if not m:
         return ""
     parts = re.split(r"-", file[:m.end()].rstrip("- ").replace(" ", ""))
     for sub in parts[1:]:
         if sub.lower() in VARIETY_SUBTAGS:
-            return sub.lower()
+            return TAG_EDITIONS.get(sub.lower(), sub.lower())
     tag = m["tag"].lower()
     return tag if tag in ISO1_TAGS else ""
 
@@ -1053,6 +1119,15 @@ def series_may_join(file: str, code: str) -> bool:
     return True
 
 
+def series_word(prefix: str, title: str) -> str:
+    """The word a title of the series ``prefix`` says, NFC: what the series' pattern cuts out, or, in the `Zgh`
+    series, the Tifinagh it says (:func:`zgh_word`); empty where it says none the tool reads."""
+    if prefix in ZGH_PREFIXES:
+        return zgh_word(title)
+    m = re.match(SERIES[prefix][1], nfc(title))
+    return nfc(m["w"]) if m else ""
+
+
 def series_candidates(halves: list[Half], listed: dict[str, list[str]]) -> list[dict[str, str]]:
     """Candidate rows (no file facts yet) for every series title whose word is a half's spelling, or the half
     less its type word, in the series' language (a French title in any case, :data:`CASE_BLIND`), on a card of a
@@ -1060,15 +1135,15 @@ def series_candidates(halves: list[Half], listed: dict[str, list[str]]) -> list[
     index = Forms(halves)
     out = []
     for prefix, titles in listed.items():
-        wiki, pattern = SERIES[prefix]
+        wiki = SERIES[prefix][0]
         for title in titles:
-            m = re.match(pattern, nfc(title))
-            if not m:
+            word = series_word(prefix, title)
+            if not word:
                 continue
             said = wiki or title_language(title)     # a series with no code: the language its title names
             if not said:
                 continue
-            for h, match, spelling in index.said(nfc(m["w"]), said):
+            for h, match, spelling in index.said(word, said):
                 lang = next((name for w, name in h.wikis if w == said), None)
                 if lang is not None and series_may_join(title, h.code):
                     out.append({"code": h.code, "field": h.field, "half": str(h.half), "spelling": spelling,
@@ -1567,20 +1642,31 @@ def lingua_libre_candidates(halves: list[Half], listed: dict[str, list[str]]) ->
     return out
 
 
+# The tags the title probe asks under besides an edition's own code (`Zh-yue-`): Cantonese's `Yue-` (ruled
+# 2026-12-22, :data:`YUE_TAG`), under which the measurement of 2026-11-01 found `Yue-香港.oga`.
+PROBE_TAGS = {"zh-yue": ("Yue",)}
+
+
+def probe_tags(wiki: str) -> tuple[str, ...]:
+    """The tags the title probe writes for a half in the language of the ``wiki`` edition: the code, its first
+    letter capitalised (`Gl`, `Zh-yue`), then any of :data:`PROBE_TAGS`."""
+    return (f"{wiki[:1].upper()}{wiki[1:]}",) + PROBE_TAGS.get(wiki, ())
+
+
 def title_candidates(halves: list[Half]) -> list[dict[str, str]]:
-    """Candidate rows for the title probe: `<Xx>-<spelling>.<ext>` per language of the half, per form, per
-    extension. Whether a title exists is the file facts' to say."""
+    """Candidate rows for the title probe: `<Xx>-<spelling>.<ext>` per language of the half (per tag of it,
+    :func:`probe_tags`), per form, per extension. Whether a title exists is the file facts' to say."""
     out = []
     for h in halves:
         for spelling, match in _forms(h):
             if TITLE_FORBIDDEN & set(spelling):
                 continue
             for wiki, lang in h.wikis:
-                for ext in PROBE_EXTENSIONS:
-                    out.append({"code": h.code, "field": h.field, "half": str(h.half), "spelling": spelling,
-                                "language": lang, "source": TITLE_SOURCE,
-                                "file": f"{wiki[:1].upper()}{wiki[1:]}-{spelling}.{ext}", "match": match,
-                                "tie": "spelling-only"})
+                for tag in probe_tags(wiki):
+                    for ext in PROBE_EXTENSIONS:
+                        out.append({"code": h.code, "field": h.field, "half": str(h.half), "spelling": spelling,
+                                    "language": lang, "source": TITLE_SOURCE,
+                                    "file": f"{tag}-{spelling}.{ext}", "match": match, "tie": "spelling-only"})
     return out
 
 

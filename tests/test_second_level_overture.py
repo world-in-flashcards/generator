@@ -53,7 +53,7 @@ def test_each_dataset_and_level_has_one_reader():
     assert secondlevel.dataset_frame(store, "ITA", "ovt", 2) == ("ovt", "ITA")
     with pytest.raises(LookupError, match="drawn from gb level 2, which has no reader"):
         secondlevel.dataset_frame(store, "ITA", "gb", 2)
-    assert secondlevel.DATASETS == {"gadm": (2, 3), "ovt": (2,)}
+    assert secondlevel.DATASETS == {"gadm": (2, 3), "ovt": (2,), "cod": (2,)}
     assert all(hasattr(boundaries.BoundaryStore, reader) for reader in secondlevel.READERS.values())
 
 
@@ -267,7 +267,7 @@ def test_a_card_a_division_draws_has_that_divisions_item(monkeypatch):
     (["--pair", "gn2"], "takes two routes"),
     (["--pair", "ne,ovt2-ne"], "both read their codes from Natural Earth"),
     (["--pair", "gn2,ne", "--category-for", "IT-TN"], "is not CODE"),
-    (["--column", "CC_2", "--reference", "ne"], "reads GADM's own"),
+    (["--column", "CC_2", "--reference", "ne"], "reads a code column of cod, gadm's own units"),
 ])
 def test_the_command_refuses_a_bad_pair_or_category_before_a_dataset_is_read(capsys, argv, said):
     with pytest.raises(SystemExit):

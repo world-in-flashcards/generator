@@ -268,7 +268,9 @@ NOT_A_UNIT = frozenset({
 })
 LOWER_TIER = re.compile(r"(?:mun|mu\d|muni|cnty|cities|towns)$")
 YEAR = re.compile(r"(?:1[5-9]|20)\d\d")
-ISO_KEY = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,3}$")
+# A card's own code, ISO-shaped: its tail up to four characters (`secondlevel._CODE_RE`). The patterns below read
+# ISO 3166-2 codes out of a page's text, whose tails are one to three characters.
+ISO_KEY = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,4}$")
 # Link text naming a separate construction or specification page.
 SPEC_TEXT = re.compile(r"construct|specifica|spec\.? sheet|design sheet|colou?r spec", re.I)
 # An ISO 3166-2 code the page's text labels as one: ``ISO 3166-2: DE-BY``, ``ISO code DE-BY``, and
