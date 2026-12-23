@@ -105,7 +105,9 @@ def layers() -> list[Path]:
 
 
 def live_codes() -> list[str]:
-    return [row["code"] for row in read_table(datasets.tables(keys.ENTITIES_FILE.name))[1] if row["status"] == keys.LIVE]
+    """Every live card's code (a currency's entity is no card: `keys.load_entities`)."""
+    return [row["code"] for row in read_table(datasets.tables(keys.ENTITIES_FILE.name))[1]
+            if row["status"] == keys.LIVE and not row["key"].startswith(keys.CURRENCY)]
 
 
 def used() -> dict[str, Path]:

@@ -49,6 +49,64 @@ def test_mint_adds_only_new_codes_never_reuses_a_key_and_freezes_the_derived_gui
     assert keys.next_key(existing, keys.PHYSICAL) == "P000001"
 
 
+def _currency_rows(*rows):
+    return [dict(zip(("key", "code", "codeStatus"), r)) for r in rows]
+
+
+def test_currencies_are_minted_c_keys_iso_coded_in_code_order_then_the_rest_in_table_order():
+    """Ruled 2026-12-22 by Jens Nordmark (@nordmarj): a currency is an entity of its own, keyed C000001..."""
+    existing = [Entity("T000001", "FIN", "frozen-fin", keys.LIVE)]
+    rows = _currency_rows(("", "USD", ""), ("", "-", ""), ("", "EUR", ""), ("", "PRB", "unofficial"))
+    new, after = keys.mint_currencies(existing, rows)
+    assert [(e.key, e.code) for e in new] == [("C000001", "ISO4217:EUR"), ("C000002", "ISO4217:USD"),
+                                             ("C000003", "C000003"), ("C000004", "C000004")]
+    assert after == ["C000002", "C000003", "C000001", "C000004"]
+    assert new[0].guid == derive_guid("ISO4217:EUR") and new[2].guid == derive_guid("C000003")
+    assert keys.next_key(existing, keys.TERRITORIAL) == "T000002"   # the card keys go on as they were
+    again, after2 = keys.mint_currencies(existing + new, [{**r, "key": k} for r, k in zip(rows, after)])
+    assert again == [] and after2 == after                           # a minted row is never minted twice
+
+
+def test_a_currency_row_must_match_its_entity_and_a_code_is_never_minted_twice():
+    entities = [Entity("C000001", "ISO4217:EUR", "g1", keys.LIVE), Entity("T000001", "FIN", "g2", keys.LIVE)]
+    with pytest.raises(ValueError, match="ISO4217:EUR is already C000001's"):
+        keys.mint_currencies(entities, _currency_rows(("", "EUR", "")))
+    with pytest.raises(ValueError, match="C000001 is ISO4217:EUR in the register, not ISO4217:USD"):
+        keys.mint_currencies(entities, _currency_rows(("C000001", "USD", "")))
+    with pytest.raises(ValueError, match="key 'T000001' is no currency entity's"):
+        keys.mint_currencies(entities, _currency_rows(("T000001", "USD", "")))
+    with pytest.raises(ValueError, match="on two rows without a key"):
+        keys.mint_currencies([], _currency_rows(("", "USD", ""), ("", "USD", "")))
+
+
+def test_the_card_readers_never_see_a_currency_and_the_register_validates_its_codes(tmp_path):
+    text = "\t".join(keys.ENTITY_COLUMNS) + "\n" + "\n".join([
+        "T000001\tFIN\tg1\tlive\t", "C000001\tISO4217:EUR\tg2\tlive\t", "C000002\tC000002\tg3\tlive\t"]) + "\n"
+    path = tmp_path / "entities.tsv"
+    path.write_text(text, encoding="utf-8")
+    assert [e.key for e in keys.load_entities(path)] == ["T000001"]
+    assert [e.key for e in keys.load_entities(path, every=True)] == ["T000001", "C000001", "C000002"]
+    assert [e.key for e in keys.currency_entities(path)] == ["C000001", "C000002"]
+    assert keys.entity_guids(path) == {"FIN": "g1"}
+    bad = "\t".join(keys.ENTITY_COLUMNS) + "\nC000001\tEUR\tg2\tlive\t\nT000001\tC000009\tg1\tlive\t\n"
+    with pytest.raises(KeysError) as caught:
+        keys.parse_entities(bad)
+    problems = "\n".join(caught.value.problems)
+    assert "neither ISO4217:<code> nor its own key" in problems and "code 'C000009' is not a code" in problems
+    with pytest.raises(ValueError, match="would drop 2 row"):            # a list read without `every` lacks them
+        keys.write_entities(path, keys.load_entities(path))
+
+
+def test_the_minted_keys_are_written_into_the_empty_key_cells_only(tmp_path):
+    path = tmp_path / "currencies.tsv"
+    original = "key\tcurrencyEng\tcode\t#why\n\tEuro\tEUR\tx\nC000002\tUS dollar\tUSD\ty\n"
+    path.write_text(original, encoding="utf-8")
+    assert keys.fill_currency_keys(path, ["C000001", "C000002"]) == 1
+    assert path.read_text(encoding="utf-8-sig") == original.replace("\n\tEuro", "\nC000001\tEuro")
+    with pytest.raises(ValueError, match="holds 'C000002', not 'C000003'"):
+        keys.fill_currency_keys(path, ["C000001", "C000003"])
+
+
 def test_recode_moves_the_code_and_keeps_key_and_guid():
     entities = [Entity("T000001", "ISL.1_1", "g", keys.LIVE), Entity("T000002", "IS-2", "h", keys.LIVE)]
     moved, row = keys.recode(entities, [], "ISL.1_1", "IS-1", "recoded: the same region",

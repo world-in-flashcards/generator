@@ -10,6 +10,9 @@ there is one writer. Identity rules, in the order they matter:
 2. Deck ids are derived deterministically from the deck name, so the same config always
    targets the same deck, and the default deck's id is pinned as a constant.
 3. Note GUIDs come from :mod:`.notes`, read from ``assets/notes/entities.tsv``.
+
+The world deck also carries the Currency notes (`src.currencies`), in their own subdeck under its pinned id, and is also
+written as AnkiWeb parts: three of the regions and one of the currencies.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import wif_deck
-from wif_deck.package import DEFAULT_DECK_NAME, FIXED_TIMESTAMP, Deck, Note, deck_id_for
+from wif_deck.package import CURRENCY_DECK_NAME, DEFAULT_DECK_NAME, FIXED_TIMESTAMP, Deck, Note, deck_id_for
 from wif_deck.region import MODEL_ID, REGION
 
 from .notes import TAG_ROOT, NoteData, compose_named_cards
@@ -169,6 +172,7 @@ def write_package(
     deck_name: str = DEFAULT_DECK_NAME,
     description: str = "",
     timestamp: int = FIXED_TIMESTAMP,
+    currencies=None,
 ) -> Path:
     """Write one .apkg through the deck writer (`wif_deck`). ``media_paths`` is the explicit list of files referenced
     by the notes being written - never the whole cache directory, so a stale render cannot stow away in the
@@ -177,7 +181,10 @@ def write_package(
     ``description`` is text a source's terms ask for on every copy (FOTW's copyright text, where a FOTW picture is
     in the deck; ruled 2026-10-19). It goes, with the list of data sources, on the top-level deck
     (:func:`top_description`), which is packaged beside the notes' deck; the notes' deck itself carries none. It
-    changes no id: a deck's id comes from its name alone."""
+    changes no id: a deck's id comes from its name alone.
+
+    ``currencies`` (a `src.currencies.CurrencySet`, the world build's) adds the Currency notes in their own subdeck
+    beside the notes' deck, under the same top-level deck, their media with them, new after every Region card."""
     compose_captions(notes)
     top_name = deck_name.split("::", 1)[0]
     if top_name == deck_name:
@@ -192,6 +199,13 @@ def write_package(
     package_notes = [Note(guid=note.guid, fields=note.ordered_fields(), tags=note.tags, note_type=REGION, deck=deck,
                           due=position)
                      for position, note in enumerate(study_order(notes), start=1)]
+    if currencies is not None:
+        if top_name != CURRENCY_DECK_NAME.split("::", 1)[0] or top_name == deck_name:
+            raise ValueError(f"the currencies' deck is {CURRENCY_DECK_NAME}: not a subdeck of {top_name!r}")
+        own = currencies.own_deck()
+        decks.append(own)
+        package_notes += currencies.package_notes(own, start=len(package_notes) + 1)
+        media_paths = [*media_paths, *currencies.media]
     return wif_deck.write_package(package_notes, out_path, decks=decks, media_paths=media_paths, timestamp=timestamp)
 
 
@@ -219,6 +233,9 @@ PARTS = (
           f"{TAG_ROOT}::continent::south-america", f"{TAG_ROOT}::continent::antarctica",
           f"{TAG_ROOT}::feature::easter-egg")),
 )
+# The currencies as a fourth part of their own (ruled 2026-12-22 by Jens Nordmark (@nordmarj): "In the world build + own
+# part"), taken by no tag: every Currency note, and only those. Frozen once shared, as the three are.
+CURRENCY_PART = Part("World in Flashcards: Currencies", 2128700835, "Currencies", ())
 PART_LIMIT_BYTES = 250_000_000
 
 
@@ -241,8 +258,10 @@ def write_parts(
     world_path: Path,
     description: str = "",
     timestamp: int = FIXED_TIMESTAMP,
+    currencies=None,
 ) -> list[tuple[Part, Path, int]]:
     """Write the world deck's :data:`PARTS` beside it, one ``.apkg`` each; returns each part's file and note count.
+    ``currencies`` (`src.currencies.CurrencySet`) adds :data:`CURRENCY_PART`, the Currency notes alone.
 
     The same notes as the world deck's - GUID, fields, note type - in the same order, so a learner may import any of the
     files over another and get updates, never duplicates. Each file carries only its own notes' media; a picture or map
@@ -264,6 +283,12 @@ def write_parts(
              for position, n in enumerate(own, start=1)],
             out, decks=[deck], media_paths={paths[m] for n in own for m in n.media_basenames}, timestamp=timestamp)
         written.append((part, out, len(own)))
+    if currencies is not None:
+        deck = Deck(CURRENCY_PART.deck_id, CURRENCY_PART.name, top_description(description))
+        out = world_path.with_name(f"{world_path.stem}_{CURRENCY_PART.suffix}{world_path.suffix}")
+        wif_deck.write_package(currencies.package_notes(deck), out, decks=[deck], media_paths=currencies.media,
+                               timestamp=timestamp)
+        written.append((CURRENCY_PART, out, len(currencies.notes)))
     return written
 
 
@@ -276,6 +301,7 @@ def write_manifest(
     identity: dict[str, tuple[str, list[str]]] | None = None,
     data: dict[str, str] | None = None,
     media: dict[str, str] | None = None,
+    currencies=None,
 ) -> Path:
     """Audit trail: the deck's contents without opening Anki, and the only record tying
     a flattened media basename back to its region code.
@@ -287,7 +313,8 @@ def write_manifest(
     ``code_history.tsv`` (`src.keys`) - adds each note's ``key``, and ``former_codes`` where it has any.
 
     ``data`` - the tables the deck was built from (`src.datalock`: the pinned commit, and the checkout's state) - is
-    written only when given, as is ``media``, the pictures' commit (`src.datalock`, ``media.lock``)."""
+    written only when given, as is ``media``, the pictures' commit (`src.datalock`, ``media.lock``), and
+    ``currencies``, the Currency notes packaged beside the regions (`src.currencies.manifest_section`)."""
     compose_captions(notes)
     payload = {
         "deck": {"name": deck_name, "deck_id": deck_id_for(deck_name), "model_id": MODEL_ID},
@@ -323,6 +350,10 @@ def write_manifest(
             for n in sorted(notes, key=lambda n: n.code.value)
         ],
     }
+    if currencies is not None:
+        from .currencies import manifest_section
+
+        payload["currencies"] = manifest_section(currencies)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=False) + "\n", encoding="utf-8")
     return out_path

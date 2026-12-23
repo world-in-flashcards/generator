@@ -16,8 +16,11 @@ Ruled 2026-10-20 by Jens Nordmark (@nordmarj): **a stable internal master key pe
 GUIDs frozen.** Columns ``key code guid status #note``:
 
 * ``key`` - a short opaque project key, minted once and never reused: ``T000001``... for a territorial
-  card; ``P`` is reserved for physical features. A key never changes and no row is ever deleted, so the
-  next key is always one past the highest.
+  card; ``P`` is reserved for physical features; ``C000001``... for a currency, a Currency note (ruled
+  2026-12-22 by Jens Nordmark (@nordmarj)), whose code is ``ISO4217:<code>`` or, with no ISO 4217 code, its
+  own key, minted from ``assets/notes/currencies.tsv`` by ``--mint``. A key never changes and no row is ever
+  deleted, so the next key is always one past the highest. Only the currency build reads the ``C`` rows:
+  :func:`load_entities` gives the cards' alone unless asked for every row.
 * ``code`` - the card's current code. **A code change edits this cell and writes a code-history row**
   (:func:`recode`); the key and the GUID stay.
 * ``guid`` - **frozen**: the value :func:`src.notes.derive_guid` gave the code when the row was minted.
@@ -123,6 +126,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable, Mapping
 from . import datasets
+from .codes import CURRENCY_CODE_RE, CURRENCY_KEY_RE, currency_code
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTES_DIR = datasets.tables()
@@ -140,8 +144,14 @@ ENTITY_COLUMNS = ("key", "code", "guid", "status", "#note")
 LIVE, DEFUNCT = "live", "defunct"
 STATUSES = (LIVE, DEFUNCT)
 TERRITORIAL, PHYSICAL = "T", "P"          # P reserved for physical features (ruled 2026-10-20)
+# The currencies (ruled 2026-12-22 by Jens Nordmark (@nordmarj)): one entity per Currency note, `C000001`..., in the
+# same register. Its code is `ISO4217:<code>` (`codes.currency_code`), or, for a currency with no ISO 4217 code, its
+# own key. A currency is no card: every reader of the cards' entities gets the T and P rows only (`load_entities`).
+CURRENCY = "C"
+CARD_PREFIXES = (TERRITORIAL, PHYSICAL)
 KEY_DIGITS = 6
-KEY_RE = re.compile(rf"^[{TERRITORIAL}{PHYSICAL}]\d{{{KEY_DIGITS}}}$")
+KEY_RE = re.compile(rf"^[{TERRITORIAL}{PHYSICAL}{CURRENCY}]\d{{{KEY_DIGITS}}}$")
+CURRENCIES_FILE = NOTES_DIR / "currencies.tsv"
 
 HISTORY_COLUMNS = ("old_code", "new_code", "date", "reason", "ruling", "evidence", "#note")
 RECODED, MERGED, SPLIT = "recoded", "merged", "split"
@@ -239,8 +249,12 @@ def parse_entities(text: str, path: Path | str = ENTITIES_FILE) -> list[Entity]:
     for n, row in enumerate(rows, start=2):
         e = Entity(row["key"], row["code"], row["guid"], row["status"], row.get("#note", ""))
         if not KEY_RE.match(e.key):
-            problems.append(f"line {n}: key {e.key!r} is not {TERRITORIAL}/{PHYSICAL} and {KEY_DIGITS} digits")
-        if not e.code or not CODE_RE.match(e.code):
+            problems.append(f"line {n}: key {e.key!r} is not {TERRITORIAL}/{PHYSICAL}/{CURRENCY} and {KEY_DIGITS} "
+                            "digits")
+        elif is_currency(e):
+            if not (CURRENCY_CODE_RE.match(e.code) or e.code == e.key):
+                problems.append(f"line {n}: a currency's code {e.code!r} is neither ISO4217:<code> nor its own key")
+        elif not e.code or not CODE_RE.match(e.code) or CURRENCY_KEY_RE.match(e.code):
             problems.append(f"line {n}: code {e.code!r} is not a code")
         if not e.guid:
             problems.append(f"line {n}: no guid")
@@ -257,9 +271,21 @@ def parse_entities(text: str, path: Path | str = ENTITIES_FILE) -> list[Entity]:
     return out
 
 
-def load_entities(path: Path | None = None) -> list[Entity]:
+def is_currency(entity: Entity) -> bool:
+    return entity.key.startswith(CURRENCY)
+
+
+def load_entities(path: Path | None = None, every: bool = False) -> list[Entity]:
+    """The cards' entities (``T`` and ``P`` keys); ``every`` adds the currencies' (``C``), as a writer of the table and
+    the currency build read it. Every row is checked either way."""
     path = Path(path) if path else ROOT / ENTITIES_FILE
-    return parse_entities(path.read_text(encoding="utf-8-sig"), path)
+    entities = parse_entities(path.read_text(encoding="utf-8-sig"), path)
+    return entities if every else [e for e in entities if not is_currency(e)]
+
+
+def currency_entities(path: Path | None = None) -> list[Entity]:
+    """The currencies' entities (``C`` keys) alone."""
+    return [e for e in load_entities(path, every=True) if is_currency(e)]
 
 
 _GUID_CACHE: dict[str, tuple[tuple[int, int], dict[str, str]]] = {}
@@ -279,6 +305,13 @@ def entity_guids(path: Path | None = None) -> dict[str, str]:
 
 
 def write_entities(path: Path, entities: list[Entity]) -> None:
+    """Write the whole register. Refused where a key the file holds would be dropped: no row is ever deleted (and a
+    list read without ``every`` lacks the currencies)."""
+    if Path(path).exists():
+        held = {e.key for e in parse_entities(Path(path).read_text(encoding="utf-8-sig"), path)}
+        dropped = sorted(held - {e.key for e in entities})
+        if dropped:
+            raise ValueError(f"writing {path} would drop {len(dropped)} row(s), e.g. {dropped[:5]}: no row is deleted")
     _write_table(path, ENTITY_COLUMNS, (e.row() for e in entities))
 
 
@@ -310,6 +343,91 @@ def mint(entities: list[Entity], codes: Mapping[str, str], note: str = "") -> li
     if clash:
         raise ValueError(f"minting would repeat an existing GUID: {' '.join(clash)}")
     return out
+
+
+def currency_entity_code(row: Mapping[str, str]) -> str | None:
+    """A currency table row's code in the register: ``ISO4217:<code>`` for an ISO 4217 code, None for a currency with
+    none (``-``, empty, or a code its ``codeStatus`` marks unofficial), whose code is the key it is minted."""
+    code, status = (row.get("code") or "").strip(), (row.get("codeStatus") or "").strip()
+    if code in ("", "-") or status:
+        return None
+    return currency_code(code)
+
+
+def mint_currencies(entities: list[Entity], rows: list[Mapping[str, str]], note: str = "") -> tuple[list[Entity],
+                                                                                                    list[str]]:
+    """New ``C`` rows for the currency table's rows with no key, and the key each row has after: ``(new rows, keys in
+    the table's row order)``. Existing rows untouched; a key is never reused.
+
+    The ISO-coded currencies are minted in code order, then those with no ISO 4217 code in the table's order, each
+    taking its key as its code. A row's key must be a currency entity's, and an ISO-coded row's that entity's code; a
+    row without a key whose ISO code an entity already holds is refused, not minted twice. The GUID is
+    :func:`src.notes.derive_guid`'s value of the code, frozen from here on."""
+    from .notes import derive_guid
+
+    by_key = {e.key: e for e in entities}
+    by_code = {e.code: e for e in entities}
+    problems: list[str] = []
+    for n, row in enumerate(rows, start=2):
+        key, code = (row.get("key") or "").strip(), currency_entity_code(row)
+        if key:
+            held = by_key.get(key)
+            if held is None or not is_currency(held):
+                problems.append(f"line {n}: key {key!r} is no currency entity's")
+            elif held.code != (code or key):
+                problems.append(f"line {n}: {key} is {held.code} in the register, not {code or key}")
+        elif code and code in by_code:
+            problems.append(f"line {n}: {code} is already {by_code[code].key}'s; write its key in the row")
+    codes = [currency_entity_code(r) for r in rows if not (r.get("key") or "").strip()]
+    if len([c for c in codes if c]) != len({c for c in codes if c}):
+        problems.append("an ISO 4217 code is on two rows without a key")
+    if problems:
+        raise ValueError("; ".join(problems))
+    order = sorted((i for i, r in enumerate(rows) if not (r.get("key") or "").strip() and currency_entity_code(r)),
+                   key=lambda i: currency_entity_code(rows[i]))
+    order += [i for i, r in enumerate(rows) if not (r.get("key") or "").strip() and not currency_entity_code(r)]
+    current, new = list(entities), []
+    keys_after = [(r.get("key") or "").strip() for r in rows]
+    for i in order:
+        key = next_key(current, CURRENCY)
+        code = currency_entity_code(rows[i]) or key
+        entity = Entity(key, code, derive_guid(code), LIVE, note)
+        current.append(entity)
+        new.append(entity)
+        keys_after[i] = key
+    guids = collections.Counter(e.guid for e in current)
+    clash = sorted(e.code for e in new if guids[e.guid] > 1)
+    if clash:
+        raise ValueError(f"minting would repeat an existing GUID: {' '.join(clash)}")
+    return new, keys_after
+
+
+def fill_currency_keys(path: Path, keys_after: list[str]) -> int:
+    """Write each minted key into its row's empty ``key`` cell of the currency table, and nothing else: every other
+    byte of the file stays. Returns the number of cells written."""
+    from . import safewrite
+
+    text = Path(path).read_text(encoding="utf-8-sig")
+    lines = text.split("\n")
+    header = lines[0].split("\t")
+    if header[0] != "key":
+        raise ValueError(f"{path}: the first column is {header[0]!r}, not 'key'")
+    body = [i for i, line in enumerate(lines[1:], start=1) if line.strip()]
+    if len(body) != len(keys_after):
+        raise ValueError(f"{path}: {len(body)} rows, {len(keys_after)} keys")
+    written = 0
+    for i, key in zip(body, keys_after):
+        cells = lines[i].split("\t")
+        if cells[0].strip():
+            if cells[0].strip() != key:
+                raise ValueError(f"{path} line {i + 1}: holds {cells[0]!r}, not {key!r}")
+            continue
+        cells[0] = key
+        lines[i] = "\t".join(cells)
+        written += 1
+    if written:
+        safewrite.write_text(Path(path), "\n".join(lines), encoding="utf-8-sig")
+    return written
 
 
 def recode(entities: list[Entity], history: list[dict[str, str]], old: str, new: str, reason: str,
@@ -1052,19 +1170,32 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     entities_path, history_path = ROOT / ENTITIES_FILE, ROOT / HISTORY_FILE
-    entities = load_entities(entities_path) if entities_path.exists() else []
+    # Every row, the currencies' too: the writers below write the whole register back.
+    entities = load_entities(entities_path, every=True) if entities_path.exists() else []
+    cards = [e for e in entities if not is_currency(e)]
     history = load_history(history_path, statuses(entities)) if history_path.exists() else []
 
     if args.mint:
         codes = card_tables(args.rev)
         rev = _git(ROOT, "rev-parse", "--short", args.rev).strip() if args.rev else ""
-        new = mint(entities, codes, note=f"minted {_dt.date.today().isoformat()}" + (f" at {rev}" if rev else ""))
+        note = f"minted {_dt.date.today().isoformat()}" + (f" at {rev}" if rev else "")
+        new = mint(entities, codes, note=note)
+        # The currencies: a row of the currency table with no key (the working tree's table; `--rev` reads cards only).
+        currency_rows, keys_after = [], []
+        currency_path = ROOT / CURRENCIES_FILE
+        if currency_path.exists():
+            currency_rows = _read_tsv(currency_path)[1]
+            new_currencies, keys_after = mint_currencies(entities + new, currency_rows, note=note)
+            new += new_currencies
         for e in new:
             print(f"mint {e.key} {e.code} {e.guid} {e.status}")
         print(f"{len(new)} new entit{'y' if len(new) == 1 else 'ies'}; {len(entities)} existing untouched"
               + ("" if args.apply else " (dry run; --apply to write)"))
         if args.apply and new:
             write_entities(entities_path, entities + new)
+            if currency_rows:
+                written = fill_currency_keys(currency_path, keys_after)
+                print(f"{written} key(s) written into {CURRENCIES_FILE.name}")
         return 0
     if args.recode:
         updated, row = recode(entities, history, *args.recode, reason=args.reason, ruling=args.ruling,
@@ -1104,10 +1235,10 @@ def main(argv: list[str] | None = None) -> int:
             write_history(history_path, rows)
             print(f"appended {len(est)} rows to {history_path}")
         return 0
-    rows = build_rows(entities, s)
+    rows = build_rows(cards, s)
     if args.write:
         print(f"wrote {write_report(rows)} ({len(rows)} rows)")
-    _print_status(status(rows, entities, card_tables()), s.notes)
+    _print_status(status(rows, cards, card_tables()), s.notes)
     return 0
 
 

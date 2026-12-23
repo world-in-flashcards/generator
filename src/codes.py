@@ -35,8 +35,23 @@ GID2_RE = re.compile(r"^([A-Za-z]{3})\.(\d+)\.(\d+)_(\d+)$")
 # on the Municipal Demarcation Board's codes, ZA-DC21: ruled 2026-12-21 by Jens Nordmark (@nordmarj)).
 ISO3166_2_RE = re.compile(r"^([A-Za-z]{2})-([A-Za-z0-9]{1,4})$")
 
+# A currency where a table holds currencies and cards side by side (`assets/notes/entities.tsv`): its ISO 4217 code
+# behind a prefix no region code has, since five currency codes are also card codes (MKD the denar, MKD North
+# Macedonia). A currency's own identity is its entity key, `C000123` (`src.keys`); a currency with no ISO 4217 code has
+# its key as its code there.
+CURRENCY_CODE_PREFIX = "ISO4217:"
+CURRENCY_CODE_RE = re.compile(r"^ISO4217:([A-Z]{3})$")
+CURRENCY_KEY_RE = re.compile(r"^C[0-9]{6}$")
+
 COUNTRY = "country"
 SUBDIVISION = "subdivision"
+
+
+def currency_code(iso4217: str) -> str:
+    """``EUR`` -> ``ISO4217:EUR``: a currency's code in a table that holds cards too."""
+    if not re.fullmatch(r"[A-Z]{3}", iso4217):
+        raise ValueError(f"{iso4217!r} is not an ISO 4217 code")
+    return CURRENCY_CODE_PREFIX + iso4217
 
 
 class Level(int, Enum):
@@ -131,6 +146,9 @@ def parse_one(raw: str, alpha2_to_alpha3: dict[str, str] | None = None) -> Regio
         if iso3 is None:
             raise ValueError(f"unknown ISO 3166-1 alpha-2 code {alpha2!r}")
         return RegionCode(value=iso3, level=Level.COUNTRY, country=iso3)
+
+    if CURRENCY_CODE_RE.match(token) or CURRENCY_KEY_RE.match(token):
+        raise ValueError("a currency, not a region: currencies are built from assets/notes/currencies.tsv")
 
     if "." in token and not (GID1_RE.match(token) or GID2_RE.match(token)):
         raise ValueError("looks like a subdivision code but is not GADM GID_1 form <ISO3>.<n>_1")

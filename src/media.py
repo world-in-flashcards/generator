@@ -19,7 +19,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .codes import RegionCode
+from .codes import CURRENCY_KEY_RE, RegionCode
 
 INDEX_FILENAME = "index.json"
 
@@ -109,11 +109,18 @@ MAP_SVG_EXTENSION = "svg"
 # half n is `-pe<n>.mp3`, `capitalEng`'s `-ce<n>.mp3`, two letters like the native ones and never a picture role.
 # The currencies' English recordings (ruled 2026-12-06 by Jens Nordmark (@nordmarj); src/audio_currency.py): `-cu1.mp3`
 # under the currency's ISO 4217 code (`SEK-cu1.mp3`), one file shared by every note whose cell names the currency.
+# A Currency note's own files (ruled 2026-12-22 by Jens Nordmark (@nordmarj); src/currencies.py) take the currency's
+# entity key as their stem, never its ISO code - `SLE` is both the leone and Sierra Leone, and two currencies have no
+# code: `C000123-cu1.mp3` its recording, `C000123-su1.mp3` to `-su3.mp3` its subunits' native names'. No card code
+# has a C key's shape, so a currency's file never lands on a card's.
 AUDIO_ROLES = {"placeAudio": "pa", "capitalAudio": "ca", "placeEngAudio": "pe", "capitalEngAudio": "ce",
-               "currencyAudio": "cu"}
+               "currencyAudio": "cu", "subunitAudio": "su"}
 AUDIO_SLOTS = 9
 AUDIO_EXTENSION = "mp3"
-AUDIO_BASENAME_RE = re.compile(r"^(?P<stem>.+)-(?P<role>pa|ca|pe|ce|cu)(?P<ordinal>[1-9])\.mp3$")
+AUDIO_BASENAME_RE = re.compile(r"^(?P<stem>.+)-(?P<role>pa|ca|pe|ce|cu|su)(?P<ordinal>[1-9])\.mp3$")
+# A currency's entity key (`codes.CURRENCY_KEY_RE`) is the stem of its own files, and the only stem a subunit
+# recording takes. The subunit slots of the Currency note type (`wif_deck.currency.SUBUNIT_SLOTS`).
+SUBUNIT_SLOTS = 3
 
 # Characters a code may contribute to a basename: exactly what :mod:`src.codes` and ISO
 # 3166-2 normalisation can produce, and nothing else.
@@ -167,8 +174,9 @@ def role_suffix(role: str, ordinal: int = 1, full: bool = False, overlay: bool =
     if role in AUDIO_ROLES:
         if full or overlay:
             raise ValueError("a recording is never masked, so it has no unmasked twin or overlay")
-        if not 1 <= ordinal <= AUDIO_SLOTS:
-            raise ValueError(f"{role} half {ordinal} out of range; a recording has {AUDIO_SLOTS} slots")
+        slots = SUBUNIT_SLOTS if role == "subunitAudio" else AUDIO_SLOTS
+        if not 1 <= ordinal <= slots:
+            raise ValueError(f"{role} half {ordinal} out of range; a recording has {slots} slots")
         return f"-{AUDIO_ROLES[role]}{ordinal}"
     if role not in ROLE_SLOTS:
         raise ValueError(f"unknown media role {role!r}; expected one of "
@@ -196,6 +204,8 @@ def basename_for(code: RegionCode | str, role: str = "map", ordinal: int = 1,
     another region, and eight of them are called "Central" - while codes do not.
     """
     value = code.value if isinstance(code, RegionCode) else str(code)
+    if role == "subunitAudio" and not CURRENCY_KEY_RE.fullmatch(value):
+        raise ValueError(f"a subunit's recording is named by its currency's key (C000123), not {value!r}")
     if role in AUDIO_ROLES:
         ext = AUDIO_EXTENSION
     elif role == "map":
@@ -204,6 +214,19 @@ def basename_for(code: RegionCode | str, role: str = "map", ordinal: int = 1,
     elif ext not in PICTURE_EXTENSIONS:
         raise ValueError(f"a {role} is rendered as {' or '.join(PICTURE_EXTENSIONS)}, not {ext!r}")
     return f"{sanitize(value)}{role_suffix(role, ordinal, full, overlay)}.{ext}"
+
+
+def currency_audio_basename(key: str, role: str = "currencyAudio", ordinal: int = 1) -> str:
+    """``("C000123", "currencyAudio")`` -> ``C000123-cu1.mp3``, a Currency note's recording of its English name;
+    ``("C000123", "subunitAudio", 2)`` -> ``C000123-su2.mp3``, of its second subunit's native name. Only a currency's
+    entity key is a stem here."""
+    if not CURRENCY_KEY_RE.fullmatch(key):
+        raise ValueError(f"{key!r} is not a currency's entity key (C000123)")
+    if role not in ("currencyAudio", "subunitAudio"):
+        raise ValueError(f"a currency's recording is currencyAudio or subunitAudio, not {role!r}")
+    if role == "currencyAudio" and ordinal != 1:
+        raise ValueError("a currency has one recording of its name")
+    return basename_for(key, role, ordinal)
 
 
 def map_basename(code: RegionCode | str, fmt: str = "png") -> str:
@@ -311,6 +334,9 @@ def _parse(basename: str) -> tuple[str, str, int, str]:
     audio = AUDIO_BASENAME_RE.match(basename)
     if audio is not None:
         role = {v: k for k, v in AUDIO_ROLES.items()}[audio.group("role")]
+        if role == "subunitAudio" and (not CURRENCY_KEY_RE.fullmatch(audio.group("stem"))
+                                       or int(audio.group("ordinal")) > SUBUNIT_SLOTS):
+            raise ValueError(f"{basename!r}: a subunit's recording is `C000123-su<1-{SUBUNIT_SLOTS}>.mp3`")
         return audio.group("stem"), role, int(audio.group("ordinal")), ""
     m = DECK_BASENAME_RE.match(basename)
     if m is None:

@@ -497,3 +497,21 @@ def test_an_overlay_and_a_webp_picture_are_named_and_parsed():
         basename_for("US-WA", "map", 1, overlay=True)
     with pytest.raises(ValueError):
         parse_asset_basename("SWE-f1o.svg")      # rendered, never placed
+
+
+def test_a_currency_notes_recordings_are_named_after_its_entity_key():
+    """Ruled 2026-12-22 by Jens Nordmark (@nordmarj): the stem of a Currency note's file is its entity key, never its
+    ISO 4217 code (SLE is both a currency's code and a country's)."""
+    from src.media import currency_audio_basename
+
+    assert currency_audio_basename("C000123") == "C000123-cu1.mp3"
+    assert currency_audio_basename("C000123", "subunitAudio", 3) == "C000123-su3.mp3"
+    assert parse_basename("C000123-cu1.mp3") == ("C000123", "currencyAudio", 1)
+    assert parse_basename("C000123-su2.mp3") == ("C000123", "subunitAudio", 2)
+    assert parse_basename("SEK-cu1.mp3")[:2] == ("SEK", "currencyAudio")     # the Region note's own stays as it was
+    for bad in ("SEK-su1.mp3", "C000123-su4.mp3", "C000123-su1.png"):
+        with pytest.raises(ValueError):
+            parse_basename(bad)
+    for args in (("SEK",), ("C000123", "subunitAudio", 4), ("C000123", "currencyAudio", 2), ("C000123", "flag")):
+        with pytest.raises(ValueError):
+            currency_audio_basename(*args)

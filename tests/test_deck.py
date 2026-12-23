@@ -649,3 +649,92 @@ def test_a_note_in_no_part_is_refused_and_a_partial_build_is_not_the_world(tmp_p
     notes[0].tags = [t for t in notes[0].tags if "::continent::" not in t]
     with pytest.raises(ValueError, match="FIN belongs to 0 parts"):
         part_of(notes[0])
+
+
+def _currency_set(tmp_path):
+    """Two Currency notes, one with a recording, as `src.currencies.build` gives them."""
+    from pathlib import Path
+
+    from src import currencies
+
+    sound = tmp_path / "C000002-cu1.mp3"
+    sound.write_bytes(b"ID3")
+    why = " ;; ".join(f"{f}: read from https://en.wikipedia.org/wiki/X" for f in currencies.TABLE_FIELDS)
+    rows = [{"key": "C000001", "currencyEng": "Euro", "code": "EUR", "#why": why},
+            {"key": "C000002", "currencyEng": "Norwegian krone", "code": "NOK", "#why": why}]
+    listed = {"EUR": {"CcyNbr": "978", "CcyMnrUnts": "2"}, "NOK": {"CcyNbr": "578", "CcyMnrUnts": "2"}}
+    notes = currencies.build_notes(
+        rows, {"C000001": "guid-eur", "C000002": "guid-nok"}, {"EUR": ["FIN"], "NOK": ["NOR"]},
+        {"FIN": "Finland", "NOR": "Norway"}, listed, {}, {"NOK": {"file": "En-krone.ogg", "spelling": "krone"}},
+        tmp_path, {"C000002-cu1.mp3": {"file": "C000002-cu1.mp3", "commons_file": "En-krone.ogg", "licence": "CC0",
+                                       "source": "https://commons.wikimedia.org/wiki/File:En-krone.ogg"}},
+        log=lambda m: None)
+    return currencies.CurrencySet(notes, Path("currencies.tsv"))
+
+
+def test_the_world_deck_carries_the_currencies_in_their_pinned_subdeck_and_a_part_of_their_own(tmp_path):
+    """Ruled 2026-12-22 by Jens Nordmark (@nordmarj), "In the world build + own part": the Currency notes in their own
+    subdeck of the world deck, new after every Region card, and in a fourth AnkiWeb part; the Region parts unchanged."""
+    from wif_deck.currency import MODEL_ID as CURRENCY_MODEL_ID
+    from wif_deck.package import CURRENCY_DECK_ID, CURRENCY_DECK_NAME, DEFAULT_DECK_ID
+
+    from src.deck import CURRENCY_PART, write_parts
+
+    notes, media = make_notes(tmp_path, codes=("FIN", "NOR"))
+    money = _currency_set(tmp_path)
+    world = tmp_path / "World.apkg"
+    write_package(notes, media, world, currencies=money)
+    decks = {d["id"]: d["name"] for d in json.loads(read_collection(world, "select decks from col")[0][0]).values()}
+    assert decks[CURRENCY_DECK_ID] == CURRENCY_DECK_NAME and decks[DEFAULT_DECK_ID] == "World in Flashcards::Regions"
+    by_model = read_collection(world, "select n.mid, c.did, c.due from cards c join notes n on n.id = c.nid")
+    regions = [due for mid, did, due in by_model if mid == MODEL_ID]
+    money_cards = [(did, due) for mid, did, due in by_model if mid == CURRENCY_MODEL_ID]
+    assert money_cards and {did for did, _ in money_cards} == {CURRENCY_DECK_ID}
+    assert min(due for _, due in money_cards) > max(regions)              # new after every Region card
+    with zipfile.ZipFile(world) as zf:
+        assert "C000002-cu1.mp3" in json.loads(zf.read("media")).values()
+
+    plain = tmp_path / "plain.apkg"
+    write_package(notes, media, plain)
+    alone = write_parts(notes, media, plain)
+    written = write_parts(notes, media, world, currencies=money)
+    assert [p for p, _, _ in written[:-1]] == [p for p, _, _ in alone]   # the three parts as they were
+    part, path, count = written[-1]
+    assert part is CURRENCY_PART and path.name == "World_Currencies.apkg" and count == 2
+    part_decks = {d["id"]: d["name"] for d in json.loads(read_collection(path, "select decks from col")[0][0]).values()}
+    assert part_decks[CURRENCY_PART.deck_id] == CURRENCY_PART.name
+    assert {did for (did,) in read_collection(path, "select did from cards")} == {CURRENCY_PART.deck_id}
+    assert sorted(read_collection(path, "select guid from notes")) == [("guid-eur",), ("guid-nok",)]
+    for _, region_path, region_count in written[:-1]:                  # FIN and NOR: Europe's alone has notes
+        assert {mid for (mid,) in read_collection(region_path, "select mid from notes")} == (
+            {MODEL_ID} if region_count else set())
+
+
+def test_a_world_build_without_currencies_writes_what_it_wrote_and_the_manifest_names_them_only_when_given(tmp_path):
+    notes, media = make_notes(tmp_path, codes=("FIN", "NOR"))
+    a, b = tmp_path / "a.apkg", tmp_path / "b.apkg"
+    write_package(notes, media, a)
+    write_package(notes, media, b, currencies=None)
+    assert a.read_bytes() == b.read_bytes()
+    plain = write_manifest(notes, tmp_path / "plain.json", "World in Flashcards::Regions", "fp")
+    assert "currencies" not in json.loads(plain.read_text(encoding="utf-8"))
+    with_money = write_manifest(notes, tmp_path / "money.json", "World in Flashcards::Regions", "fp",
+                                currencies=_currency_set(tmp_path))
+    section = json.loads(with_money.read_text(encoding="utf-8"))["currencies"]
+    assert section["note_count"] == 2 and [n["key"] for n in section["notes"]] == ["C000001", "C000002"]
+
+
+def test_the_currencies_never_go_under_another_top_level_deck(tmp_path):
+    import pytest
+
+    notes, media = make_notes(tmp_path, codes=("FIN",))
+    with pytest.raises(ValueError, match="not a subdeck of 'T'"):
+        write_package(notes, media, tmp_path / "x.apkg", deck_name="T::Test", currencies=_currency_set(tmp_path))
+
+
+def test_the_currency_parts_name_and_id_never_change():
+    from src.deck import CURRENCY_PART, PARTS
+
+    assert (CURRENCY_PART.name, CURRENCY_PART.deck_id) == ("World in Flashcards: Currencies", 2128700835)
+    assert deck_id_for(CURRENCY_PART.name) == CURRENCY_PART.deck_id
+    assert CURRENCY_PART not in PARTS and len({p.deck_id for p in (*PARTS, CURRENCY_PART)}) == 4

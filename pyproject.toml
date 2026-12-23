@@ -25,7 +25,7 @@ dependencies = [
 # The deck writer and the map renderer at their version tags. While they change, a local checkout can stand in:
 # `wif-deck-writer = { path = "../deck-writer", editable = true }`.
 [tool.uv.sources]
-wif-deck-writer = { git = "https://github.com/world-in-flashcards/deck-writer", tag = "v0.7.0" }
+wif-deck-writer = { git = "https://github.com/world-in-flashcards/deck-writer", tag = "v0.8.0" }
 wif-map-renderer = { git = "https://github.com/world-in-flashcards/map-renderer", tag = "v0.3.0" }
 
 [project.scripts]

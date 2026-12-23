@@ -1216,8 +1216,14 @@ def main(argv: list[str] | None = None) -> int:
     from . import fotw
 
     fotw_text = fotw.COPYRIGHT_TEXT if any(n.code.value in fotw_codes for n in notes) else ""
+    from . import deck as deck_mod
+
+    world = cfg.deck_name == deck_mod.DEFAULT_DECK_NAME and deck_mod.is_world(notes)
+    currencies = _world_currencies(cfg, cite_resolver) if world else None
+    if currencies is False:
+        return 2
     write_package(notes, media_paths, cfg.apkg_path, deck_name=cfg.deck_name, description=fotw_text,
-                  timestamp=stamp)
+                  timestamp=stamp, currencies=currencies)
     formers = keys_mod.former_codes(keys_mod.load_history())
     identity = {e.code: (e.key, formers.get(e.code, [])) for e in keys_mod.load_entities()}
     write_manifest(notes, cfg.manifest_path, cfg.deck_name, cfg.fingerprint(),
@@ -1226,7 +1232,8 @@ def main(argv: list[str] | None = None) -> int:
                          **({"state": data_state.problem} if data_state.problem else {})},
                    # The private picture repository: its commit only, never a link in a published manifest.
                    media={"commit": media_state.pinned or "-",
-                          **({"state": media_state.problem} if media_state.problem else {})})
+                          **({"state": media_state.problem} if media_state.problem else {})},
+                   currencies=currencies)
     # The capital points under the ODbL beside the deck (ruled 2026-11-15 by Jens Nordmark (@nordmarj)).
     from . import capitalcoord, capitalpick
 
@@ -1234,11 +1241,10 @@ def main(argv: list[str] | None = None) -> int:
     capitalcoord.write_odbl(notes, points, cfg.manifest_path.parent)
     size_kb = cfg.apkg_path.stat().st_size / 1024
     print(f"wrote {cfg.apkg_path} ({size_kb:.0f} KB) and {cfg.manifest_path}")
-    # The whole deck is also written in three parts, for AnkiWeb (`deck.PARTS`).
-    from . import deck as deck_mod
-
-    if cfg.deck_name == deck_mod.DEFAULT_DECK_NAME and deck_mod.is_world(notes):
-        for part, path, count in deck_mod.write_parts(notes, media_paths, cfg.apkg_path, fotw_text, stamp):
+    # The whole deck is also written in parts, for AnkiWeb (`deck.PARTS`, and `deck.CURRENCY_PART`).
+    if world:
+        for part, path, count in deck_mod.write_parts(notes, media_paths, cfg.apkg_path, fotw_text, stamp,
+                                                      currencies=currencies):
             size = path.stat().st_size
             print(f"wrote {path} ({size / 1e6:.0f} MB, {count} notes): {part.name}")
             if size > deck_mod.PART_LIMIT_BYTES:
@@ -1253,6 +1259,26 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{len(new)} file(s) this build read are on no fetch list ({new[0]} first): "
                   f"`python -m src.fetchlist --update --trace {datasets.label(reads)} --apply`", file=sys.stderr)
     return 0
+
+
+def _world_currencies(cfg, resolver):
+    """The Currency notes of a world build (`src.currencies`), None where the tables have no currency table, False
+    (reported) where it is refused. They go in the world deck only, in their own subdeck, and as a part of their own
+    (ruled 2026-12-22 by Jens Nordmark (@nordmarj)): a build of a few codes, or under another deck name, leaves them
+    out."""
+    from . import currencies as currencies_mod
+    from . import keys as keys_mod
+
+    tables = Path(cfg.notes_file).parent if cfg.notes_file else currencies_mod.TABLE.parent
+    if not (tables / currencies_mod.TABLE.name).exists():
+        return None
+    try:
+        currencies = currencies_mod.build(tables, resolver=resolver)
+    except (currencies_mod.CurrencyTableError, keys_mod.KeysError) as exc:
+        print(f"the currencies: {exc}", file=sys.stderr)
+        return False
+    print(f"{len(currencies.notes)} Currency notes in {currencies_mod.CURRENCY_DECK_NAME}")
+    return currencies
 
 
 def _capital_coord(entered, code: RegionCode) -> str:

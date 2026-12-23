@@ -155,3 +155,15 @@ def test_every_listed_source_has_an_address():
 def test_links_come_from_the_published_indexes_and_their_absence_stops_the_run(home):
     with pytest.raises(FileNotFoundError, match="no published mirror indexes"):
         citations.Resolver.load()
+
+
+def test_a_stored_page_a_build_reads_is_listed_from_its_address(home):
+    """The currencies read ISO 4217 List One from the web store: its file is listed with the page's address, put in
+    place by the fetcher only while the page is still the stored one."""
+    data, _tables = home
+    (data / "web/1111111111111111.raw").write_bytes(b"<ISO_4217/>")
+    source = fetchlist.source_of("data/web/1111111111111111.raw")
+    assert (source.how, source.address, source.dataset) == ("url", "https://a.example", "Room #4")
+    assert fetchlist.listable("data/web/1111111111111111.raw")
+    assert fetchlist.source_of("data/web/3333333333333333.raw") is None          # no index row: nothing says where
+    assert fetchlist.source_of("data/web/1111111111111111.json") is None         # the store's own record, no page

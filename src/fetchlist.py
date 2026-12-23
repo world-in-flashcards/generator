@@ -231,6 +231,12 @@ def source_of(label: str, overture_rows: Callable[[str], dict] | None = None) ->
 
     parts = PurePosixPath(label).parts
     name = parts[-1]
+    if parts[:2] == ("data", "web") and len(parts) == 3 and (m := re.fullmatch(r"([0-9a-f]{16})\.raw", name)):
+        # A stored page a build reads (ISO 4217 List One, for the currencies' numeric codes and decimals): got again
+        # from its address, and put in place only while the page is still the stored one.
+        row = web_index().get(m.group(1))
+        return row and Source(URL, row.get("final_url") or row["url"], row.get("title") or row["url"],
+                              "the publisher's terms")
     if label.startswith("data/overture/release/") and len(parts) > 4:
         row = (overture_rows or overture_index)(parts[3]).get("/".join(parts[4:]))
         return row and Source(URL, row["url"], f"Overture Maps {parts[3]}", "ODbL 1.0", sha256=row["sha256"],
@@ -263,6 +269,12 @@ def source_of(label: str, overture_rows: Callable[[str], dict] | None = None) ->
             return Source(HAND, EEZ_PAGE, *credit)
         return Source(MEMBER, f"data/boundaries/{parts[2]}.zip", *credit, member="/".join(parts[2:]))
     return None
+
+
+def web_index() -> dict[str, dict]:
+    """The web store's index (`src.snapshot`), by each page's hash."""
+    path = datasets.path("web", "index.tsv")
+    return {row["sha"][:16]: row for row in read_table(path)[1]} if path.exists() else {}
 
 
 def overture_index(release: str) -> dict[str, dict]:

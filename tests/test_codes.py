@@ -112,3 +112,18 @@ def test_gadm_version_suffixes_are_preserved_not_normalised():
     assert parse_one("XXX.5_2").value == "XXX.5_2"
     assert parse_one("XXX.5_2").level is Level.ADM1
     assert parse_one("FRA.11.3_1").value == "FRA.11.3_1"
+
+
+def test_a_currency_is_no_region_code():
+    """A currency's entity code (`ISO4217:EUR`) or key (`C000001`) is refused as a region, with the reason."""
+    import pytest
+
+    from src.codes import CURRENCY_CODE_RE, CURRENCY_KEY_RE, currency_code
+
+    assert currency_code("EUR") == "ISO4217:EUR" and CURRENCY_CODE_RE.fullmatch("ISO4217:EUR")
+    assert CURRENCY_KEY_RE.fullmatch("C000001") and not CURRENCY_KEY_RE.fullmatch("C00001")
+    for word in ("ISO4217:EUR", "C000001"):
+        with pytest.raises(ValueError, match="a currency, not a region"):
+            parse_one(word)
+    with pytest.raises(ValueError):
+        currency_code("eur")

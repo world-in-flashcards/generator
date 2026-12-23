@@ -501,7 +501,8 @@ def narrowed(words: list[str] | None, entities: Path = ENTITIES) -> frozenset[st
     once, before anything is read or asked."""
     if not words:
         return None
-    live = {r["code"] for r in _read_tsv(Path(entities)) if r.get("status") == "live"}
+    live = {r["code"] for r in _read_tsv(Path(entities)) if r.get("status") == "live"
+            and not r.get("key", "").startswith("C")}             # a currency is no card
     unknown = [w for w in dict.fromkeys(words) if w not in live]
     if unknown:
         raise SystemExit(f"no live card has the code: {', '.join(unknown)} ({Path(entities).name})")
