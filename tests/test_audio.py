@@ -59,10 +59,12 @@ def test_duration_transcode_and_the_language_anomalies_refuse():
     # (ruled 2026-12-22)
     # CN-6230's capital `合作`: a recording of the common word "cooperation", not the city of Hezuo; CN-3702's place
     # half: a non-native speaker's tied file, so the half takes a native speaker's (both ruled 2026-12-24)
+    # US-FL's, US-GA's and CA-BC's halves: a second file where the English field plays a better one; VE-G's capital: a
+    # Spanish Valencia that may be said the Castilian way (ruled 2026-12-24)
     assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX", "MA-SAL",
                                              "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS", "TZ-ZN", "CI-MG", "CI-R32",
                                              "CD-BU", "NE-2", "DZ-01", "MAC", "ZA-DC2", "HKG.11_1", "CN-6230",
-                                             "CN-3702"}
+                                             "CN-3702", "US-FL", "US-GA", "CA-BC", "VE-G"}
     assert ("CN-6230", "capitalOri", "Zh-hézuò.ogg") in audio.REFUSED
     assert ("CN-3702", "placeOri", "Zh-Qingdao.ogg") in audio.REFUSED
     # MAC's Portuguese half `Macau`: a file tied to its item says the full official name (ruled 2026-12-22)
