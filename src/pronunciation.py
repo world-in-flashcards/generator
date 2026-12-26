@@ -98,7 +98,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlencode
-from . import datasets
+from . import datasets, inputs
 
 DEST = datasets.path("wikidata/pronunciation")
 ITEMS_FILE = "items.jsonl"
@@ -306,6 +306,22 @@ def region_items(records: list[dict], codes: list[str]) -> dict[str, tuple[str, 
     """``code -> the items reports/wikidata.json joined it to``; a code without a record is absent."""
     by_code = {r["code"]: tuple(r.get("item") or ()) for r in records}
     return {code: by_code[code] for code in codes if by_code.get(code)}
+
+
+def recorded(codes: list[str], report: Path = WIKIDATA_REPORT, dest: Path | None = None, named: bool = False
+             ) -> dict[str, tuple[str, ...]]:
+    """:func:`region_items` for a run that writes the store from the report (`wikidata.require_records`): a missing
+    report is refused, and one without a record for a code the run names (``named``), or, on a run over every card,
+    for a code the store in ``dest`` holds an item for."""
+    from . import wikidata
+
+    if named:
+        stored = set(codes)
+    elif dest is not None and (Path(dest) / INDEX_FILE).exists():
+        stored = {row["code"] for row in load_index(dest) if row.get("region_item")}
+    else:
+        stored = set()
+    return region_items(wikidata.require_records(report, [c for c in codes if c in stored]), codes)
 
 
 def group_capitals(rows: list[dict]) -> dict[str, list[dict]]:
@@ -808,15 +824,15 @@ def note_languages(notes: Path = NOTES_FILE) -> dict[str, set[str]]:
 
 def pull(codes: list[str], dest: Path = DEST, report: Path = WIKIDATA_REPORT, refresh: bool = False, log=print,
          notes: Path = NOTES_FILE, regions: dict[str, tuple[str, ...]] | None = None,
-         languages: dict[str, set[str]] | None = None) -> dict:
+         languages: dict[str, set[str]] | None = None, named: bool = False) -> dict:
     """Fetch, assemble and write ``items.jsonl`` and ``index.tsv``; returns counts for the summary.
 
     ``regions`` gives each code's items where the report has no record of it (a planned unit's key and its
-    item), and ``languages`` the languages its labels are kept in, as a notes row's would."""
+    item), and ``languages`` the languages its labels are kept in, as a notes row's would. ``named`` says the
+    codes were named one by one, so that each must have its record (:func:`recorded`)."""
     started = time.time()
     if regions is None:
-        records = json.loads(Path(report).read_text(encoding="utf-8"))["records"]
-        regions = region_items(records, codes)
+        regions = recorded(codes, report, dest, named)
     fetcher = Fetcher(dest, refresh=refresh, log=log)
     region_ids = by_number(i for items_ in regions.values() for i in items_)
 
@@ -1050,11 +1066,11 @@ def pull_planned(units, dest: Path = PLANNED_DEST, refresh: bool = False, log=pr
 def planned_keys(codes: list[str], planned_dest: Path = PLANNED_DEST, report: Path = WIKIDATA_REPORT) -> dict[str, str]:
     """``planned key -> card code`` for the cards among ``codes`` whose unit the planned store holds: the row
     filed under the card's own code, else the one row filed under the item the report joins the card to. A
-    card whose item two planned rows name, or whose record names several items, is left out."""
+    card whose item two planned rows name, or whose record names several items, is left out. The report is
+    needed, and refused where missing, only for a card not filed under its own code."""
     _, index = _held(planned_dest)
-    records = json.loads(Path(report).read_text(encoding="utf-8"))["records"] if Path(report).exists() else []
-    items = region_items(records, codes)
     by_key = {row["code"] for row in index}
+    items = {} if by_key.issuperset(codes) else recorded(codes, report)
     out: dict[str, str] = {}
     for code in codes:
         if code in by_key:
@@ -1119,7 +1135,7 @@ def add(codes: list[str], dest: Path = DEST, report: Path = WIKIDATA_REPORT, ref
     dest = Path(dest)
     scratch = dest / ADDED_DIR
     scratch.mkdir(parents=True, exist_ok=True)
-    counts = pull(codes, scratch, report, refresh, log, notes)
+    counts = pull(codes, scratch, report, refresh, log, notes, named=True)
     stored = load_items(dest)
     items, index = merged(stored, load_index(dest), load_items(scratch), load_index(scratch), codes)
     keep_replaced(dest, stored, {record["item"]: record for record in items})
@@ -1215,6 +1231,8 @@ def status(dest: Path = DEST, notes: Path = NOTES_FILE) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import wikidata
+
     ap = argparse.ArgumentParser(prog="pronunciation", description=__doc__.split("\n")[0])
     ap.add_argument("--pull", action="store_true", help=f"fetch every live region's items into {DEST}")
     ap.add_argument("--status", action="store_true", help="count what the mirror holds, against regions.tsv")
@@ -1232,7 +1250,17 @@ def main(argv: list[str] | None = None) -> int:
                          "asks nothing")
     ap.add_argument("--planned-dest", type=datasets.resolve, default=PLANNED_DEST,
                     help="with --adopt: the planned units' store (default: %(default)s)")
+    wikidata.add_report_options(ap)
     args = ap.parse_args(argv)
+    try:
+        return _run(ap, args)
+    except inputs.ReportMissing as exc:
+        return inputs.refused(exc)
+
+
+def _run(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    from . import wikidata
+
     if args.planned is not None:
         from . import planned
 
@@ -1244,10 +1272,12 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(planned_status(dest), ensure_ascii=True, indent=1))
         return 0
     args.dest = args.dest or DEST
+    if args.adopt or args.add or args.pull:
+        report = wikidata.report_dir(ap, args) / wikidata.REPORT_FILE
     if args.adopt:
-        print(json.dumps(adopt(list(args.adopt), args.dest, args.planned_dest), ensure_ascii=True))
+        print(json.dumps(adopt(list(args.adopt), args.dest, args.planned_dest, report), ensure_ascii=True))
     if args.add:
-        print(json.dumps(add(list(args.add), args.dest, refresh=args.refresh), ensure_ascii=True))
+        print(json.dumps(add(list(args.add), args.dest, report, refresh=args.refresh), ensure_ascii=True))
     if args.pull:
         if args.only:
             codes = list(args.only)
@@ -1256,7 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("deriving the live region codes...")
             codes = live_codes()
-        counts = pull(codes, args.dest, refresh=args.refresh)
+        counts = pull(codes, args.dest, report, refresh=args.refresh, named=bool(args.only))
         print(json.dumps(counts, ensure_ascii=True))
     if args.status:
         print(json.dumps(status(args.dest), ensure_ascii=True, indent=1))

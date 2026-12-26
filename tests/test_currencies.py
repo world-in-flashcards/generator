@@ -61,13 +61,46 @@ def _build(rows=ROWS, users=USERS, **kw):
 
 def test_a_shared_sign_or_subunit_name_asks_nothing():
     signs, names = own_values(ROWS)
-    assert "$" not in signs and {"NT$", "¥", "руб.", "Sl.Sh."} <= signs
+    assert "$" not in signs and {"nt$", "¥", "руб", "slsh"} <= signs
     # `cent` twice, `fen` and `Fen` once each but the same name case aside: neither is asked.
     assert "cent" not in names and "fen" not in names and {"dime", "mill", "jiao"} <= names
     notes = _build()
     usd = notes["C000001"].fields
     assert "symbolOwn" not in usd and "subunit1Own" not in usd
     assert usd["subunit2Own"] == "dime" and usd["subunit3Own"] == "mill"
+
+
+def test_signs_are_compared_folded_and_against_the_exclusions(tmp_path):
+    rows = [_row("C000001", "United States dollar", "USD", symbol="kr"),
+            _row("C000002", "Canadian dollar", "CAD", symbol="Kr."),
+            _row("C000003", "New Taiwan dollar", "TWD", symbol="฿"),
+            _row("C000004", "Renminbi", "CNY", symbol="B/."), *ROWS[4:]]
+    assert own_values(rows)[0] == {"฿", "b/", "руб", "slsh"}
+    path = tmp_path / "s.tsv"
+    path.write_text("sign\tcurrency\talso\t#why\n฿\tTHB\tPAB\t*: x\n", encoding="utf-8")
+    notes = _build(rows, shared_signs=currencies.load_sign_exclusions(path))
+    assert "symbolOwn" not in notes["C000003"].fields and "symbolOwn" not in notes["C000001"].fields
+    assert notes["C000004"].fields["symbolOwn"] == "B/."        # the sign as written, not folded
+    path.write_text("sign\tcurrency\talso\t#why\n฿\tTHB\t\t\n", encoding="utf-8")
+    with pytest.raises(CurrencyTableError) as err:
+        currencies.load_sign_exclusions(path)
+    assert "the other currency" in str(err.value) and "no `#why`" in str(err.value)
+    assert currencies.load_sign_exclusions(None) == {}
+
+
+def test_a_sign_no_font_has_is_drawn_in_the_text_colour(tmp_path):
+    (tmp_path / "C000003.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><defs><style>.a{fill:#f00}</style></defs>'
+        '<g transform="translate(1,2)"><path class="a" d="M0,0h5\n v5z"/></g></svg>', encoding="utf-8")
+    with pytest.raises(CurrencyTableError, match="no row with a source"):
+        currencies.load_signs(tmp_path)
+    (tmp_path / "sources.tsv").write_text(
+        "file\tsource\tlicence\tcredit\tnote\tkeyline\nC000003.svg\thttps://e.org/x\tPublic domain\tA & B\t\t\n", encoding="utf-8")
+    note = _build(sign_pictures=currencies.load_signs(tmp_path))["C000003"].fields
+    assert 'viewBox="0 0 20 10"' in note["symbol"] and 'fill="currentColor"' in note["symbol"] and "#f00" not in note["symbol"]
+    assert '<g transform="translate(1,2)"><path d="M0,0h5 v5z"/></g>' in note["symbol"]
+    assert note["symbolOwn"] == note["symbol"] and "A &amp; B, Public domain" in note["source"]
+    assert currencies.load_signs(None) == {} and _build()["C000003"].fields["symbol"] == "NT$"
 
 
 def test_the_codes_are_checked_against_list_one():
@@ -117,6 +150,40 @@ def test_the_table_refuses_a_value_without_a_reason_and_a_bad_ratio(tmp_path):
         currencies.load_table(path)
     assert "is not a denominator" in str(err.value) and "code has a value and no `#why`" in str(err.value)
     assert "'' is not a currency key" in str(err.value)
+
+
+def test_the_table_refuses_a_subunit_with_no_fraction_every_one_at_once(tmp_path):
+    path = tmp_path / "currencies.tsv"
+    cols = ["key", "currencyEng", "code", "subunit1", "subunit1Ratio", "subunit2", "subunit2Ratio", "#why"]
+    why = "currencyEng: x ;; code: x ;; subunit1: x ;; subunit1Ratio: x ;; subunit2: x ;; subunit2Ratio: x"
+    path.write_text("\t".join(cols) + f"\nC000001\tUnited States dollar\tUSD\tcent\t\tdime\t10\t{why}\n"
+                    f"C000002\tVenezuelan digital bolívar\tVED\tcéntimo\t100\tmill\t\t{why}\n"
+                    f"C000003\tJapanese yen\tJPY\t-\t\t\t\t{why}\n", encoding="utf-8")
+    with pytest.raises(CurrencyTableError) as err:
+        currencies.load_table(path)
+    message = str(err.value)
+    assert "line 2: subunit1 'cent' has no subunit1Ratio" in message
+    assert "line 3: subunit2 'mill' has no subunit2Ratio" in message
+    assert "line 4" not in message                                     # `-`, no subunit: no fraction wanted
+    path.write_text("\t".join(cols) + f"\nC000003\tJapanese yen\tJPY\t-\t\t\t\t{why}\n", encoding="utf-8")
+    assert [r["key"] for r in currencies.load_table(path)] == ["C000003"]
+
+
+def test_a_deliberately_blank_subunit_reaches_the_note_empty_as_a_deliberately_blank_code_does():
+    rows = ROWS[:5] + [_row("C000006", "Somaliland shilling", "-", symbol="Sl.Sh.", subunit1="-"),
+                       _row("C000007", "Japanese yen", "JPY", symbol="¥", subunit1="-", subunit2="-")]
+    listed = {**LISTED, "JPY": {"CcyNm": "Yen", "CcyNbr": "392", "CcyMnrUnts": "0"}}
+    notes = {n.key: n for n in build_notes(rows, _guids(rows), {**USERS, "JPY": ["JPN"]}, {**NAMES, "JPN": "Japan"},
+                                           listed, {}, {}, Path("."), {})}
+    for key in ("C000006", "C000007"):
+        fields = notes[key].fields
+        assert fields["subunit1"] == "" and fields["subunit2"] == "" and fields["code"] in ("", "JPY")
+        assert currencies.NONE not in notes[key].ordered_fields()
+    assert notes["C000006"].fields["code"] == ""
+    section = currencies.manifest_section(CurrencySet(list(notes.values()), Path("currencies.tsv")))
+    assert not any("subunit1" in n["fields"] for n in section["notes"] if n["key"] in ("C000006", "C000007"))
+    counts = currencies.card_counts(list(notes.values()))
+    assert counts["fraction -> subunit1"] == 4 and counts["subunit1 -> currency"] == 0
 
 
 def _set(rows=ROWS):
@@ -268,10 +335,15 @@ def test_the_committed_tables_build_157_notes_with_the_measured_cards():
     assert usd["subunit2Own"] == "dime" and "symbolOwn" not in usd
     assert by_code["EUR"].fields["places"].count(",") + 1 == 38
     counts = currencies.card_counts(notes)
-    # 587: round 2's 592 less the five variant names of 2026-12-22 (baisa, poisha, jeon, chon, hào).
-    assert sum(counts.values()) == 587 and counts["subunit1 -> currency"] == 30
+    # 576: round 2's 592 less the five variant names of 2026-12-22 (baisa, poisha, jeon, chon, hào), and Egypt's
+    # millieme, no longer current. Four fractions filled (BBD, HNL, VED, VES) and four withdrawn subunits left out (DJF,
+    # IRR, KMF, PKR) leave slot 1's fraction cards at 140. The rulings of 2026-12-25 take nine sign cards (signs
+    # compared folded and against other articles' lists) and the eyrir's two, and give Guinea's centime one.
+    assert sum(counts.values()) == 576 and counts["subunit1 -> currency"] == 29
+    assert counts["symbol -> currency"] == 82
+    assert counts["fraction -> subunit1"] == 140
     assert not any(by_code[c].fields.get("subunit1Own") for c in ("OMR", "BDT", "KPW", "KRW"))
-    assert sum(1 for n in notes for i in (1, 2, 3) if n.fields.get(f"subunit{i}Audio")) == 58
+    assert sum(1 for n in notes for i in (1, 2, 3) if n.fields.get(f"subunit{i}Audio")) == 46
     assert not by_code["PAB"].fields.get("subunit1Audio") and not by_code["UYU"].fields.get("subunit1Audio")
     assert [n.fields["code"] for n in notes[:2]] == ["EUR", "USD"]                # most places first
     rub = by_code["RUB"]

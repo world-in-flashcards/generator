@@ -12,7 +12,8 @@ codes = ["FIN", "NOR", "SWE"]
 language = ""                  # optional: written into the note's `language` field
 # Master file of hand-entered note text - capitals, IPA, descriptions, and overrides for
 # any derived field. Sparse: a row only for a code someone has filled in. See
-# src/notedata.py. Absent is fine; the deck is then entirely derived.
+# src/notedata.py. The lists of cards each map rule reaches are read beside it, so a path that
+# does not exist is an error; a table with no rows is fine, and the text is then entirely derived.
 notes_file = "assets/notes/regions.tsv"
 
 [output]

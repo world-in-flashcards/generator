@@ -829,6 +829,23 @@ def test_a_region_named_unanswered_is_stored_as_a_no_record_gap(tmp_path, monkey
     assert {r.code for r in wp.read_index(dest / wp.INDEX_FILE)} == {"LIE", "FJI"}
 
 
+def test_a_whole_pull_from_a_report_that_lost_stored_regions_refuses_and_names_them(tmp_path, monkeypatch):
+    dest, reports, wikidata = _stored_world(tmp_path, monkeypatch)
+    _write_report(wikidata, reports, ["LIE"])
+    before = _store_bytes(dest)
+    code, said = _refuses(monkeypatch, "--dest", str(dest), "--reports", str(reports), "--pull")
+    assert code != 0 and "no record for 2 of the regions asked for: FJI FJ-C;" in said
+    assert _store_bytes(dest) == before
+
+
+def test_regions_the_report_gives_as_unanswered_need_not_be_named(tmp_path, monkeypatch):
+    dest, reports, wikidata = _stored_world(tmp_path, monkeypatch)
+    wikidata.write_report([wikidata.Record(code=c, external=c, item=(_ITEMS[c],)) for c in ("LIE", "FJI")], reports,
+                          unanswered={"FJ-C"})
+    assert wp.pull(dest, only={"FJI"}, reports_dir=reports, followups=False) == 0
+    assert {r.code for r in wp.read_index(dest / wp.INDEX_FILE)} == {"LIE", "FJI"}
+
+
 def test_the_pull_reads_the_report_from_the_configured_reports_folder(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -846,3 +863,168 @@ def test_the_pull_reads_the_report_from_the_configured_reports_folder(tmp_path, 
     assert seen == [tmp_path / "configured", tmp_path / "named"]
     with pytest.raises(SystemExit):                              # a named config that is not there is an error
         wp.main(["--dest", str(tmp_path / "w"), "--pull", "--config", str(tmp_path / "absent.toml")])
+
+
+def test_a_kept_copy_that_cannot_be_read_is_made_again(tmp_path):
+    (tmp_path / "en").mkdir()
+    (tmp_path / "en" / "20.json").write_text('{"revid": 150, "wikitext": "the old text"}', encoding="utf-8")
+    (tmp_path / "en" / "20@150.json").write_text('{"revid": 150, "wiki', encoding="utf-8")        # cut short
+    wp._store_page(tmp_path, "en", 20, {"title": "Vaduz", "revid": 200, "timestamp": "T", "wikitext": "new"}, "", "D")
+    assert wp.stored_revision(tmp_path, "en", 20, 150)["wikitext"] == "the old text"
+
+
+def test_an_answer_without_the_text_is_no_page(monkeypatch):
+    """A revision whose text is hidden or was left out comes back with no content: stored as an empty page it would
+    replace the text held for the very revision a cite names. An empty page has content, the empty string."""
+    monkeypatch.setattr(wp.time, "sleep", lambda s: None)
+    monkeypatch.setattr(wp, "api", lambda http, url, params: {"query": {"pages": [
+        {"pageid": 1, "title": "A", "revisions": [{"revid": 11, "slots": {"main": {"texthidden": True}}}]},
+        {"pageid": 2, "title": "B", "revisions": [{"revid": 22, "slots": {"main": {"content": ""}}}]}]}})
+    assert wp.page_contents(None, "en", [1, 2]) == {2: {"title": "B", "revid": 22, "timestamp": "", "wikitext": ""}}
+
+
+# --- the cites of the pictures' tables ----------------------------------------------------
+
+
+def test_the_cites_of_the_pictures_tables_are_checked_and_fetched_with_the_tables(tmp_path, monkeypatch):
+    """A picture's attribution row cites the revision whose infobox named the file."""
+    from src import datasets, snapshot
+
+    dest, tables = _cited_world(tmp_path)
+    (tables / "questions.tsv").unlink()
+    media = tmp_path / "media"
+    (media / "commons").mkdir(parents=True)
+    (media / "commons" / "sources.tsv").write_text(
+        "file\tnote\nLI-01-e1.png\tan infobox names it (wiki:en:30@260, Namur)\n"
+        "LI-02-e1.png\tanother (wiki:en:20@150, Vaduz)\n", encoding="utf-8")
+    (media / "commons" / "notes.txt").write_text("wiki:en:99@99", encoding="utf-8")       # no attribution table
+    monkeypatch.setenv(datasets.TABLES_ENV, str(tables))
+    monkeypatch.setenv(datasets.MEDIA_ENV, str(media))
+
+    rows = {(r["pageid"], r["revid"]): r for r in wp.cite_report(dest)}
+    assert {k: r["state"] for k, r in rows.items()} == {
+        ("20", "150"): "missing", ("20", "200"): "stored", ("30", "250"): "kept", ("30", "260"): "missing"}
+    assert rows[("20", "150")]["tables"] == "data/commons/sources.tsv:1 regions.tsv:2"
+    assert rows[("30", "260")]["tables"] == "data/commons/sources.tsv:1"
+    checked = snapshot.cite_check(mirror_root=dest, web_root=tmp_path, data_root=tmp_path, compilers=[],
+                                  geonames_dump=tmp_path / "none.txt")
+    assert {r["cite"]: r["state"] for r in checked if r["kind"] == "wiki"}["wiki:en:30@260"] == "missing"
+    # Tables named are read alone, and a machine with no pictures has only the tables.
+    assert ("30", "260") not in {(r["pageid"], r["revid"]) for r in wp.cite_report(dest, tables)}
+    monkeypatch.setenv(datasets.MEDIA_ENV, str(tmp_path / "none"))
+    assert ("30", "260") not in {(r["pageid"], r["revid"]) for r in wp.cite_report(dest)}
+
+    monkeypatch.setenv(datasets.MEDIA_ENV, str(media))
+    monkeypatch.setattr(wp, "_say", lambda text: None)
+    monkeypatch.setattr(wp, "page_revisions", lambda http, wiki, revids: {int(r): {
+        "pageid": 20 if int(r) == 150 else 30, "title": "T", "revid": int(r), "timestamp": "T", "wikitext": "w"}
+        for r in revids})
+    assert wp.fetch_revisions(dest, http=object())["stored"] == ["wiki:en:20@150", "wiki:en:30@260"]
+
+
+# --- pages a `#why` names by address alone --------------------------------------------------
+
+
+def _linked_world(tmp_path):
+    dest, tables = tmp_path / "wikipedia", tmp_path / "tables"
+    (dest / "en").mkdir(parents=True)
+    (tables / "mirrors").mkdir(parents=True)
+    (dest / "en" / "20.json").write_text('{"title": "Vaduz", "pageid": 20, "revid": 200, "wikitext": "x"}',
+                                         encoding="utf-8")
+    wp.write_index(dest / wp.INDEX_FILE, [wp.IndexRow(
+        code="LIE", country="LIE", item="Q1", wiki="en", title="Vaduz", pageid=20, revid=200, file="en/20.json",
+        why="english")])
+    w = "https://en.wikipedia.org/wiki"
+    (tables / "regions.tsv").write_text(
+        "code\tnote\t#why\n"
+        f"LI-01\t{w}/Not_a_reason\tcapitalEng: {w}/Vaduz ;; category: {w}/Triesen_(town)#History, {w}/Old_Vaduz\n"
+        f"LI-02\t\tcapitalEng: ({w}/Triesen_(town)) and https://de.wikipedia.org/wiki/Gonzen.\n"
+        f"LI-03\t\tplaceIPA: https://en.wiktionary.org/wiki/Triesen, {w[:-4]}w/index.php?oldid=7 "
+        "https://example.org/wiki/Elsewhere wiki:en:77@770\n", encoding="utf-8")
+    (tables / "mirrors" / "index.tsv").write_text(f"code\t#why\nX\ta: {w}/A_mirrors_row\n", encoding="utf-8")
+    return dest, tables
+
+
+def test_the_linked_pages_not_stored_are_listed(tmp_path):
+    dest, tables = _linked_world(tmp_path)
+    rows = wp.linked_pages(dest, tables)
+    assert [(r["wiki"], r["title"], r["links"], r["scope"], r["tables"]) for r in rows] == [
+        ("de", "Gonzen", 1, "LI-02", "regions.tsv"),
+        ("en", "Old Vaduz", 1, "LI-01", "regions.tsv"),
+        ("en", "Triesen (town)", 2, "LI-01 LI-02", "regions.tsv"),
+        ("enwiktionary", "Triesen", 1, "LI-03", "regions.tsv")]
+    assert rows[2]["url"] == "https://en.wikipedia.org/wiki/Triesen_(town)"
+
+
+def _wiki_answers(monkeypatch):
+    """Old Vaduz redirects to the page stored; Triesen (town) is a page of its own; Gonzen is none."""
+    from src import snapshot
+
+    asked = []
+
+    def info(http, wiki, titles):
+        asked.extend((wiki, t) for t in titles)
+        known = {"Old Vaduz": {"title": "Vaduz", "pageid": 20, "lastrevid": 210, "redirected_from": "Old Vaduz"},
+                 "Triesen (town)": {"title": "Triesen", "pageid": 40, "lastrevid": 400,
+                                    "redirected_from": "Triesen (town)"}}
+        return {t: known.get(t, {"missing": True, "title": t}) for t in titles}
+
+    monkeypatch.setattr(wp, "_session", lambda: object())
+    monkeypatch.setattr(wp, "page_info", info)
+    monkeypatch.setattr(wp, "page_contents", lambda http, wiki, ids: {40: {
+        "title": "Triesen", "revid": 400, "timestamp": "T", "wikitext": "a town"}} if list(ids) == [40] else {})
+    monkeypatch.setattr(wp, "_say", lambda text: None)
+    snapshot.mirror.catalogue.cache_clear()
+    return asked
+
+
+def test_the_linked_pages_are_stored_and_then_no_longer_listed(tmp_path, monkeypatch):
+    dest, tables = _linked_world(tmp_path)
+    asked = _wiki_answers(monkeypatch)
+    before = (dest / "en" / "20.json").read_bytes()
+    got = wp.store_linked(wp.linked_pages(dest, tables), dest)
+    assert asked == [("de", "Gonzen"), ("en", "Old Vaduz"), ("en", "Triesen (town)")]     # no Wiktionary entry
+    assert got["stored"] == ["wiki:en:40@400"] and got["held"] == ["wiki:en:20@200"]
+    assert [url for url, _ in got["refused"]] == ["https://de.wikipedia.org/wiki/Gonzen",
+                                                  "https://en.wiktionary.org/wiki/Triesen"]
+    assert (dest / "en" / "20.json").read_bytes() == before          # a page held is not fetched again
+    assert wp._stored(dest / "en" / "40.json")["wikitext"] == "a town"
+    # Both are found by the title the link gives: the redirect to a page already held has a row of its own.
+    from src.snapshot import READER_INDEX
+    rows = wp.read_tsv(dest / READER_INDEX)
+    assert [(r["title"], r["pageid"], r["revid"], r["redirected_from"], r["scope"], r["file"]) for r in rows] == [
+        ("Old Vaduz", "20", "200", "", "LI-01", ""),
+        ("Triesen", "40", "400", "Triesen (town)", "LI-01 LI-02", "en/40.json")]
+    assert rows[0]["why"] == "redirects to Vaduz; named by its address in regions.tsv"
+    assert [r["title"] for r in wp.linked_pages(dest, tables)] == ["Gonzen", "Triesen"]
+    # Asked again, the redirect gets no second row.
+    from src import snapshot
+    snapshot.store_wikipedia("en", "Old Vaduz", None, "LI-01", "", root=dest, http=object())
+    assert len(wp.read_tsv(dest / READER_INDEX)) == 2
+
+
+def test_the_linked_command_is_a_dry_run_unless_applied(tmp_path, monkeypatch, capsys):
+    from src import datasets
+
+    dest, tables = _linked_world(tmp_path)
+    monkeypatch.setenv(datasets.TABLES_ENV, str(tables))
+    asked = _wiki_answers(monkeypatch)
+    said = []
+    monkeypatch.setattr(wp, "_say", said.append)
+    before = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*"))
+    assert wp.main(["--dest", str(dest), "--linked"]) == 0
+    assert asked == [] and sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*")) == before
+    assert any("https://en.wikipedia.org/wiki/Triesen_(town)" in line for line in said)
+    # Only the pages named, and only so many.
+    assert wp.main(["--dest", str(dest), "--linked", "https://en.wikipedia.org/wiki/Triesen_(town)", "--apply"]) == 0
+    assert asked == [("en", "Triesen (town)")]
+    asked.clear()
+    assert wp.main(["--dest", str(dest), "--linked", "--limit", "1", "--apply"]) == 0
+    assert asked == [("de", "Gonzen")]
+    # An address no reason names, or whose page is held, is refused before anything is asked for.
+    asked.clear()
+    with pytest.raises(SystemExit):
+        wp.main(["--dest", str(dest), "--linked", "https://en.wikipedia.org/wiki/Vaduz", "--apply"])
+    with pytest.raises(SystemExit):
+        wp.main(["--dest", str(dest), "--apply"])
+    assert asked == []

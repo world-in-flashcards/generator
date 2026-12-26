@@ -72,26 +72,35 @@ def covered_rows(layer, floor: float = 0.0) -> list[int]:
     return out
 
 
-def measure(root: Path) -> dict[str, dict[str, str]]:
-    from . import prepared as P
-
-    found: dict[str, list[float]] = {}
-    for path in sorted((Path(root) / "supply").glob("*.pkl")):
-        sc = P.load(path)
-        layer = sc.gap_parts
-        rows = covered_rows(layer)
-        if rows:
-            found.setdefault(sc.iso3, []).extend(float(layer.area_m2[r]) / 1e6 for r in rows)
-    day = time.strftime("%Y-%m-%d")
-    return {c: {"country": c, "rows": str(len(v)), "max_km2": f"{max(v):.3f}", "measured": day}
+def tally(entries, day: str) -> dict[str, dict[str, str]]:
+    """The table's rows from ``(alpha-3, gap layer)`` pairs, one per supply entry. A country can have several entries
+    (its first-level entry, ``<ISO3>-l2`` and one per first-level unit with second-level cards), and they share gap
+    rows: a row is counted once per country, known by its area and the lake areas inside it."""
+    found: dict[str, dict[tuple, float]] = {}
+    for iso3, layer in entries:
+        for r in covered_rows(layer):
+            area = float(layer.area_m2[r])
+            found.setdefault(iso3, {})[(area, tuple(tuple(x) for x in layer.lakes[r]))] = area / 1e6
+    return {c: {"country": c, "rows": str(len(v)), "max_km2": f"{max(v.values()):.3f}", "measured": day}
             for c, v in sorted(found.items())}
 
 
+def measure(root: Path) -> dict[str, dict[str, str]]:
+    from . import prepared as P
+
+    def entries():
+        for path in sorted((Path(root) / "supply").glob("*.pkl")):
+            sc = P.load(path)
+            yield sc.iso3, sc.gap_parts
+
+    return tally(entries(), time.strftime("%Y-%m-%d"))
+
+
 def write(path: Path, rows: dict[str, dict[str, str]]) -> None:
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        fh.write("\t".join(COLUMNS) + "\n")
-        for c in sorted(rows):
-            fh.write("\t".join(rows[c][k] for k in COLUMNS) + "\n")
+    from . import safewrite
+
+    lines = ["\t".join(COLUMNS)] + ["\t".join(rows[c][k] for k in COLUMNS) for c in sorted(rows)]
+    safewrite.write_text(path, "\n".join(lines) + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:

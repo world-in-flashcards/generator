@@ -48,7 +48,7 @@ import time
 from pathlib import Path
 
 from . import commons, fotw
-from . import datasets
+from . import datasets, inputs
 
 ROOT = datasets.path("commons_depicts")
 CACHE = "cache.jsonl"
@@ -171,11 +171,13 @@ def pairs_to_ask(cfg) -> tuple[list[tuple[str, str, str]], dict, dict, list]:
     return sorted(pairs, key=lambda p: (order[p[2]], p[0], p[1])), held, tables, layers
 
 
-def items_for(cfg, codes) -> dict[str, str]:
-    """``code -> its one Wikidata item``, joined as the category walk joins it (the report's `external` alias)."""
+def items_for(cfg, codes, stored=()) -> dict[str, str]:
+    """``code -> its one Wikidata item``, joined as the category walk joins it (the report's `external` alias).
+
+    A missing report is refused, and one that has lost a region of ``stored``, those the tables hold finds for."""
     from . import wikidata
 
-    records = {r.code: r for r in wikidata.load_report(Path(cfg.reports_dir))}
+    records = {r.code: r for r in wikidata.require_report(cfg.reports_dir)}
     by_external = collections.defaultdict(list)
     for record in records.values():
         by_external[str(record.external)].append(record.code)
@@ -185,6 +187,7 @@ def items_for(cfg, codes) -> dict[str, str]:
         items = tuple(getattr(records.get(key), "item", ()) or ())
         if len(items) == 1:
             out[code] = items[0]
+    wikidata.require_codes(cfg.reports_dir, records, [c for c in codes if c in stored and c not in out])
     return out
 
 
@@ -263,10 +266,10 @@ def run(cfg, root: Path = ROOT, offline: bool = False, log=print,
     from . import wikipedia
 
     root = Path(root)
-    cache = commons.WalkCache(root / CACHE)
     pairs, held, tables, layers = pairs_to_ask(cfg)
     codes = sorted({c for c, _, _ in pairs})
-    item_of = items_for(cfg, codes)
+    item_of = items_for(cfg, codes, {r["code"] for r in fotw.read_rows(root / FINDS)})
+    cache = commons.WalkCache(root / CACHE)
     log(f"{len(pairs)} pairs over {len(codes)} regions; {len(item_of)} with one Wikidata item")
     session = None if offline else commons.requests.Session()
     wanted = sorted({q for q in item_of.values() if not cache.has("rel", q)})
@@ -470,8 +473,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     from .config import RunConfig
 
-    counts = run(RunConfig.load(args.config), args.root, args.offline,
-                 log=lambda m: print(f"{fotw._now()} {m}", flush=True), item_statements=args.item_statements)
+    try:
+        counts = run(RunConfig.load(args.config), args.root, args.offline,
+                     log=lambda m: print(f"{fotw._now()} {m}", flush=True), item_statements=args.item_statements)
+    except inputs.ReportMissing as exc:
+        return inputs.refused(exc)
     for (pair, state), n in sorted(counts.items()):
         print(f"  {n:5d} {pair:<11} {state}")
     print(status(args.root))

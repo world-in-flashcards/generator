@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from src import geonames as gn
+from src.wikidata import ReportMissing
 
 NAMES_SHA = "355e714ec01f472dc968d528ab079994640a5d61e9d7ffd87b4524ce0f69729f"
 FEATURES_SHA = "1ac89fd7434fabd843412c24913ab44bffb7c3216e4e0ab1a7d7acb69166e1b9"
@@ -343,3 +344,48 @@ def test_a_capital_whose_wkdt_rows_give_no_place_takes_the_links_city(world):
     found, why = gn.city_point("Q3274", world["dest"])
     assert why == "" and found["geonameid"] == 3617763 and found["join"] == "link"
     assert found["cite"].startswith("geonames:3617763 via link (GeoNames dump 2026-10-18")
+
+
+# --- what the build reads ---------------------------------------------------------------------------------------------
+
+def _stored(world):
+    return {name: (world["dest"] / name).read_bytes() for name in (gn.JOINED_FILE, gn.CODES_FILE, gn.META_FILE)}
+
+
+def _report(world, drop=(), **more):
+    path = world["tmp"] / "wikidata.json"
+    records = json.loads(path.read_text(encoding="utf-8"))["records"]
+    path.write_text(json.dumps({"records": [r for r in records if r["code"] not in drop], **more}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["wikidata.json", "items.jsonl", "sitelinks.tsv", "followups.tsv"])
+def test_a_build_without_one_of_its_inputs_is_refused_and_writes_nothing(world, name):
+    before = _stored(world)
+    (world["tmp"] / name).unlink()
+    with pytest.raises(ReportMissing, match=rf"{name}.*`.*--(wikidata|pull|followups)`"):
+        _build(world["dest"], world["tmp"])
+    assert _stored(world) == before
+
+
+def test_a_card_the_report_lost_keeps_its_geonames_record(world):
+    before = _stored(world)
+    _report(world, drop={"ABW", "CHE"})
+    with pytest.raises(ReportMissing, match="no record for 2 of the regions asked for: ABW CHE;"):
+        _build(world["dest"], world["tmp"])
+    assert _stored(world) == before
+
+
+def test_a_card_only_the_pronunciation_store_joins_is_missed_too(world):
+    # The extract was already built without it, so what it holds cannot tell: the store it reads beside can.
+    for name in (gn.JOINED_FILE, gn.CODES_FILE):
+        (world["dest"] / name).unlink()
+    _report(world, drop={"ABW"})
+    with pytest.raises(ReportMissing, match="ABW"):
+        _build(world["dest"], world["tmp"])
+
+
+def test_a_card_wikidata_no_longer_answers_leaves_the_extract(world):
+    _report(world, drop={"ABW"}, unanswered=["ABW"])
+    _build(world["dest"], world["tmp"])
+    _, codes, _ = gn.load(str(world["dest"]))
+    assert codes["ABW"]["region"] == gn.NO_ITEM and codes["SGP"]["region_items"] == "Q334"

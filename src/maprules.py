@@ -16,7 +16,12 @@ applies its rule and carries it in its key (`datastamp.part_rings_component`, `d
   the detail panel, at least `LAKE_OPEN_LIST_PX2` pixels of them. ``lakes`` names them, ``removed_px2`` sums what is
   dropped.
 
-    uv run --no-sync python -m src.maprules --cards [--apply] [--jobs 6] [--only CODE ...] [--report OUT.json]
+    uv run --no-sync python -m src.maprules --cards [--apply [TABLE ...]] [--jobs 6] [--only CODE ...]
+                                            [--report OUT.json]
+
+**A table's existence is what switches its rule on**, since only a listed card applies it. So `--apply` alone rewrites
+the tables that are there and never makes one: a rule with no table stays off however often the lists are measured. To
+switch a rule on, name its table (`--apply lake_open_cards.tsv`); only the tables named are then written.
 
 Each card's plan is decided by the engine (`engine.Card.decide`) on the prepared store, as a render decides it;
 nothing is drawn. Rerun after anything that moves a canvas, a panel or an added lake.
@@ -262,12 +267,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--report", type=datasets.resolve, help="write the measured rows here as JSON too")
     ap.add_argument("--codes", type=datasets.resolve, help="a keys JSON (``cards``) whose codes alone are measured")
-    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--apply", nargs="*", metavar="TABLE",
+                    help="write the measured lists: every table that is there, or only those named. A table that is "
+                         "not there is a rule switched off, and is made only when it is named: "
+                         + ", ".join(TABLES))
     args = ap.parse_args(argv)
     if not args.cards:
         ap.error("--cards")
-    if args.only and args.apply:
+    if args.only and args.apply is not None:
         ap.error("--only measures a few cards: never --apply")
+    unknown = sorted(set(args.apply or ()) - set(TABLES))
+    if unknown:
+        ap.error(f"--apply: no such table: {' '.join(unknown)} (one of {', '.join(TABLES)})")
     from dataclasses import replace
 
     from . import overlaycards
@@ -292,7 +303,13 @@ def main(argv: list[str] | None = None) -> int:
         old = load(path)
         rows = found[table]
         print(f"{table}: {len(rows)} cards; {len(set(rows) - set(old))} to add, {len(set(old) - set(rows))} to drop")
-        if args.apply:
+        if args.apply is not None:
+            if args.apply and table not in args.apply:
+                print("  not written: not named")
+                continue
+            if not args.apply and not path.is_file():
+                print(f"  not written: no such table, so its rule is off; `--apply {table}` switches it on")
+                continue
             if errors:
                 print("  not written: errors above")
                 continue

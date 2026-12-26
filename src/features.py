@@ -17,7 +17,7 @@ from pathlib import Path
 from . import disputed
 from .boundaries import CLAIMANT_UNITS
 from . import judgements as _judgements
-from . import datasets
+from . import datasets, inputs
 
 # The two Sovereign Base Areas of the United Kingdom on Cyprus, one card (ruled 2026-09-14).
 # The rows: assets/notes/card_rulings.tsv, rows `sovereign-base-area`.
@@ -179,6 +179,14 @@ def load_codes(path: Path) -> set[str]:
         return {row["code"] for row in csv.DictReader(handle, delimiter="\t")}
 
 
+def confirmed(path: Path) -> set[str]:
+    """The codes of the landlocked table that Wikidata said the same of. An absent file is no rows."""
+    if not Path(path).exists():
+        return set()
+    with open(path, encoding="utf-8-sig", newline="") as handle:
+        return {row["code"] for row in csv.DictReader(handle, delimiter="\t") if row.get("wikidata") == "yes"}
+
+
 def landlocked_rows(mirror_root: Path, wikidata_report: Path, http=None) -> tuple[list[dict], list[str]]:
     """The table's rows from the stored article, and every problem: a title no country card's page
     answers, or a country Wikidata calls landlocked that the list leaves out."""
@@ -212,8 +220,14 @@ def main(argv: list[str] | None = None) -> int:
     from .mirror import MIRROR
 
     if args.landlocked:
-        rows, problems = landlocked_rows(MIRROR, Path("reports/wikidata.json"))
-        name, columns = LANDLOCKED_FILE, LANDLOCKED_COLUMNS
+        from . import wikidata
+
+        name, columns, report = LANDLOCKED_FILE, LANDLOCKED_COLUMNS, Path("reports") / wikidata.REPORT_FILE
+        try:        # a country the table says Wikidata confirms must be in the report that is to confirm it
+            wikidata.require_records(report, sorted(confirmed(datasets.resolve("assets/notes") / name)))
+        except inputs.ReportMissing as exc:
+            return inputs.refused(exc)
+        rows, problems = landlocked_rows(MIRROR, report)
         for row in rows:
             print(f"{row['code']}\t{row['feature']}\twikidata {row['wikidata']}\t{row['title']}")
         print(f"{len(rows)} landlocked, {sum(r['feature'] == 'doubly-landlocked' for r in rows)} doubly; "

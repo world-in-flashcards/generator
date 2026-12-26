@@ -669,6 +669,8 @@ def load_sources(root: Path = ROOT, overture: bool = True) -> Sources:
                 if item not in wd[r["code"]]:
                     wd[r["code"]].append(item)
         s.wikidata = dict(wd)
+    else:
+        s.notes.append("reports/wikidata.json absent: no Wikidata items")
     geonames = datasets.under(root, "data/geonames/codes.tsv")
     if geonames.exists():
         s.geonames = {r["code"]: r for r in _read_tsv(geonames)[1]}

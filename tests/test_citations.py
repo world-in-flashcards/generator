@@ -112,3 +112,15 @@ def test_a_bare_wikipedia_url_links_the_stored_revision():
         ("Ciudad del Este (en.wikipedia)", "https://en.wikipedia.org/w/index.php?oldid=123")]
     assert r.links("https://en.wikipedia.org/wiki/Nowhere") == [
         ("Nowhere (en.wikipedia)", "https://en.wikipedia.org/wiki/Nowhere")]
+
+
+def test_a_bare_url_with_a_comma_links_its_own_page_not_the_title_before_the_comma():
+    r = Resolver(revisions={("en", "Aberdeen"): ("Aberdeen", "1"),
+                            ("en", "Aberdeen, Hong Kong"): ("Aberdeen, Hong Kong", "2"),
+                            ("en", "Sal (island)"): ("Sal (island)", "3")})
+    assert r.links("(https://en.wikipedia.org/wiki/Aberdeen,_Hong_Kong); https://en.wikipedia.org/wiki/Sal_(island).") \
+        == [("Aberdeen, Hong Kong (en.wikipedia)", "https://en.wikipedia.org/w/index.php?oldid=2"),
+            ("Sal (island) (en.wikipedia)", "https://en.wikipedia.org/w/index.php?oldid=3")]
+    # Not stored: the link is the page as written, whole.
+    assert r.links("https://en.wikipedia.org/wiki/Dog_Island,_Anguilla: the islet") == [
+        ("Dog Island, Anguilla (en.wikipedia)", "https://en.wikipedia.org/wiki/Dog_Island,_Anguilla")]

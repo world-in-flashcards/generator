@@ -987,3 +987,8 @@ def test_a_reason_naming_the_work_is_refused_before_anything_is_fetched(tmp_path
     (tmp_path / "list.tsv").write_text("url\tscope\twhy\nhttps://a.example/1\tEE-74\tbatch 3\n", encoding="utf-8")
     with pytest.raises(safewrite.ProcessText):
         snapshot.read_batch_list(tmp_path / "list.tsv")
+
+
+def test_a_head_never_closed_ends_where_the_body_opens():
+    title, text = snapshot.html_text(b"<html><head><title>T</title><style>x{}</style><body><p>The arms</p></body></html>")
+    assert "The arms" in text and "x{}" not in text

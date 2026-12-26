@@ -344,3 +344,18 @@ def test_codes_narrow_the_pick_alone(tmp_path):
     with pytest.raises(SystemExit) as error:
         cp.main(["--questions", "--codes", "B"])
     assert error.value.code == 2
+
+
+def test_a_card_the_geonames_extract_lost_holds_the_table_back(monkeypatch, tmp_path):
+    from src import geonames
+
+    items = {"FJI": (["Q712"], ["Q38807"]), "IT-MI": ([], []), "LIE": ([], []), "NU-AN": ([], [])}
+    monkeypatch.setattr(geonames, "items_for", lambda code, dest: items[code])
+    existing = {("FJI", "Suva"): {"source": cp.GEONAMES}, ("IT-MI", "Milan"): {"source": cp.GEONAMES},
+                ("LIE", "Vaduz"): {"source": cp.OVERTURE},
+                ("NU-AN", "Alofi North"): {"source": cp.GEONAMES, "#why": "point (written by hand); ruled by Jens "
+                                           "Nordmark (@nordmarj)"}}
+    lost = cp.lost_by_geonames(existing, {"FJI", "IT-MI", "LIE", "NU-AN"}, tmp_path)
+    assert lost == ["IT-MI"] and cp.lost_by_geonames(existing, {"FJI", "LIE"}, tmp_path) == []
+    text = cp.unready({"lost_by_geonames": lost})
+    assert "IT-MI" in text and "--wikidata" in text and "src.geonames --build" in text

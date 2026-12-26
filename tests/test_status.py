@@ -63,10 +63,11 @@ def test_a_type_of_name_and_a_region_take_the_article_and_a_place_name_does_not(
     for name in ("Republic of Crimea", "Autonomous Republic of Crimea", "City of Zagreb", "Department of La Libertad",
                  "Canton of Jura", "Emirate of Dubai", "Capital Region of Denmark", "Community of Madrid",
                  "State of Mexico", "Flemish Region", "Tibet Autonomous Region", "Bay of Plenty Region",
-                 "Arrondissement of Saint-Pierre (Martinique)", "East Region (Cameroon)"):
+                 "Arrondissement of Saint-Pierre (Martinique)", "East Region (Cameroon)",
+                 "Sarah Baartman District Municipality", "Buffalo City Metropolitan Municipality"):
         assert status.with_article(name) == f"the {name}", name
     for name in ("Port of Spain (city)", "Region Zealand", "Bosnia and Herzegovina", "Saint Mark Parish (Grenada)",
-                 "Minsk", "the Flemish Region"):
+                 "Minsk", "the Flemish Region", "Cēsis Municipality", "Orange County"):
         assert status.with_article(name) == name, name
 
 

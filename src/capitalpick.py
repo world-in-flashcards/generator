@@ -726,16 +726,34 @@ def run(config: Path, notes: Path, capitals_report: Path, log=_print, codes=None
     return pick_all(cities, found), cities, notes_out
 
 
+def lost_by_geonames(existing: dict, cities, geonames_dest: Path | None = None) -> list[str]:
+    """The cards of ``cities`` whose stored point is GeoNames' and to whom the GeoNames extract joins no item at all:
+    it was built from a Wikidata report without them. A row a person wrote is kept whatever the sources say."""
+    from . import geonames
+
+    dest = geonames.DEST if geonames_dest is None else Path(geonames_dest)
+    return sorted({code for (code, _), row in existing.items() if code in cities and row.get("source") == GEONAMES
+                   and not is_person(row) and not geonames.items_for(code, dest)[0]})
+
+
 def unready(notes_out: dict) -> str:
     """Why the table may not be written from these inputs, or "". A capital card `reports/capitals.json` has no
     row for was added after the report was made: Overture's and Natural Earth's points never reach it, so its
-    row would rest on fewer sources than the rule compares - and be written as if they had been asked."""
-    absent = notes_out.get("not_in_capitals_report") or []
-    if not absent:
-        return ""
-    return (f"{len(absent)} capital card(s) are not in the capitals report ({', '.join(absent[:12])}"
-            f"{' ...' if len(absent) > 12 else ''}): it was made before they existed - run `uv run geo-deck "
-            "--capitals` (after `--wikidata` for the new codes), then pick again")
+    row would rest on fewer sources than the rule compares - and be written as if they had been asked. So would a
+    card's that the GeoNames extract has lost (:func:`lost_by_geonames`)."""
+    def some(codes: list[str]) -> str:
+        return f"{len(codes)} capital card(s) %s ({', '.join(codes[:12])}{' ...' if len(codes) > 12 else ''})"
+
+    why = []
+    absent, lost = notes_out.get("not_in_capitals_report") or [], notes_out.get("lost_by_geonames") or []
+    if absent:
+        why.append(some(absent) % "are not in the capitals report" + ": it was made before they existed - run `uv run "
+                   "geo-deck --capitals` (after `--wikidata` for the new codes), then pick again")
+    if lost:
+        why.append(some(lost) % "have a GeoNames point and no item in the GeoNames extract" + ": it was built from a "
+                   "Wikidata report without them - run `geo-deck --config config.toml --wikidata` for them and `python "
+                   "-m src.geonames --build`, then pick again")
+    return "; ".join(why)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -761,6 +779,8 @@ def main(argv: list[str] | None = None) -> int:
     picks, cities, notes_out = run(args.config, args.notes, args.capitals_report, codes=args.codes)
     path = table_path(args.notes)
     existing = load(path)
+    placed = {p.code for p in picks if p.outcome != NONE and row_of(p)["source"] == GEONAMES}
+    notes_out["lost_by_geonames"] = lost_by_geonames(existing, set(cities) - placed)
     c = counts(picks)
     _print(json.dumps(c, indent=1))
     for name, items in notes_out.items():

@@ -101,7 +101,7 @@ class RunConfig:
     language: str = ""
     allow_download: bool = False
     spec: RenderSpec = DEFAULT_SPEC
-    # Master file of hand-entered note text. See src/notedata.py; absent is fine.
+    # Master file of hand-entered note text. See src/notedata.py; a config that names one must have it.
     notes_file: Path | None = field(default_factory=lambda: datasets.resolve(DEFAULT_NOTES_FILE))
     # Declared completeness per country per field group. See notedata.coverage.
     status_file: Path | None = field(default_factory=lambda: datasets.resolve(DEFAULT_STATUS_FILE))
@@ -198,7 +198,7 @@ class RunConfig:
         subdivisions = data.get("subdivisions", {})
         sources_file = subdivisions.get("sources_file", DEFAULT_SOURCES_FILE)
         sources_path = _resolve(base, sources_file)
-        # A named file that is not there is an error, because all three readers below fall
+        # A named file that is not there is an error (`_named`), because all three readers below fall
         # back silently and the fallback is a plausible-looking wrong answer: every
         # per-country source, the `no_subdivisions` list and `gadm_adm1_stale` come from
         # this one path, so losing it silently renders GADM for the 53 countries the
@@ -206,13 +206,9 @@ class RunConfig:
         # Natural Earth, measured 2026-09-20). The path is resolved
         # against the config's own directory, so a config.toml copied elsewhere loses the
         # file without the copy looking any different.
-        if "sources_file" in subdivisions and not sources_path.exists():
-            raise FileNotFoundError(
-                f"{path}: [subdivisions] sources_file = {sources_file!r} does not exist. "
-                f"Looked for {sources_path}, resolved against the config's own directory "
-                f"({base}). It carries the per-country sources, no_subdivisions and "
-                "gadm_adm1_stale; without it every country would fall back to GADM."
-            )
+        _named(path, "subdivisions", "sources_file", subdivisions, sources_path,
+               "It carries the per-country sources, no_subdivisions and gadm_adm1_stale; "
+               "without it every country would fall back to GADM.")
         source_default, source_map = load_subdivision_sources(sources_path)
         stale = load_gadm_adm1_stale(sources_path)
         nosub = load_no_subdivisions(sources_path)
@@ -222,13 +218,9 @@ class RunConfig:
         level0_section = data.get("level0", {})
         level0_file = level0_section.get("sources_file", DEFAULT_LEVEL0_FILE)
         level0_path = _resolve(base, level0_file)
-        if "sources_file" in level0_section and not level0_path.exists():
-            raise FileNotFoundError(
-                f"{path}: [level0] sources_file = {level0_file!r} does not exist. "
-                f"Looked for {level0_path}, resolved against the config's own directory "
-                f"({base}). It names the dataset that draws each country card Natural Earth "
-                "draws wrongly; without it every card would fall back to Natural Earth."
-            )
+        _named(path, "level0", "sources_file", level0_section, level0_path,
+               "It names the dataset that draws each country card Natural Earth draws wrongly; "
+               "without it every card would fall back to Natural Earth.")
         level0_table = level0_mod.load(level0_path)
 
         mode = str(eez.get("mode", "always"))
@@ -241,6 +233,19 @@ class RunConfig:
         unknown = set(render_overrides) - set(DEFAULT_SPEC.__dataclass_fields__)
         if unknown:
             raise ValueError(f"unknown [render] key(s): {', '.join(sorted(unknown))}")
+
+        # The tables, under the rule of the two files above. An absent table reads as an empty one, and so do the
+        # measured card lists beside the notes file, so a path that leads nowhere would build a deck no map rule with
+        # a list reaches.
+        defaults = {"notes_file": DEFAULT_NOTES_FILE, "status_file": DEFAULT_STATUS_FILE, "types_file": DEFAULT_TYPES_FILE}
+        tables = {key: _resolve(base, inp.get(key, default)) for key, default in defaults.items()}
+        _named(path, "input", "notes_file", inp, tables["notes_file"],
+               "The hand-entered note text is read from it, and the lists of cards each map rule reaches from the "
+               "tables beside it; without it every one of them would be empty.")
+        _named(path, "input", "status_file", inp, tables["status_file"],
+               "It declares how complete each country's fields are; without it nothing would be checked against it.")
+        _named(path, "input", "types_file", inp, tables["types_file"],
+               "It holds the English words for the types of region; without it no category would have any.")
 
         return cls(
             deck_name=deck.get("name", cls.deck_name),
@@ -258,9 +263,7 @@ class RunConfig:
             language=inp.get("language", ""),
             allow_download=bool(data.get("data", {}).get("allow_download", False)),
             spec=replace(DEFAULT_SPEC, **render_overrides),
-            notes_file=_resolve(base, inp.get("notes_file", DEFAULT_NOTES_FILE)),
-            status_file=_resolve(base, inp.get("status_file", DEFAULT_STATUS_FILE)),
-            types_file=_resolve(base, inp.get("types_file", DEFAULT_TYPES_FILE)),
+            **tables,
             assets_dir=_resolve(base, paths.get("assets", DEFAULT_ASSETS_DIR)),
             assets_fallback=[_resolve(base, p) for p in paths.get("assets_fallback", [])],
             audio_dir=_resolve(base, paths["audio"]) if paths.get("audio") else None,
@@ -296,6 +299,15 @@ def _map_format(value: str) -> str:
     if value not in MAP_FORMATS:
         raise ValueError(f"[output] map_format must be one of {', '.join(MAP_FORMATS)}, not {value!r}")
     return value
+
+
+def _named(config: Path, section: str, key: str, given: dict, resolved: Path, loss: str) -> None:
+    """Refuse a file the config names in ``[section] key`` that is not there; ``loss`` says what a run without it
+    would get wrong. One the config does not name is a default, and may be absent."""
+    if key in given and not resolved.is_file():
+        raise FileNotFoundError(
+            f"{config}: [{section}] {key} = {given[key]!r} does not exist. Looked for {resolved}, "
+            f"resolved against the config's own directory ({Path(config).parent}). {loss}")
 
 
 def _resolve(base: Path, value: str) -> Path:

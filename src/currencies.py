@@ -12,6 +12,8 @@ The tables, in the data repository (`assets/notes/`):
   ``unofficial`` (the Transnistrian ruble's PRB).
 - ``currency_subunit_exclusions.tsv``: the subunit names that never ask for their currency, ``kind`` ``variant`` (a
   spelling of another currency's subunit) or ``other-currency`` (another currency's own name).
+- ``currency_sign_exclusions.tsv``: the signs that never ask for their currency, because another currency's article
+  lists the same sign beside its own first one (the Thai baht's ``฿``, also the Panamanian balboa's).
 - ``audio_currency_subunit.tsv``: the chosen recording of each subunit slot's native name (``key``, ``code``,
   ``slot``, ``spelling``, ``language``, ``file``, ``#why``), ``file`` ``-`` where a person ruled none usable.
 
@@ -22,8 +24,13 @@ What the build generates:
 - ``places``: the cards whose `currency` cell (`regions.tsv`) names the currency, by their English names;
 - ``currencyOrigin`` from `currency_origin.tsv`, and ``currencyEngAudio`` from the Region note's choice,
   `audio_currency.tsv`, both keyed on the ISO code and used only while their row still names this currency;
+- ``symbol``: the sign as the table writes it, or, where common fonts lack the character (the Saudi riyal's, the Omani
+  rial's, the Maldivian rufiyaa's and the Kyrgyz som's), the drawing ``data/currency_signs/<key>.svg`` holds, written
+  into the field as an inline SVG in the text's own colour and size (:func:`sign_html`), credited in ``source``; with no
+  drawing at hand the character stands;
 - ``symbolOwn`` and ``subunitNOwn``: the sign and each subunit's name, filled only where no other currency writes the
-  same (case and diacritics aside for a name) and the exclusions do not list it, so a shared one asks nothing;
+  same (case, dots and spaces aside for a sign, case and diacritics for a name) and the exclusions do not list it, so
+  a shared one asks nothing;
 - ``subunitNAudio``: the recording the subunit table chooses for the slot, only while it says the slot's native name;
 - the tags: the places' UN M49 continent tags, as their Region cards carry them, and the currency's kind,
   ``WiF::currency-type::`` ``union``, ``unofficial-code``, ``no-code`` or ``national``;
@@ -49,6 +56,7 @@ import json
 import re
 import sys
 import unicodedata
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -63,7 +71,9 @@ from .notes import TAG_ROOT, continent_tag
 
 TABLE = datasets.resolve("assets/notes/currencies.tsv")
 EXCLUSIONS = datasets.resolve("assets/notes/currency_subunit_exclusions.tsv")
+SIGN_EXCLUSIONS = datasets.resolve("assets/notes/currency_sign_exclusions.tsv")
 SUBUNIT_AUDIO = datasets.resolve("assets/notes/audio_currency_subunit.tsv")
+SIGNS_DIR = datasets.path("currency_signs")
 REGIONS = datasets.resolve("assets/notes/regions.tsv")
 AUDIO_DIR = audio_currency.AUDIO_DIR
 LIST_ONE_CITE = "web:33139b438657d1ce"
@@ -117,7 +127,7 @@ def read_tsv(path: Path) -> list[dict[str, str]]:
 
 
 def load_table(path: Path = TABLE) -> list[dict[str, str]]:
-    """The table's rows in key order; every problem reported at once."""
+    """The table's rows in key order; every problem reported at once, among them a subunit with no fraction."""
     rows, problems, seen = read_tsv(path), [], set()
     for n, row in enumerate(rows, start=2):
         key = row.get("key", "")
@@ -141,6 +151,8 @@ def load_table(path: Path = TABLE) -> list[dict[str, str]]:
             ratio = row.get(f"subunit{i}Ratio", "")
             if ratio and not (ratio.isdigit() and int(ratio) > 1):
                 problems.append(f"line {n}: subunit{i}Ratio {ratio!r} is not a denominator")
+            if (sub := row.get(f"subunit{i}", "")) not in ("", NONE) and not ratio:
+                problems.append(f"line {n}: subunit{i} {sub!r} has no subunit{i}Ratio")
             if (ratio or row.get(f"subunit{i}Symbol")) and row.get(f"subunit{i}") in ("", NONE):
                 problems.append(f"line {n}: subunit{i} has a ratio or sign and no name")
         for name in TABLE_FIELDS:
@@ -209,6 +221,31 @@ def _folded(text: str) -> str:
     return " ".join("".join(c for c in text if not unicodedata.combining(c)).casefold().split())
 
 
+def _folded_sign(sign: str) -> str:
+    """A sign with case, dots and spaces aside: ``kr.`` and ``kr``, ``F.CFA`` and ``FCFA`` are one sign."""
+    return "".join(c for c in unicodedata.normalize("NFC", sign) if c != "." and not c.isspace()).casefold()
+
+
+def load_sign_exclusions(path: Path | None = SIGN_EXCLUSIONS) -> dict[str, dict[str, str]]:
+    """The signs that never ask for their currency: ``folded sign -> row`` (`sign`, `currency`, `also`, `#why`).
+    None or a missing file is no table; every problem reported at once."""
+    if path is None or not Path(path).exists():
+        return {}
+    out, problems = {}, []
+    for n, row in enumerate(read_tsv(path), start=2):
+        sign = row.get("sign", "")
+        if not sign or not row.get("currency") or not row.get("also"):
+            problems.append(f"line {n}: a sign, its currency and the other currency are all needed")
+        if not row.get(WHY):
+            problems.append(f"line {n}: {sign!r} has no `#why`")
+        if _folded_sign(sign) in out:
+            problems.append(f"line {n}: {sign!r} twice")
+        out[_folded_sign(sign)] = row
+    if problems:
+        raise CurrencyTableError(f"{path}: " + "; ".join(problems))
+    return out
+
+
 def load_exclusions(path: Path | None = EXCLUSIONS) -> dict[str, dict[str, str]]:
     """The subunit names that never ask for their currency: ``folded name -> row`` (`name`, `kind`, `group`, `#why`).
     None or a missing file is no table; every problem reported at once."""
@@ -255,21 +292,68 @@ def load_subunit_audio(path: Path | None = SUBUNIT_AUDIO) -> dict[tuple[str, int
 # ------------------------------------------------------------------------------------------------- the build
 
 
-def own_values(rows: list[dict[str, str]], excluded=frozenset()) -> tuple[set[str], set[str]]:
-    """The signs written by one currency only (exactly as written), and the subunit names written by one currency only
-    (case and diacritics aside, across every slot) and not ``excluded`` (folded names): what may ask for its
-    currency."""
+def own_values(rows: list[dict[str, str]], excluded=frozenset(),
+               shared_signs=frozenset()) -> tuple[set[str], set[str]]:
+    """The signs written by one currency only (folded: case, dots and spaces aside) and not in ``shared_signs``, and the
+    subunit names written by one currency only (case and diacritics aside, across every slot) and not ``excluded``
+    (folded names): what may ask for its currency."""
     signs: dict[str, set[str]] = {}
     subunits: dict[str, set[str]] = {}
     for row in rows:
         if row.get("symbol"):
-            signs.setdefault(row["symbol"], set()).add(row["key"])
+            signs.setdefault(_folded_sign(row["symbol"]), set()).add(row["key"])
         for i in range(1, SUBUNIT_SLOTS + 1):
             name = row.get(f"subunit{i}", "")
             if name and name != NONE:
                 subunits.setdefault(_folded(name), set()).add(row["key"])
-    return ({s for s, owners in signs.items() if len(owners) == 1},
+    return ({s for s, owners in signs.items() if len(owners) == 1 and s not in shared_signs},
             {s for s, owners in subunits.items() if len(owners) == 1 and s not in excluded})
+
+
+def sign_html(path: Path, character: str) -> str:
+    """A sign's drawing as an inline SVG: its paths and their transforms only, every colour of the source's replaced by
+    the text's (so it reads in night mode too), a capital's height, sitting on the line; ``character`` as its title."""
+    ns = "{http://www.w3.org/2000/svg}"
+    root = ET.parse(path).getroot()
+    size = [f"{float(root.get(side, '0').removesuffix('px')):g}" for side in ("width", "height")]
+    box = root.get("viewBox") or " ".join(["0 0", *size])
+
+    def walk(el) -> str:
+        move = f' transform="{html.escape(el.get("transform"))}"' if el.get("transform") else ""
+        if el.tag == ns + "path":
+            return f'<path{move} d="{html.escape(" ".join(el.get("d").split()))}"/>'
+        if el.tag in (ns + "g", ns + "svg"):
+            inner = "".join(walk(child) for child in el)
+            return f"<g{move}>{inner}</g>" if inner and move else inner
+        return ""
+
+    paths = walk(root)
+    if not paths:
+        raise CurrencyTableError(f"{path}: no path to draw")
+    return (f'<svg class="csign" viewBox="{html.escape(box)}" fill="currentColor" '
+            f'style="height:.72em;vertical-align:-.02em">'
+            f"<title>{html.escape(character)}</title>{paths}</svg>")
+
+
+def load_signs(directory: Path | None = SIGNS_DIR) -> dict[str, tuple[Path, dict[str, str]]]:
+    """``key -> (drawing, its attribution row)`` for the signs common fonts lack; none without the folder. A drawing
+    with no row in its ``sources.tsv``, or a row with no source or licence, is refused."""
+    if directory is None or not Path(directory).is_dir():
+        return {}
+    table = Path(directory) / "sources.tsv"
+    rows = {r["file"]: r for r in read_tsv(table)} if table.exists() else {}
+    out, problems = {}, []
+    for path in sorted(Path(directory).glob("*.svg")):
+        row = rows.get(path.name, {})
+        if not KEY_RE.fullmatch(path.stem):
+            problems.append(f"{path.name} is not named after a currency key")
+        elif not (row.get("source") and row.get("licence")):
+            problems.append(f"{path.name} has no row with a source and a licence")
+        else:
+            out[path.stem] = (path, row)
+    if problems:
+        raise CurrencyTableError(f"{table}: " + "; ".join(problems))
+    return out
 
 
 def says_native(spelling: str, native: str) -> bool:
@@ -352,11 +436,11 @@ def _values_lines(why: dict[str, str], fields: dict[str, str], resolver) -> list
 def build_notes(rows: list[dict[str, str]], guid_of: dict[str, str], users: dict[str, list[str]],
                 names: dict[str, str], listed: dict[str, dict[str, str]], origins: dict, recordings: dict,
                 audio_dir: Path, audio_sources: dict, resolver=None, log=print, excluded=None,
-                subunit_audio=None) -> list[CurrencyNote]:
+                subunit_audio=None, shared_signs=None, sign_pictures=None) -> list[CurrencyNote]:
     """One note per table row, most-used first. Refused, every problem at once: a code List One does not list unless
     marked unofficial, a code marked unofficial that it does list, a currency no card names, a recording whose file or
     attribution row is missing."""
-    signs, subunit_names = own_values(rows, frozenset(excluded or ()))
+    signs, subunit_names = own_values(rows, frozenset(excluded or ()), frozenset(shared_signs or ()))
     wanted = recordings_wanted(rows, recordings, subunit_audio or {}, log=log)
     problems, notes = [], []
     for row in rows:
@@ -371,13 +455,20 @@ def build_notes(rows: list[dict[str, str]], guid_of: dict[str, str], users: dict
         if not places:
             problems.append(f"{key} {name}: no card's `currency` cell names it ({join})")
         fields = {f: row.get(f, "") for f in TABLE_FIELDS}
-        if code == NONE:
-            fields["code"] = ""
+        # `-` is deliberately blank: the note gets an empty field, never the dash itself
+        for blank in ("code", *(f"subunit{i}" for i in range(1, SUBUNIT_SLOTS + 1))):
+            if fields[blank] == NONE:
+                fields[blank] = ""
         if iso in listed:
             fields["isoNumeric"], fields["minorUnits"] = listed[iso]["CcyNbr"], listed[iso]["CcyMnrUnts"]
         fields["places"] = _place_list(places, names)
-        if row.get("symbol") in signs:
+        if row.get("symbol") and _folded_sign(row["symbol"]) in signs:
             fields["symbolOwn"] = row["symbol"]
+        drawing = (sign_pictures or {}).get(key)
+        if drawing and row.get("symbol"):
+            fields["symbol"] = sign_html(drawing[0], row["symbol"])
+            if fields.get("symbolOwn"):                       # the field the sign card's front prints
+                fields["symbolOwn"] = fields["symbol"]
         for i in range(1, SUBUNIT_SLOTS + 1):
             sub = row.get(f"subunit{i}", "")
             if sub and sub != NONE and _folded(sub) in subunit_names:
@@ -422,7 +513,11 @@ def build_notes(rows: list[dict[str, str]], guid_of: dict[str, str], users: dict
                     for text, url in resolver.links(LIST_ONE_CITE)))
             if origin_cites:
                 values.append(currency_origin.values_line(currency_origin.Attached(cites=origin_cites), resolver))
-        note.fields["source"] = citations.headed([("Audio", list(dict.fromkeys(credits))),
+        sign_credit = []
+        if drawing and row.get("symbol"):
+            by = html.escape(", ".join(v for v in (drawing[1]["credit"], drawing[1]["licence"]) if v), quote=False)
+            sign_credit = [f'<a href="{html.escape(drawing[1]["source"])}">The sign\'s drawing</a>, {by}']
+        note.fields["source"] = citations.headed([("Sign", sign_credit), ("Audio", list(dict.fromkeys(credits))),
                                                   (citations.HEADING, values)])
         notes.append(note)
     if problems:
@@ -466,7 +561,8 @@ def build(tables: Path | None = None, audio_dir: Path = AUDIO_DIR, resolver=None
         rows, guid_of, users, names, list_one(),
         currency_origin.load(tables / currency_origin.TABLE.name), audio_currency.load(tables / audio_currency.TABLE.name),
         audio_dir, audio.load_sources(audio_dir), resolver, log=log,
-        excluded=load_exclusions(tables / EXCLUSIONS.name), subunit_audio=load_subunit_audio(tables / SUBUNIT_AUDIO.name))
+        excluded=load_exclusions(tables / EXCLUSIONS.name), subunit_audio=load_subunit_audio(tables / SUBUNIT_AUDIO.name),
+        shared_signs=load_sign_exclusions(tables / SIGN_EXCLUSIONS.name), sign_pictures=load_signs())
     return CurrencySet(notes, table)
 
 

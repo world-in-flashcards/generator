@@ -16,6 +16,19 @@ def test_a_row_the_lakes_cover_whole_is_found_and_a_row_with_land_is_not():
     assert engine.GAP_LAKE_COVER == 0.999
 
 
+def test_a_row_two_entries_share_is_counted_once():
+    # ITA.pkl and ITA-l2.pkl hold the same Lake Maggiore row; PRK's level-2 entries share rows its own does not have
+    shared = SimpleNamespace(area_m2=np.array([5.0e5, 3.0e5]),
+                             lakes=[[(7, 9e7, 5.0e5)], [(7, 9e7, 3.0e5)]])
+    other = SimpleNamespace(area_m2=np.array([2.0e5, 1.0e6]),
+                            lakes=[[(7, 9e7, 2.0e5)], [(8, 4e8, 1.0e6)]])
+    rows = gaplakes.tally([("ITA", shared), ("ITA", shared), ("PRK", other), ("PRK", shared), ("PRK", shared)],
+                          "2026-12-24")
+    assert rows["ITA"] == {"country": "ITA", "rows": "2", "max_km2": "0.500", "measured": "2026-12-24"}
+    assert rows["PRK"]["rows"] == "4" and rows["PRK"]["max_km2"] == "1.000"
+    assert gaplakes.tally([("MWI", SimpleNamespace(area_m2=np.array([1.0]), lakes=[[]]))], "x") == {}
+
+
 def test_the_table_is_alpha3_once_each(tmp_path):
     path = tmp_path / gaplakes.FILE
     assert gaplakes.load(path) == {}

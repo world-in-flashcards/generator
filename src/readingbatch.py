@@ -302,7 +302,7 @@ def _pages(catalogue, code: str, root: Path = mirror.MIRROR) -> list[dict]:
     out = []
     for rec in pages.values():
         if code in rec["scope"].split():
-            entry = {"cite": f"wiki:{rec['wiki']}:{rec['pageid']}@{rec['revid']}", "wiki": rec["wiki"],
+            entry = {"cite": mirror.cite(rec, root), "wiki": rec["wiki"],
                      "title": rec["title"], "kind": rec["kind"], "file": datasets.path("wikipedia", rec["file"]).as_posix()}
             if rec["kind"] == wiktionary.KIND:
                 try:
@@ -347,31 +347,32 @@ def weak_match(why: str) -> bool:
             and "its title names" not in why and "its lead names" not in why)
 
 
-def _page(rec: dict, whys: dict | None = None) -> dict:
-    entry = {"cite": f"wiki:{rec['wiki']}:{rec['pageid']}@{rec['revid']}", "wiki": rec["wiki"],
+def _page(rec: dict, whys: dict | None = None, root: Path = mirror.MIRROR) -> dict:
+    entry = {"cite": mirror.cite(rec, root), "wiki": rec["wiki"],
              "title": rec["title"], "kind": rec["kind"], "file": datasets.path("wikipedia", rec["file"]).as_posix()}
     if whys is not None and rec["kind"] == "flag-gallery" and weak_match(whys.get((rec["wiki"], rec["pageid"]), "")):
         entry["weak_match"] = True
     return entry
 
 
-def _country_pages(catalogue, iso3: str, whys: dict | None = None) -> list[dict]:
+def _country_pages(catalogue, iso3: str, whys: dict | None = None, root: Path = mirror.MIRROR) -> list[dict]:
     pages, by_country = catalogue
     recs = [pages[k] for k in by_country.get(iso3, []) if pages[k]["kind"] in COUNTRY_PAGE_KINDS]
     recs.sort(key=lambda r: (COUNTRY_PAGE_KINDS.index(r["kind"]), r["wiki"] != "en", r["title"]))
-    return [_page(r, whys) for r in recs]
+    return [_page(r, whys, root) for r in recs]
 
 
-def _country_pages_for(catalogue, iso3: str, whys: dict | None, spec: "Spec") -> list[dict]:
+def _country_pages_for(catalogue, iso3: str, whys: dict | None, spec: "Spec",
+                       root: Path = mirror.MIRROR) -> list[dict]:
     """The country pages a packet lists: all of them, or for a packet without the group fields
     (an IPA-only reading) only those that can hold a native name or its pronunciation."""
-    pages = _country_pages(catalogue, iso3, whys)
+    pages = _country_pages(catalogue, iso3, whys, root)
     return pages if spec.groups else [pg for pg in pages if pg["kind"] in IPA_COUNTRY_KINDS]
 
 
-def _global_pages(catalogue) -> list[dict]:
+def _global_pages(catalogue, root: Path = mirror.MIRROR) -> list[dict]:
     pages, by_country = catalogue
-    return [_page(pages[k]) for k in by_country.get(GLOBAL_SCOPE, [])]
+    return [_page(pages[k], root=root) for k in by_country.get(GLOBAL_SCOPE, [])]
 
 
 FOTW_TEXT_CHARS = 4000       # the stored text of a row's own FOTW page, cut here in the packet
@@ -617,7 +618,7 @@ def build_packet(codes: list[str], notes_path: Path, out_dir: Path, packet_id: s
                            "source": q.source, "opened": q.opened, "verdict": q.verdict, "note": q.note}
                           for (code, _f), q in sorted(pending.items()) if code == c],
             "pages": _pages(catalogue, c, root) + [dict(pg, country_level=True) for pg in
-                                            _country_pages_for(catalogue, notedata.country_of(c), whys, spec)],
+                                            _country_pages_for(catalogue, notedata.country_of(c), whys, spec, root)],
             "fotw": _fotw(c, notedata.country_of(c), fotw_root) if spec.fotw else [],
             "evidence": evidence[c],
         })
@@ -627,7 +628,7 @@ def build_packet(codes: list[str], notes_path: Path, out_dir: Path, packet_id: s
     record = {"packet": packet_id, "built": today, "spec": spec.to_json(),
               "image_tokens": sum(r["image_tokens"] for r in regions),
               "tasks": {t: TASKS[t] for t in spec.tasks},
-              "global_pages": _global_pages(catalogue),
+              "global_pages": _global_pages(catalogue, root),
               "evidence": ({"cite": cite, "file": f"{Path(data_root).as_posix()}/{sha}.json", "lines": len(lines)}
                            if spec.evidence else {"cite": "", "file": "", "lines": 0}),
               "countries": countries, "regions": regions}

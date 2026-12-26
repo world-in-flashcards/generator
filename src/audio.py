@@ -415,7 +415,11 @@ def why_for(c: Candidate, rivals: int) -> str:
                       if "shi" in zgh[0] else "")
                    + ("; a file tagged `tmz` (Tamazight) besides counts too" if "tmz" in zgh[0] else "")
                    + ")")
-    if YUE_TAG.match(commons_title(c.file)):
+    if c.sources == (JYUTPING_SOURCE,):
+        spoken += (", its title the romanised name (the rule of 2026-12-25: a `Yue-` title is joined to a Cantonese "
+                   "capital by the Jyutping its Wikipedia article gives, in Jyutping or in the Yale spelling the series "
+                   "writes)")
+    elif YUE_TAG.match(commons_title(c.file)):
         spoken += ", its title tagged `Yue-` (the rule of 2026-12-22: a `Yue-` title is Cantonese)"
     tie = "tied by Wikidata to the card's item" if c.tied else "same spelling and language, not tied to the item"
     return (f"{FIELDS[c.field]}: {file_page(c.file)} ({sources}); says {spoken}, {c.spelling} in {c.language}; "
@@ -1500,6 +1504,9 @@ def measure_enwiktionary(offline: bool = False, out_dir: Path = MEASUREMENT_DIR,
 #   the Wikidata report, :func:`wikidata_records`), and its lexemes, which only the mirror finds, are read only
 #   where the mirror holds the same item for another card (a capital two cards share).
 #
+# - **A Cantonese capital by its Jyutping** (``commons-title-jyutping``, ruled 2026-12-25): the `Yue-` titles listed
+#   by prefix and joined on the romanised name (:func:`jyutping_candidates`).
+#
 # The rows go into :data:`CANDIDATES` in its own shape, in place of the cards' earlier rows from these sources; every
 # other line of the table stays as it stands. A half with no candidate gets a row with no file, as the measurement
 # wrote them. `uv run python -m src.audio --measure-base CODE [CODE ...] [--offline] [--max-age DAYS]`.
@@ -1510,7 +1517,8 @@ OLD_LISTED = "2026-11-01"                     # the day the listings in `audio_e
 LISTING_MAX_AGE_DAYS = 60
 LINGUA_LIBRE_SOURCE = "lingua-libre"
 TITLE_SOURCE = "commons-title"
-BASE_SOURCES = frozenset({LINGUA_LIBRE_SOURCE, TITLE_SOURCE, "wikidata-P443-item", "wikidata-P443-P1705",
+JYUTPING_SOURCE = "commons-title-jyutping"
+BASE_SOURCES = frozenset({LINGUA_LIBRE_SOURCE, TITLE_SOURCE, JYUTPING_SOURCE, "wikidata-P443-item", "wikidata-P443-P1705",
                           "wikidata-P443-P1448", "wikidata-lexeme"})
 PROBE_EXTENSIONS = ("ogg", "oga", "wav", "mp3", "flac")
 TITLE_FORBIDDEN = frozenset("#<>[]|{}")
@@ -1669,6 +1677,135 @@ def title_candidates(halves: list[Half]) -> list[dict[str, str]]:
                                     "language": lang, "source": TITLE_SOURCE,
                                     "file": f"{tag}-{spelling}.{ext}", "match": match, "tie": "spelling-only"})
     return out
+
+
+# A Cantonese capital's recording found by its romanised title (ruled 2026-12-25 by Jens Nordmark (@nordmarj), "Match on
+# Jyutping"): Commons titles its Cantonese series `Yue-<syllables and tone digits>.<ext>` (671 of its 690 `Yue-` sound
+# files on 2026-12-25), and one no wiki uses is reached by no spelling. The Jyutping is read, never guessed, off the
+# stored English Wikipedia articles the card's `#why` cites: the `j` of a template whose Chinese characters are the
+# half's. **The series writes Yale's letters, not Jyutping's** (`Yue-waan1jai2.ogg` for 灣仔, Jyutping waan1 zai2;
+# `Yue-jung1waan4.ogg` for 中環, zung1 waan4), a few titles Jyutping's (`Yue-gwong2zau1.opus`), so a title joins in
+# either. Where the two differ the letters alone do not say which is meant (`j` is Yale's z and Jyutping's y): the
+# file's own description must then give the name in Yale's accents too (`Pronunciation of waan1jai2 (wāanjái)`).
+YUE_PREFIX = "Yue-"
+YUE_ROMANISED = re.compile(r"^Yue-(?P<w>(?:[a-z]+[1-6])+)\.(?:" + "|".join(AUDIO_EXTENSIONS) + ")$")
+HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
+JYUTPING_SYLLABLE = re.compile(r"([a-z]+)([1-6])(?:[*-]([1-6]))?[\s'-]*")      # `ho4*2`: a changed tone, said as the last
+YALE_INITIALS = (("z", "j"), ("c", "ch"), ("j", "y"))
+YALE_FINALS = (("oeng", "eung"), ("oek", "euk"), ("oe", "eu"), ("eoi", "eui"), ("eon", "eun"), ("eot", "eut"),
+               ("eu", "ew"))
+ENWIKI_CITE = re.compile(r"\bwiki:en:(\d+)@(\d+)")
+
+
+def jyutping_syllables(text: str) -> tuple[str, ...]:
+    """A template's `j` value as syllables with the tone said (`Sai<sup>1</sup> Waan<sup>1</sup> Ho<sup>4*2</sup>` ->
+    `sai1 waan1 ho2`); empty where it holds anything else, two readings among them."""
+    text = re.sub(r"<[^>]+>|\{\{[^|{}]*\||\}\}", "", text).strip().lower()
+    if not re.fullmatch(f"(?:{JYUTPING_SYLLABLE.pattern})+", text):
+        return ()
+    return tuple(m[1] + (m[3] or m[2]) for m in JYUTPING_SYLLABLE.finditer(text))
+
+
+def yale(syllable: str) -> str:
+    """A Jyutping syllable in Yale's letters, its tone a digit: `zai2` -> `jai2`, `hoeng1` -> `heung1`, `jyun4` ->
+    `yun4`, `saa1` -> `sa1`."""
+    body, tone = syllable[:-1], syllable[-1]
+    initial = next((i for i, _y in YALE_INITIALS if body.startswith(i)), "")
+    final = body[len(initial):]
+    for jyut, written in YALE_FINALS:
+        if final.endswith(jyut):
+            final = final[:-len(jyut)] + written
+            break
+    if final.endswith("aa"):
+        final = final[:-1]
+    if initial == "j" and final.startswith("yu"):
+        initial = ""
+    return dict(YALE_INITIALS).get(initial, initial) + final + tone
+
+
+def yale_accented(syllable: str) -> str:
+    """A Yale syllable with its tone in accents and `h`, as a description writes it: `jai2` -> `jái`, `waan4` ->
+    `wàahn`."""
+    body, tone = syllable[:-1], syllable[-1]
+    m = re.match(r"([^aeiou]*?)([aeiou]+|(?:m|ng)$)(.*)$", body)
+    if not m:
+        return body
+    initial, vowels, coda = m.groups()
+    mark = {"1": "\u0304", "2": "\u0301", "4": "\u0300", "5": "\u0301"}.get(tone, "")
+    return nfc(initial + vowels[0] + mark + vowels[1:] + ("h" if tone in "456" else "") + coda)
+
+
+def stored_jyutping(halves: list[Half], notes: Path = datasets.resolve("assets/notes/regions.tsv"),
+                    mirror: Path | None = None, log=print) -> dict[tuple[str, str, int], tuple[str, ...]]:
+    """(code, field, half) -> the half's Jyutping, for each Cantonese capital one of the card's cited English articles
+    gives it for: `j` where `t`, `c` or `l` writes the half's own characters, `j2` where `t2` and the like do. Articles
+    that disagree give none."""
+    from . import wikipedia
+    from .capitalpoints import _template_at, template_params
+
+    mirror = wikipedia.DEST if mirror is None else Path(mirror)
+    wanted = [h for h in halves if h.field == "capitalOri" and any(w == "zh-yue" for w, _l in h.wikis)
+              and HAN.search(h.spelling)]
+    codes = {h.code for h in wanted}
+    whys = {r["code"]: r.get("#why", "") for r in (_read_tsv(Path(notes)) if wanted else ()) if r.get("code") in codes}
+    pages: dict[tuple[str, str], list[dict[str, str]]] = {}
+    out = {}
+    for h in wanted:
+        said: dict[tuple[str, ...], str] = {}
+        for cite in dict.fromkeys(ENWIKI_CITE.findall(whys.get(h.code, ""))):
+            if cite not in pages:
+                text = (wikipedia.stored_revision(mirror, "en", *cite) or {}).get("wikitext", "")
+                pages[cite] = [params for m in re.finditer(r"\{\{\s*(?:infobox chinese|chinese|zhi?|lang-zh)\s*\|", text, re.I)
+                               if (params := template_params(_template_at(text, m.start())))]
+            for params in pages[cite]:
+                for name, value in params.items():
+                    n = re.fullmatch(r"[tcl](\d*)", name)
+                    if n and "".join(HAN.findall(re.split(r"<br|\(", value)[0])) == h.spelling:
+                        syllables = jyutping_syllables(params.get("j" + n[1], ""))
+                        if len(syllables) == len(h.spelling):
+                            said.setdefault(syllables, "wiki:en:%s@%s" % cite)
+        if len(said) == 1:
+            out[(h.code, h.field, h.half)] = next(iter(said))
+        elif said:
+            log(f"{h.code} {h.field} half {h.half}: {h.spelling} has more than one Jyutping, not joined: "
+                + ", ".join(f"{' '.join(s)} ({cite})" for s, cite in said.items()))
+    return out
+
+
+def jyutping_candidates(halves: list[Half], titles: list[str], said: dict[tuple[str, str, int], tuple[str, ...]]
+                        ) -> list[dict[str, str]]:
+    """Candidate rows (no file facts yet) for every `Yue-` title that writes the Jyutping of a half in ``said``
+    (:func:`stored_jyutping`), in Jyutping's letters or in Yale's. A row whose two spellings differ carries ``_yale``,
+    the accented name the file's description must give (:func:`yale_accented`)."""
+    listed: dict[str, list[str]] = collections.defaultdict(list)
+    for title in titles:
+        m = YUE_ROMANISED.match(nfc(title))
+        if m:
+            listed[m["w"]].append(nfc(title))
+    out = []
+    for h in halves:
+        syllables = said.get((h.code, h.field, h.half))
+        if not syllables:
+            continue
+        jyut, in_yale = "".join(syllables), [yale(s) for s in syllables]
+        lang = next(name for w, name in h.wikis if w == "zh-yue")
+        for word in dict.fromkeys((jyut, "".join(in_yale))):
+            for title in listed.get(word, ()):
+                row = {"code": h.code, "field": h.field, "half": str(h.half), "spelling": h.spelling, "language": lang,
+                       "source": JYUTPING_SOURCE, "file": title, "match": "exact", "tie": "spelling-only"}
+                if jyut != "".join(in_yale):
+                    row["_yale"] = "".join(map(yale_accented, in_yale))
+                out.append(row)
+    return out
+
+
+def described_as_said(row: dict[str, str], description: str) -> bool:
+    """Does the file's description give the accented name a :func:`jyutping_candidates` row needs? True for a row that
+    needs none. The `h` of a low tone is not asked for after a grave accent, which says the tone alone: the series
+    describes 中環 as `jūngwàan`, Yale's `jūngwàahn`."""
+    def plain(text: str) -> str:
+        return re.sub("(\u0300[aeiou]*)h", r"\1", unicodedata.normalize("NFD", folded(text)).replace(" ", ""))
+    return plain(row.get("_yale", "")) in plain(description)
 
 
 def wikidata_candidates(halves: list[Half], records) -> tuple[list[dict[str, str]], list[str]]:
@@ -1913,7 +2050,14 @@ def measure_base(codes: frozenset[str], offline: bool = False, out_dir: Path = M
     tally["Wikidata statements listed for a reader"] = len(notes)
     probes = title_candidates(halves)
     tally["probe titles asked"] = len({r["file"] for r in probes})
-    rows = lingua_libre_candidates(halves, listed) + probes + tied
+    romanised = stored_jyutping(halves, log=log)
+    yue, day = listing(YUE_PREFIX, cache, listings, max_age, offline, today, log) if romanised else ([], "")
+    if yue is None:
+        log(f"Commons {YUE_PREFIX!r}: no listing on disk, and offline; not joined")
+        tally["`Yue-` listings missing, offline"] += 1
+    elif romanised:
+        log(f"Commons {YUE_PREFIX!r}: {len(yue)} titles, listed {day}; {len(romanised)} capitals with a stored Jyutping")
+    rows = lingua_libre_candidates(halves, listed) + probes + tied + jyutping_candidates(halves, yue or [], romanised)
     infos = audio_eng.videoinfo(cache, sorted({r["file"] for r in rows}), log=lambda *a: None)
     merged: dict[tuple, dict] = {}
     for r in rows:
@@ -1927,6 +2071,10 @@ def measure_base(codes: frozenset[str], offline: bool = False, out_dir: Path = M
         author = " ".join(info.get("author", "").split())
         if "_speaker" in r and not audio_eng.speaker_ok(r["_speaker"], author):
             tally["lingua-libre: the title's speaker is not the file's, dropped"] += 1
+            continue
+        if not described_as_said(r, info.get("description", "")):
+            log(f"{r['code']} {r['field']} half {r['half']}: {r['file']} is not described as {r['_yale']}; dropped")
+            tally["commons-title-jyutping: not described as the name, dropped"] += 1
             continue
         key = (r["code"], r["field"], int(r["half"]), r["match"], r["file"])
         if key in merged:

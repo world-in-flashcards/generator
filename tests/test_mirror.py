@@ -190,3 +190,23 @@ def test_serve_passes_only_the_schemas_arguments(root, tmp_path_factory):
 
 def test_the_tool_schema_names_exactly_the_tools_serve_runs():
     assert {t["function"]["name"] for t in mirror.TOOLS} == set(mirror._DISPATCH) == set(mirror._ALLOWED)
+
+
+def test_a_read_cites_the_revision_it_read_where_a_later_fetch_moved_the_page(root):
+    """An index row keeps the revision its own fetch stored; another fetch of the same page moves the file and not the
+    row. The text read is the file's, so the cite is too."""
+    stored = json.loads((root / "en" / "11.json").read_text(encoding="utf-8"))
+    (root / "en" / "11.json").write_text(json.dumps({**stored, "revid": 150}), encoding="utf-8")
+    assert mirror.catalogue(root)[0][("en", "11")]["revid"] == "111"
+    assert mirror.read_article(pageid="11", root=root)["cite"] == "wiki:en:11@150"
+    assert mirror.cite(mirror.catalogue(root)[0][("en", "33")], root) == "wiki:en:33@333"     # the file names none
+
+    from src import readingbatch, snapshot
+
+    [region] = [p for p in readingbatch._pages(mirror.catalogue(root), "GM-L", root) if p["kind"] == "region"]
+    assert region["cite"] == "wiki:en:11@150"
+    (root / "en" / "22.json").write_text(json.dumps({"revid": 250, "wikitext": "x"}), encoding="utf-8")
+    [listed] = readingbatch._country_pages(mirror.catalogue(root), "GMB", root=root)
+    assert listed["cite"] == "wiki:en:22@250"
+    held = snapshot.store_wikipedia("en", "", 11, "", "", root=root, http=object())
+    assert held["cite"] == "wiki:en:11@150" and not held["stored"]

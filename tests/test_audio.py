@@ -1560,3 +1560,75 @@ def test_a_one_city_capital_in_two_languages_keeps_its_recording_by_language():
     record["labels"] = {"fi": "Helsinki"}
     rows, _notes = audio.wikidata_candidates(halves, [record])
     assert sorted((r["half"], r["file"]) for r in rows) == [("1", "Fi-Helsinki.ogg"), ("2", "Sv-Helsingfors.ogg")]
+
+
+# --- a Cantonese capital by its Jyutping (ruled 2026-12-25) -----------------------------------------------------
+
+
+def test_jyutping_is_read_off_a_template_value_and_never_half_read():
+    assert audio.jyutping_syllables("waan<sup>1</sup> zai<sup>2</sup>") == ("waan1", "zai2")
+    assert audio.jyutping_syllables("Hoeng<sup>1</sup>gong<sup>2</sup>zai<sup>2</sup>") == ("hoeng1", "gong2", "zai2")
+    assert audio.jyutping_syllables("{{tonesup|gun1 tong4 keoi1}}") == ("gun1", "tong4", "keoi1")
+    assert audio.jyutping_syllables("Sai<sup>1</sup> Waan<sup>1</sup> Ho<sup>4*2</sup>") == ("sai1", "waan1", "ho2")
+    for other in ("", "Wāan jái", "{{kCantonese|灣仔}}", "{{unbulleted list|hoeng1 gong2|hoeng1 gong1}}", "wong6 or mong4"):
+        assert audio.jyutping_syllables(other) == ()
+
+
+def test_jyutping_is_written_in_yale():
+    said = {"zai2": ("jai2", "jái"), "zung1": ("jung1", "jūng"), "waan4": ("waan4", "wàahn"), "wong6": ("wong6", "wohng"),
+            "gok3": ("gok3", "gok"), "hoeng1": ("heung1", "hēung"), "seoi2": ("seui2", "séui"), "cung1": ("chung1", "chūng"),
+            "jyun4": ("yun4", "yùhn"), "long5": ("long5", "lóhng"), "saa1": ("sa1", "sā"), "jau4": ("yau4", "yàuh"),
+            "zyu1": ("jyu1", "jyū"), "deon6": ("deun6", "deuhn"), "m4": ("m4", audio.nfc("m\u0300h"))}
+    assert {j: (audio.yale(j), audio.yale_accented(audio.yale(j))) for j in said} == said
+
+
+def _wan_chai(wikis=(("zh-yue", "Cantonese"), ("en", "English")), field="capitalOri"):
+    return half("HKG.15_1", field, 1, "灣仔", "", tuple(name for _w, name in wikis), wikis)
+
+
+def _article(tmp_path, wikitext, pageid=165213, revid=7):
+    (tmp_path / "en").mkdir(exist_ok=True)
+    (tmp_path / "en" / f"{pageid}.json").write_text(
+        json.dumps({"pageid": pageid, "revid": revid, "title": "Wan Chai", "wikitext": wikitext}), encoding="utf-8")
+
+
+def test_a_capitals_jyutping_is_read_off_the_article_its_card_cites(tmp_path):
+    notes = tmp_path / "regions.tsv"
+    notes.write_text("code\t#why\nHKG.15_1\tcapitalEng: wiki:en:165213@7 (Wan Chai) ;; x: wiki:en:9@9\n", encoding="utf-8")
+    key = ("HKG.15_1", "capitalOri", 1)
+    good = "{{Infobox Chinese|t={{linktext|灣|仔}}<br/>(old)|j=waan<sup>1</sup> zai<sup>2</sup>|t2=灣仔區|j2=waan1 zai2 keoi1}}"
+    _article(tmp_path, good + " {{zh|t=灣仔道|j=waan1 zai2 dou6}} {{zh|j=waan4 zai2}}")
+    assert audio.stored_jyutping([_wan_chai()], notes, tmp_path) == {key: ("waan1", "zai2")}
+    # a place, a capital in another language, and a card citing another revision are given none
+    assert audio.stored_jyutping([_wan_chai(field="placeOri")], notes, tmp_path) == {}
+    assert audio.stored_jyutping([_wan_chai((("zh", "Mandarin Chinese"),))], notes, tmp_path) == {}
+    _article(tmp_path, good, revid=8)
+    assert audio.stored_jyutping([_wan_chai()], notes, tmp_path) == {}
+    # two readings of the same characters are no reading, and are said
+    log = []
+    _article(tmp_path, good + " {{zh|t=灣仔|j=waan4 zai2}}")
+    assert audio.stored_jyutping([_wan_chai()], notes, tmp_path, log=log.append) == {}
+    assert len(log) == 1 and "more than one Jyutping" in log[0]
+
+
+def test_a_yue_title_joins_the_capital_whose_jyutping_it_writes_in_either_spelling():
+    said = {("HKG.15_1", "capitalOri", 1): ("waan1", "zai2")}
+    titles = ["Yue-waan1jai2.ogg", "Yue-waan1zai2.opus", "Yue-waan1jai3.ogg", "Yue-siu2waan1jai2.ogg", "Yue-waan1jai2.jpg"]
+    rows = audio.jyutping_candidates([_wan_chai()], titles, said)
+    assert sorted(r["file"] for r in rows) == ["Yue-waan1jai2.ogg", "Yue-waan1zai2.opus"]
+    assert {(r["code"], r["spelling"], r["language"], r["source"], r["match"], r["tie"], r["_yale"]) for r in rows} == {
+        ("HKG.15_1", "灣仔", "Cantonese", audio.JYUTPING_SOURCE, "exact", "spelling-only", "wāanjái")}
+    # the two spellings alike: the title is unambiguous, and nothing is asked of the description
+    same = audio.jyutping_candidates([_wan_chai()], ["Yue-wong6gok3.ogg"], {("HKG.15_1", "capitalOri", 1): ("wong6", "gok3")})
+    assert [("_yale" in r) for r in same] == [False]
+    # where they differ the letters alone do not say which is meant, and the description must give the name in accents
+    assert audio.described_as_said(rows[0], "Pronunciation of waan1jai2 (wāanjái) in Cantonese.")
+    assert not audio.described_as_said(rows[0], "Pronunciation of waan1jai2 in Cantonese.")
+    assert audio.described_as_said(same[0], "")
+    assert audio.described_as_said({"_yale": "jūngwàahn"}, "Pronunciation of jung1waan4 (jūngwàan) in Cantonese.")
+    assert not audio.described_as_said({"_yale": "wohngchūng"}, "Pronunciation of wong3chung1 (wongchūng) in Cantonese.")
+    # it ranks with the title probe, below a Lingua Libre recording of the spelling, and its `#why` names the rule
+    joined = cand(code="HKG.15_1", field="capitalOri", spelling="灣仔", language="Cantonese", file="Yue-waan1jai2.ogg",
+                  sources=(audio.JYUTPING_SOURCE,))
+    assert joined.source_rank() == cand(sources=("commons-title",)).source_rank()
+    assert "the rule of 2026-12-25" in audio.why_for(joined, 1) and "2026-12-22" not in audio.why_for(joined, 1)

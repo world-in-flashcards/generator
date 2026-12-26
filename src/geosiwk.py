@@ -798,14 +798,14 @@ def wikidata_names(reports_dir: Path, refresh: bool = False) -> dict[str, list[s
     """The label-and-alias pull, cached in ``reports/`` like every other pull."""
     import json
 
-    from .wikidata import load_report
+    from .wikidata import require_report
 
     path = Path(reports_dir) / NAMES_REPORT
     if path.exists() and not refresh:
         return json.loads(path.read_text(encoding="utf-8"))
     import requests
 
-    names = pull_wikidata_names(load_report(reports_dir), requests.Session())
+    names = pull_wikidata_names(require_report(reports_dir), requests.Session())
     path.write_text(json.dumps(names, ensure_ascii=False, indent=1), encoding="utf-8")
     return names
 

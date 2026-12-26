@@ -11,7 +11,8 @@ single quote becoming unverifiable::
 It prints the cite to use, and does one of three things:
 
 - **A Wikipedia page the mirror already holds** is not fetched at all: the stored revision's cite is
-  printed. Refetching would overwrite the file every `#why` citing that revision relies on.
+  printed. A page asked for by a title that redirects to it gets an index row of its own, so a link to that title
+  finds the stored page.
 - **A Wikipedia page the mirror lacks** is fetched exactly as the mirror fetches its own pages and
   stored beside them, so its cite is the ordinary ``wiki:<wiki>:<pageid>@<revid>``. It is indexed
   in its own file, :data:`READER_INDEX`, and never in `followup_index.tsv`: `fetch_followups`
@@ -120,9 +121,12 @@ def store_wikipedia(wiki: str, title: str, curid: int | None, scope: str, why: s
         if info.get("missing"):
             raise SnapshotError(f"{wiki}.wikipedia.org has no page {title!r}")
         curid = int(info["pageid"])
-        if (wiki, str(curid)) in catalogue:
-            return _held(catalogue[(wiki, str(curid))], root)
         redirected_from = info.get("redirected_from", "")
+        if (wiki, str(curid)) in catalogue:
+            rec = catalogue[(wiki, str(curid))]
+            held = _held(rec, root)
+            _index_redirect(Path(root), rec, held["cite"].rsplit("@", 1)[1], redirected_from, scope, why)
+            return held
     else:
         redirected_from = ""
     page = wikipedia.page_contents(http, wiki, [curid]).get(curid)
@@ -141,8 +145,25 @@ def store_wikipedia(wiki: str, title: str, curid: int | None, scope: str, why: s
 
 
 def _held(rec: dict, root: Path) -> dict:
-    return {"cite": f"wiki:{rec['wiki']}:{rec['pageid']}@{rec['revid']}", "title": rec["title"],
-            "stored": False, "file": str(Path(root) / rec["file"])}
+    return {"cite": mirror.cite(rec, root), "title": rec["title"], "stored": False,
+            "file": str(Path(root) / rec["file"])}
+
+
+def _index_redirect(root: Path, rec: dict, revid: str, redirected_from: str, scope: str, why: str) -> None:
+    """A row for the title a page already held was asked for by, once: the indexes then name the page under it. It
+    names no file, as every row that records a redirect alone, so the page itself stays its own rows'."""
+    from . import wikipedia
+
+    if not redirected_from or any(
+            r.get("wiki") == rec["wiki"] and r.get("pageid") == rec["pageid"]
+            and redirected_from in (r.get("redirected_from"), r.get("title"))
+            for name in mirror.INDEXES for r in wikipedia.read_tsv(root / name)):
+        return
+    _append(root / READER_INDEX, READER_COLUMNS, {
+        "scope": scope, "kind": READER_KIND, "wiki": rec["wiki"], "title": redirected_from, "pageid": rec["pageid"],
+        "revid": revid, "file": "", "why": _one_line(f"redirects to {rec['title']}" + (f"; {why}" if why else "")),
+        "status": "stored", "redirected_from": ""})
+    mirror.catalogue.cache_clear()
 
 
 # ---------------------------------------------------------------------------- any other page
@@ -163,6 +184,8 @@ class _Text(HTMLParser):
         self._titled = False     # the document's own <title> is the first; an SVG's are not
 
     def handle_starttag(self, tag, attrs):
+        if tag == "body":
+            self._skip = 0        # a <head> never closed ends where the body opens, as a browser reads it
         if tag == "title":
             self._in_title = not self._titled
         elif tag in self.SKIP:
@@ -595,7 +618,8 @@ def load_web(sha: str, root: Path = WEB) -> dict | None:
 
 # ---------------------------------------------------------------------------- every cite against its store
 #
-# A cite is worth what the store still holds of it. `cite_check` reads every file of the tables and looks each
+# A cite is worth what the store still holds of it. `cite_check` reads every file of the tables, and for the wiki
+# revisions the pictures' attribution tables too (`wikipedia.cite_files`), and looks each
 # cite up where its kind is stored: a wiki revision in the mirror (the page's own file or a kept revision), a
 # `web:<sha16>` in the snapshot store with bytes that still hash to it, else in a compiler's store, a
 # `data:<sha16>` in the evidence store, a `geonames:<id>` in the dump, an `overture:<id>` in the mirrored
@@ -751,14 +775,14 @@ def cite_check(tables: Path | None = None, wiki_rows: list[dict] | None = None, 
     pronunciation store holds a pulled record of."""
     from . import databundle, fotw, geonames, hotw, vexilla, wikipedia
 
+    if wiki_rows is None:
+        wiki_rows = wikipedia.cite_report(mirror.MIRROR if mirror_root is None else Path(mirror_root), tables)
     tables = datasets.tables() if tables is None else Path(tables)
     web_root = WEB if web_root is None else Path(web_root)
     data_root = databundle.DATA if data_root is None else Path(data_root)
     if compilers is None:
         compilers = [(fotw.load_web, None), (hotw.load_web, None), (vexilla.load_web, None)]
     geonames_dump = geonames.DEST / GEONAMES_DUMP if geonames_dump is None else Path(geonames_dump)
-    if wiki_rows is None:
-        wiki_rows = wikipedia.cite_report(mirror.MIRROR if mirror_root is None else Path(mirror_root), tables)
 
     def row(kind, cite, state, where):
         return {"kind": kind, "cite": cite, "state": state, "cites": sum(where.values()),

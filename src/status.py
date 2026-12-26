@@ -246,10 +246,12 @@ _TAKES_THE = re.compile(r"(?:Islands|Lands|Republic|Kingdom|States|Emirates|Fede
 # "the" in running English (ruled 2026-11-29 by Jens Nordmark (@nordmarj), T7-475 and T1-270: `also the capital of the
 # Republic of Crimea`, `the Flemish Region`). A closed list of type words, so `Port of Spain` and `Bay of Plenty` keep
 # none; measured over every card name in the deck of 2026-11-29. A trailing qualifier is not part of the name.
+# South Africa's `Sarah Baartman District Municipality` and `Buffalo City Metropolitan Municipality` take it too (ruled
+# 2026-12-25 by Jens Nordmark (@nordmarj)): 48 card names, and no other; Latvia's `Cēsis Municipality` keeps none.
 _TYPE_OF = re.compile(r"^(?:[A-Z][\w-]* )*(?:Arrondissement|Canton|City|Community|County|Department|Dependencies|"
                       r"District|Duchy|Emirate|Federation|Governorate|Kingdom|Municipality|Parish|Prefecture|"
                       r"Principality|Province|Region|Republic|State|States|Territory|Units) of ")
-_REGION_LAST = re.compile(r"\bRegion$")
+_REGION_LAST = re.compile(r"\b(?:Region|(?:District|Metropolitan) Municipality)$")
 _QUALIFIER = re.compile(r"\s*\([^)]*\)\s*$")
 
 

@@ -59,6 +59,7 @@ eight they multiplied into a query the service could not finish (see :data:`EXTR
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import time
@@ -66,10 +67,14 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 import requests
+from . import datasets, inputs
 from . import judgements as _judgements
+from .inputs import ReportMissing
 
 ENDPOINT = "https://query.wikidata.org/sparql"
 REPORT_FILE = "wikidata.json"
+# The command that writes the report; given codes, it refreshes those alone.
+REPORT_COMMAND = "geo-deck --config config.toml --wikidata"
 
 # The service asks for a descriptive User-Agent so it can contact whoever is responsible for a
 # misbehaving client. Sending a default `python-requests` string is how a tool gets blocked.
@@ -458,13 +463,16 @@ def _sorted_values(record: Record) -> dict:
             for name, value in asdict(record).items()}
 
 
-def write_report(records: list[Record], directory: Path) -> Path:
+def write_report(records: list[Record], directory: Path, unanswered=()) -> Path:
+    """Write the report: the records, and under ``unanswered`` the regions Wikidata was asked for and gave nothing.
+    Without those a region with no record could as well be one the report was made before."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / REPORT_FILE
     payload = {
         "summary": summary(records),
         "records": [_sorted_values(r) for r in sorted(records, key=lambda r: r.code)],
+        "unanswered": sorted(unanswered),
     }
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=1, sort_keys=True)
@@ -493,18 +501,75 @@ def load_report(directory: Path) -> list[Record]:
     ]
 
 
-class ReportMissing(RuntimeError):
-    """The report a run writes from is not there, or does not hold the regions the run asks for."""
+def load_unanswered(directory: Path) -> set[str]:
+    """The regions the report was asked for and Wikidata did not answer. Empty for a report written before it named
+    them, as for one that is not there."""
+    path = Path(directory) / REPORT_FILE
+    if not path.exists():
+        return set()
+    return set(json.loads(path.read_text(encoding="utf-8")).get("unanswered", ()))
 
 
-def require_report(directory: Path) -> list[Record]:
-    """:func:`load_report` for a run that writes from the report: a missing or empty report is refused, never read
-    as a report that knows no region."""
-    records = load_report(directory)
+def _refuse_unread(path: Path, why: str) -> ReportMissing:
+    return ReportMissing(f"{path} {why}; write it with `{REPORT_COMMAND}`, or name the folder that holds it")
+
+
+def require_report(directory: Path, codes=()) -> list[Record]:
+    """:func:`load_report` for a run that writes from the report: a missing, empty or cut-off report is refused, never
+    read as a report that knows no region, and so is one without a record for one of ``codes``
+    (:func:`require_codes`)."""
+    path = Path(directory) / REPORT_FILE
+    try:
+        records = load_report(directory)
+    except json.JSONDecodeError as exc:
+        raise _refuse_unread(path, f"is not a whole report ({exc})") from exc
     if not records:
-        raise ReportMissing(f"{Path(directory) / REPORT_FILE} is missing or holds no record; write it with "
-                            "`geo-deck --config config.toml --wikidata`, or name the folder that holds it")
+        raise _refuse_unread(path, "is missing or holds no record")
+    require_codes(directory, {r.code for r in records}, codes)
     return records
+
+
+def require_records(path: Path, codes=()) -> list[dict]:
+    """:func:`require_report` for a tool that reads the report's own records, from the file it is given."""
+    path = Path(path)
+    try:
+        records = json.loads(path.read_text(encoding="utf-8")).get("records") if path.is_file() else None
+    except json.JSONDecodeError as exc:
+        raise _refuse_unread(path, f"is not a whole report ({exc})") from exc
+    if not records:
+        raise _refuse_unread(path, "is missing or holds no record")
+    require_codes(path.parent, {r["code"] for r in records}, codes)
+    return records
+
+
+def require_codes(directory: Path, recorded, codes) -> None:
+    """Refuse a run on ``codes`` some of which have neither a record nor a place among the unanswered: the report was
+    made before them, and what a store holds of theirs would leave it. ``codes`` are the regions the run names, or for
+    a run on every card those the store holds something for."""
+    codes = list(codes)
+    if codes:
+        inputs.require_codes(Path(directory) / REPORT_FILE, set(recorded) | load_unanswered(directory), codes,
+                             REPORT_COMMAND)
+
+
+def add_report_options(ap: argparse.ArgumentParser) -> None:
+    """``--config`` and ``--reports``: where a tool of its own finds the report (:func:`report_dir`)."""
+    ap.add_argument("--config", type=datasets.resolve, default=Path("config.toml"),
+                    help="the run config whose reports folder holds wikidata.json (default config.toml)")
+    ap.add_argument("--reports", type=datasets.resolve,
+                    help="the folder that holds wikidata.json, in place of the config's reports folder")
+
+
+def report_dir(ap: argparse.ArgumentParser, args: argparse.Namespace) -> Path:
+    """The folder :func:`add_report_options`' arguments name. A config that is not there is an error, never a
+    default."""
+    if args.reports is not None:
+        return args.reports
+    from .config import RunConfig
+
+    if not Path(args.config).exists():
+        ap.error(f"no run config at {args.config}: name one with --config, or the report's folder with --reports")
+    return RunConfig.load(args.config).reports_dir
 
 
 def capitals_by_code(records: list[Record]) -> dict[str, tuple[str, ...]]:

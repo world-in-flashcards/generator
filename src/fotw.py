@@ -148,7 +148,7 @@ from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 from . import safewrite
 from . import judgements as _judgements
-from . import datasets
+from . import datasets, inputs
 
 BASE = "https://www.crwflags.com/fotw/flags/"
 ROBOTS = "https://www.crwflags.com/robots.txt"
@@ -575,11 +575,12 @@ def load_regions(notes_path: Path | None = None, crosswalk_path: Path | None = N
     return regions
 
 
-def load_item_map(report: Path | None = None) -> dict[str, list[str]]:
-    """``code -> [Wikidata items]``, as ``reports/wikidata.json`` joined them (every item kept)."""
-    report = report or Path("reports/wikidata.json")
-    with open(report, encoding="utf-8") as handle:
-        records = json.load(handle)["records"]
+def load_item_map(report: Path | None = None, codes=()) -> dict[str, list[str]]:
+    """``code -> [Wikidata items]``, as ``reports/wikidata.json`` joined them (every item kept). A report without a
+    record for one of ``codes`` is refused, as a missing one is (`wikidata.require_records`)."""
+    from . import wikidata
+
+    records = wikidata.require_records(report or Path("reports/wikidata.json"), codes)
     return {r["code"]: list(r.get("item") or []) for r in records if r.get("item")}
 
 
@@ -3129,10 +3130,17 @@ def run(args, log) -> int:
     # A pull named countries is limited to them: no other country's row is asked for again or rewritten.
     only = sorted({c.upper() for c in args.countries})
     if args.pull_ids or not ids_path.exists():
-        items = load_item_map()
-        if args.pull_ids and only and ids_path.exists():
-            from . import notedata
+        from . import notedata
 
+        # A card whose ids the store holds must be in the report, or the pull would take them out.
+        stored = {r["code"] for r in read_rows(ids_path)}
+        cards = set(regions.countries).union(*regions.by_country.values())
+        try:
+            items = load_item_map(codes=sorted(c for c in stored & cards
+                                               if not only or notedata.country_of(c) in only))
+        except inputs.ReportMissing as exc:
+            return inputs.refused(exc)
+        if args.pull_ids and only and ids_path.exists():
             items = {code: got for code, got in items.items() if notedata.country_of(code) in only}
             write_rows(ids_path, ID_COLUMNS, rows_for_countries(read_rows(ids_path), pull_ids(items, log=log), only))
         else:

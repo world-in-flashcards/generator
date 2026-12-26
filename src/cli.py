@@ -49,6 +49,7 @@ from . import datastamp
 from . import assets as assets_mod
 from . import attribution
 from . import citations
+from . import inputs
 from . import iso3166_2
 from . import notedata
 from . import noimage
@@ -556,6 +557,13 @@ def _tolerate_unprintable_names() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _run(argv)
+    except inputs.ReportMissing as exc:
+        return inputs.refused(exc)
+
+
+def _run(argv: list[str] | None) -> int:
     _tolerate_unprintable_names()
     args = build_parser().parse_args(argv)
     cfg = RunConfig.load(args.config)
@@ -1913,8 +1921,8 @@ def _report_crosswalk(cfg: RunConfig) -> int:
     return 0
 
 
-def _wikidata_keys(store: BoundaryStore, cfg: RunConfig
-                   ) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
+def _wikidata_keys(store: BoundaryStore, cfg: RunConfig, asked: set[str] | None = None
+                   ) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str], set[str]]:
     """``our code -> the code Wikidata knows it by``, for each level, and a fallback item per region.
 
     Three sources of key, and none of them is a name:
@@ -1930,6 +1938,11 @@ def _wikidata_keys(store: BoundaryStore, cfg: RunConfig
     the connections report's counterpart, or the Overture region itself where the country is
     Overture's. A region with no code key joins on it; a keyed one keeps it as a fallback for when
     the code goes unanswered or answers several items (see :func:`_report_wikidata`).
+
+    The fifth value is every region asked for by all it could be, a region with no key among them: the ones a pull
+    may call unanswered. It is empty where the Overture counterparts cannot be read. A region only they reach then has
+    no key, and a pull is refused if the report holds such a region (one of ``asked``, where the pull is narrowed to
+    those), for it would leave the report as one Wikidata does not know.
     """
     from . import crosswalk as crosswalk_mod
     from .boundaries import NON_ISO_LEVEL0
@@ -2000,7 +2013,7 @@ def _wikidata_keys(store: BoundaryStore, cfg: RunConfig
         items_of = overture.region_items(store.overture_dir)
     except (FileNotFoundError, OSError, RuntimeError) as exc:
         print(f"no Overture counterpart items ({exc}); regions without a code stay unjoined", file=sys.stderr)
-        connections, items_of = None, {}
+        connections, items_of, unread = None, {}, exc
     candidates = dict(own_items)
     if connections is not None:
         joined, refused = connections_mod.overture_items(
@@ -2008,7 +2021,8 @@ def _wikidata_keys(store: BoundaryStore, cfg: RunConfig
         candidates.update(joined)
     # An item already answering for another region of ours is that region's, however the geometry
     # read: West Grand Bahama's Overture item is Freeport's.
-    held = {qid: r.code for r in wikidata_mod.load_report(cfg.reports_dir) for qid in r.item}
+    recorded = _recorded(cfg)
+    held = {qid: r.code for r in recorded for qid in r.item}
     for code, qid in sorted(candidates.items()):
         if code in OVERTURE_ITEM_REFUSED or code in items or held.get(qid, code) != code:
             continue
@@ -2020,7 +2034,27 @@ def _wikidata_keys(store: BoundaryStore, cfg: RunConfig
         items[code] = qid
         level1.pop(code, None)
         fallback.pop(code, None)
-    return level0, level1, items, fallback
+    if connections is None:
+        keyed = {*level0, *level1, *items, *fallback}
+        lost = sorted(code for code in {r.code for r in recorded} - keyed if asked is None or code in asked)
+        if lost:
+            raise wikidata_mod.ReportMissing(
+                f"{Path(cfg.reports_dir) / connections_mod.REPORT} or the Overture mirror could not be read ({unread}), "
+                f"and without them {len(lost)} region(s) the Wikidata report holds cannot be asked for: "
+                f"{' '.join(lost[:12])}{' ...' if len(lost) > 12 else ''}; write the connections with "
+                "`uv run python -m src.crosswalk --combine`")
+        return level0, level1, items, fallback, set()
+    return level0, level1, items, fallback, set(store.level0_codes()) | {code for code, _, _ in regions}
+
+
+def _recorded(cfg: RunConfig) -> list:
+    """The Wikidata report's records, none where it is missing or cut off half way: a full pull is what replaces it."""
+    from . import wikidata as wikidata_mod
+
+    try:
+        return wikidata_mod.load_report(cfg.reports_dir)
+    except ValueError:
+        return []
 
 
 def _report_wikidata(cfg: RunConfig, only: list[str] | None = None) -> int:
@@ -2029,18 +2063,15 @@ def _report_wikidata(cfg: RunConfig, only: list[str] | None = None) -> int:
     ``only`` narrows the pull to some regions and merges them into the existing report: a
     country's alpha-3 means that country and every subdivision of it, any other code means
     that region. A region asked for and not answered leaves the report, as a full pull would
-    leave it out - which is what makes a narrowed pull a refresh rather than an append.
+    leave it out - which is what makes a narrowed pull a refresh rather than an append - and is
+    named in it as unanswered, so that no tool takes it for one the report was made before. With
+    no report to merge into, a narrowed pull is refused: it would write one that every tool after
+    it read as the whole world's.
     """
     from . import wikidata as wikidata_mod
 
+    before = wikidata_mod.require_report(cfg.reports_dir) if only else _recorded(cfg)
     store = BoundaryStore.from_config(cfg)
-    try:
-        level0, level1, items, fallback = _wikidata_keys(store, cfg)
-    except FileNotFoundError:
-        print("no crosswalk report yet - run `geo-deck --crosswalk` first, so the GADM-keyed "
-              "regions have a code Wikidata knows", file=sys.stderr)
-        return 2
-
     selected: set[str] = set()
     if only:
         for code in only:
@@ -2050,6 +2081,13 @@ def _report_wikidata(cfg: RunConfig, only: list[str] | None = None) -> int:
                     selected.update(c.value for c in store.adm1_codes(code, store.subdivision_source(code)))
                 except (LookupError, RuntimeError, FileNotFoundError):
                     pass
+    try:
+        level0, level1, items, fallback, live = _wikidata_keys(store, cfg, selected if only else None)
+    except FileNotFoundError:
+        print("no crosswalk report yet - run `geo-deck --crosswalk` first, so the GADM-keyed "
+              "regions have a code Wikidata knows", file=sys.stderr)
+        return 2
+    if only:
         level0, level1, items, fallback = ({k: v for k, v in keys.items() if k in selected}
                                            for keys in (level0, level1, items, fallback))
 
@@ -2072,8 +2110,10 @@ def _report_wikidata(cfg: RunConfig, only: list[str] | None = None) -> int:
         # An item that no longer answers leaves the code's own record as it was.
         records = [again.get(r.code, r) for r in records] + [r for c, r in again.items() if c not in by_code]
     fresh = len(records)
+    unanswered = (live & selected if only else live) - {r.code for r in records}
     if only:
-        records =[r for r in wikidata_mod.load_report(cfg.reports_dir) if r.code not in selected] + records
+        unanswered |= wikidata_mod.load_unanswered(cfg.reports_dir) - selected
+        records = [r for r in before if r.code not in selected] + records
         records.sort(key=lambda r: r.code)
         print(f"merged {fresh} fresh record(s) for {len(selected)} asked into the existing report")
 
@@ -2084,8 +2124,11 @@ def _report_wikidata(cfg: RunConfig, only: list[str] | None = None) -> int:
                        "language", "official", "flag", "arms"):
         print(f"  {report['with_' + field_name]:5d}  with {field_name}")
 
-    path = wikidata_mod.write_report(records, cfg.reports_dir)
-    print(f"\nwrote {path}")
+    gone = sorted({r.code for r in before} - {r.code for r in records})
+    if gone:
+        print(f"\n{len(gone)} region(s) the report held leave it: {' '.join(gone)}")
+    path = wikidata_mod.write_report(records, cfg.reports_dir, unanswered)
+    print(f"\nwrote {path}; it names {len(unanswered)} region(s) as unanswered")
     return 0
 
 
@@ -4114,7 +4157,7 @@ def _fill_native(cfg: RunConfig, apply: bool) -> int:
     fillable = [r for r in rows_checked if r["verdict"] == "fillable"]
     card = {r["code"]: r["ours"] for r in rows_checked
             if "." not in r["code"] and "-" not in r["code"]}
-    records = {r.code: r for r in wikidata_mod.load_report(cfg.reports_dir)}
+    records = {r.code: r for r in wikidata_mod.require_report(cfg.reports_dir)}
 
     def prop(code):
         return (wikidata_mod.ISO_ALPHA3 if "." not in code and "-" not in code
@@ -4235,7 +4278,7 @@ def _check_attribution(cfg: RunConfig, apply: bool) -> int:
 
     assets_dir = Path(cfg.assets_dir)
     table = assets_mod.load_attribution(assets_dir)
-    records = {r.code: r for r in wikidata_mod.load_report(cfg.reports_dir)}
+    records = {r.code: r for r in wikidata_mod.require_report(cfg.reports_dir)}
     candidates = reattribute.region_candidates(table, records,
                                                infobox_mod.load_report(Path(cfg.reports_dir)))
     everything = {n for names in candidates.values() for n in names}
@@ -4287,7 +4330,9 @@ def _report_outdated(cfg: RunConfig) -> int:
 
     assets_dir = Path(cfg.assets_dir)
     table = assets_mod.load_attribution(assets_dir)
-    records = {r.code: r for r in wikidata_mod.load_report(cfg.reports_dir)}
+    records = {r.code: r for r in wikidata_mod.require_report(cfg.reports_dir)}
+    # The report this run rewrites decides which questions `--questions` keeps open: never one from half its inputs.
+    inputs.require_file(Path(cfg.reports_dir) / infobox_mod.REPORT_FILE, "geo-deck --config config.toml --infobox")
     rows = infobox_mod.load_report(Path(cfg.reports_dir))
     report = Path(cfg.reports_dir) / "attribution.json"
     decisions = ({d["file"]: d["chosen"] for d in _json.loads(report.read_text(encoding="utf-8"))
@@ -4736,7 +4781,7 @@ def _own_files(cfg: RunConfig, codes=()) -> dict[str, dict[str, set[str]]]:
 
     wanted = set(codes) if codes else None
     out: dict[str, dict[str, set[str]]] = {}
-    for record in wikidata_mod.load_report(Path(cfg.reports_dir)):
+    for record in wikidata_mod.require_report(cfg.reports_dir):
         if wanted is not None and record.code not in wanted:
             continue
         for role, names in (("flag", record.flag), ("arms", record.arms)):
@@ -4900,7 +4945,7 @@ def _national_evidence(cfg: RunConfig, countries, pages, layers, tables):
     from . import infobox as infobox_mod
     from . import wikidata as wikidata_mod
 
-    records = {r.code: r for r in wikidata_mod.load_report(cfg.reports_dir)
+    records = {r.code: r for r in wikidata_mod.require_report(cfg.reports_dir)
                if r.code in countries}
     infoboxes = {code: infobox_mod.infobox_files(
         infobox_mod.lead_infobox(_stored_wikitext(pages[code])), infobox_mod.OFFER_PARAMS)
@@ -5148,7 +5193,7 @@ def _commons_categories(cfg: RunConfig, words: list[str], item_statements: bool 
     codes = sorted({code for code, _ in pairs})
     print(f"{len(pairs)} (region, role) pair(s) to walk over {len(codes)} regions")
 
-    records = {r.code: r for r in wikidata_mod.load_report(Path(cfg.reports_dir))}
+    records = {r.code: r for r in wikidata_mod.require_report(cfg.reports_dir)}
     # Where the deck now keys a region on its ISO code and the report still on the GADM code it
     # was pulled under (Iraq's `IQ-BA` is the report's `IRQ.2_1`, joined on `IQ-BA`), the join is
     # the report's own `external` - a code, and only where exactly one record carries it.
@@ -5351,7 +5396,7 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
 
     A file a person staged is never removed or staged over (`commons.staged_by_hand`). A code
     with no Wikidata record and no statement read loses nothing: it is named, and the run
-    exits 1, because nothing could be decided for it.
+    exits 1, because nothing could be decided for it. A missing report is refused.
     """
     from . import commons as commons_mod
     from . import wikidata as wikidata_mod
@@ -5360,10 +5405,7 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
         print("name the countries to fetch for, e.g. `--fetch-commons EST LTU`",
               file=sys.stderr)
         return 2
-    records = {r.code: r for r in wikidata_mod.load_report(cfg.reports_dir)}
-    if not records:
-        print("no wikidata report - run `geo-deck --wikidata` first", file=sys.stderr)
-        return 2
+    records = {r.code: r for r in wikidata_mod.require_report(cfg.reports_dir)}
 
     store = BoundaryStore.from_config(cfg)
     codes = _fetch_commons_codes(store, countries, cards)
@@ -5454,6 +5496,10 @@ def _fetch_commons(cfg: RunConfig, countries: list[str], directory: Path, *,
     if not_read:
         print(f"{len(not_read)} region(s) not read - no Wikidata record or statement, so nothing of "
               f"theirs is removed: {' '.join(not_read)}", file=sys.stderr)
+        unrecorded = [c for c in not_read if c not in records]
+        if unrecorded:
+            print(f"  {Path(cfg.reports_dir) / wikidata_mod.REPORT_FILE} has no record for {len(unrecorded)} of them; "
+                  f"refresh it with `{wikidata_mod.REPORT_COMMAND} CODE ...`", file=sys.stderr)
     if dry_run:
         for candidate in sorted(found, key=lambda c: (c.code, c.role, c.filename)):
             meta = licences.get(candidate.filename, {})

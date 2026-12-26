@@ -38,6 +38,7 @@ name                    folder in the media root
 ``data/reconstructed/`` ``reconstructed/``
 ``data/fotw_images/``   ``fotw_images/``
 ``data/government_inbox/`` ``government_inbox/``
+``data/currency_signs/`` ``currency_signs/``
 ======================  ==========================
 
 The media root is ``WIF_MEDIA``, else ``media`` under ``[paths]`` in ``local.toml``, else ``../media`` beside this
@@ -68,6 +69,7 @@ MEDIA_FOLDERS = {
     (PREFIX, "reconstructed"): "reconstructed",
     (PREFIX, "fotw_images"): "fotw_images",
     (PREFIX, "government_inbox"): "government_inbox",
+    (PREFIX, "currency_signs"): "currency_signs",
 }
 REPO = Path(__file__).resolve().parent.parent
 LOCAL_CONFIG = REPO / "local.toml"

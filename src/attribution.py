@@ -51,10 +51,24 @@ SEPARATOR = ";;"
 #: An entry naming the whole row rather than one field.
 ROW = "*"
 
-#: Bare URLs, which is what a later check needs back out of the prose. A bracket pair inside the
-#: URL is kept whole (`.../Crooked_Island_(Bahamas)`), so its closing bracket is not lost; a closing
-#: bracket with no opening one in the URL is the prose's, as is a final full stop.
-URL = re.compile(r"https?://(?:[^\s,;()]|\([^\s,;()]*\)?)+(?<!\.)")
+#: A character a URL may end with: not whitespace, not one no URL holds raw (``"``, ``<``, ``>``, a
+#: backtick), and not the punctuation prose puts after a URL.
+_LAST = r"[^\s\"<>`.,;:!?'()]"
+#: A bracket pair inside the URL, kept whole with any comma in it: `.../Sal_(island)`,
+#: `...?pdffile=CDL-AD(2014)002-e`, `.../File:Flag_of_Honduras_(1949-2022,_2026-present).svg`.
+_PAIR = r"\([^\s\"<>`()]*\)"
+#: An opening bracket the URL never closes, kept where the URL goes on after it: `.../a_(b`.
+_OPEN = rf"\((?={_LAST})"
+#: Punctuation inside the URL, kept only where more of the URL follows it: the comma of
+#: `.../Aberdeen,_Hong_Kong`, the colon of `File:`, the semicolon of `...decreto:2026-08-04;183`, a
+#: closing bracket with no opening one (`.../flags/cr).html`). Never the `;;` between entries.
+_INNER = rf"(?:(?!{re.escape(SEPARATOR)})[.,;:!?')])+(?={_LAST}|{_PAIR}|{_OPEN})"
+
+#: Bare URLs, which is what a later check needs back out of the prose. A URL ends at whitespace, at
+#: ``;;``, and before what the prose put after it: a full stop, comma, semicolon, colon or quote that
+#: ends a sentence or a clause, and a closing bracket that closes the prose's own bracket
+#: (`(see https://en.wikipedia.org/wiki/Aberdeen,_Hong_Kong).` gives `.../Aberdeen,_Hong_Kong`).
+URL = re.compile(rf"https?://(?:{_PAIR}|{_LAST}|{_OPEN}|{_INNER})+")
 
 _ENTRY = re.compile(r"^\s*([A-Za-z0-9_*]+(?:\s*,\s*[A-Za-z0-9_*]+)*)\s*:\s*(.*)$", re.S)
 

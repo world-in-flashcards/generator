@@ -140,6 +140,17 @@ def lead(text: str, limit: int = 900) -> str:
     return ""
 
 
+def cite(rec: dict, root: Path = MIRROR) -> str:
+    """The cite of the revision a catalogue row's ``file`` holds. The row's own ``revid`` is the one its index's fetch
+    stored: a later fetch of the page under another index moves the file and not this row, and a reader is given the
+    file's text. The row's is taken where the file cannot be read or names none."""
+    try:
+        revid = json.loads((Path(root) / rec["file"]).read_text(encoding="utf-8")).get("revid")
+    except (OSError, ValueError):
+        revid = None
+    return f"wiki:{rec['wiki']}:{rec['pageid']}@{revid or rec['revid']}"
+
+
 def _cleaned(rec: dict, root: Path) -> str | None:
     """A stored page's text, cleaned but with its paragraphs intact; None if unreadable.
 
@@ -224,7 +235,7 @@ def read_article(pageid: str = "", title: str = "", wiki: str = "en", find: str 
     else:
         body = text[:chars]
     return {"title": rec["title"], "wiki": rec["wiki"], "pageid": rec["pageid"],
-            "cite": f"wiki:{rec['wiki']}:{rec['pageid']}@{rec['revid']}",
+            "cite": cite(rec, root),
             "chars_total": len(text), "text": " ".join(body.split())}
 
 

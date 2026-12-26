@@ -51,6 +51,50 @@ def test_a_url_is_pulled_back_out_without_its_trailing_punctuation():
     assert attribution.sources("nothing here") == []
 
 
+def test_a_url_is_read_whole_through_its_commas_semicolons_and_brackets():
+    # A page title may hold a comma, `Aberdeen,_Hong_Kong`; cut at it, the link names another page.
+    assert attribution.sources("(see https://en.wikipedia.org/wiki/Aberdeen,_Hong_Kong).") == [
+        "https://en.wikipedia.org/wiki/Aberdeen,_Hong_Kong"]
+    assert attribution.sources("https://en.wikipedia.org/wiki/Hamilton,_Bermuda: the capital") == [
+        "https://en.wikipedia.org/wiki/Hamilton,_Bermuda"]
+    assert attribution.sources("cited (https://en.wikipedia.org/wiki/Dog_Island,_Anguilla), then") == [
+        "https://en.wikipedia.org/wiki/Dog_Island,_Anguilla"]
+    assert attribution.sources("https://commons.wikimedia.org/wiki/File:Savoie_(73),_logo.svg;") == [
+        "https://commons.wikimedia.org/wiki/File:Savoie_(73),_logo.svg"]
+    assert attribution.sources("https://heraldry-wiki.com/wiki/Hamilton_(city,_Bermuda):") == [
+        "https://heraldry-wiki.com/wiki/Hamilton_(city,_Bermuda)"]
+    assert attribution.sources("https://x.example/uri?urn:decreto:2026-08-04;183, and") == [
+        "https://x.example/uri?urn:decreto:2026-08-04;183"]
+    assert attribution.sources("https://x.example/umwm,a,748469,uchwala.html,") == [
+        "https://x.example/umwm,a,748469,uchwala.html"]
+    # A closing bracket with no opening one is the URL's where the URL goes on after it.
+    assert attribution.sources("https://www.fotw.info/flags/cr).html: the flag") == [
+        "https://www.fotw.info/flags/cr).html"]
+    # An apostrophe inside a title stays; a quote, backtick or colon after the URL does not.
+    assert attribution.sources("(https://en.wikipedia.org/wiki/Talo'fo'fo,_Guam) `On") == [
+        "https://en.wikipedia.org/wiki/Talo'fo'fo,_Guam"]
+    assert attribution.sources("'From http://a.example/index.html:' and \"http://b.example/c.html\"") == [
+        "http://a.example/index.html", "http://b.example/c.html"]
+    assert attribution.sources("|url=https://www.logainm.ie/en/1165378/`; then") == [
+        "https://www.logainm.ie/en/1165378/"]
+
+
+def test_a_url_ends_at_the_entry_separator():
+    assert attribution.sources("https://example.org/a;;b") == ["https://example.org/a"]
+    assert attribution.sources("https://example.org/a.;;b") == ["https://example.org/a"]
+    got = attribution.parse("placeEng: https://en.wikipedia.org/wiki/Sal,_Cape_Verde;; capitalEng: x")
+    assert attribution.sources(got["placeEng"]) == ["https://en.wikipedia.org/wiki/Sal,_Cape_Verde"]
+
+
+def test_a_long_run_of_punctuation_does_not_stall_the_pattern():
+    import time
+
+    start = time.perf_counter()
+    assert attribution.sources("https://example.org/" + ",." * 20000 + " x") == ["https://example.org/"]
+    assert attribution.sources("https://example.org/" + "(" * 2000 + " x") == ["https://example.org/"]
+    assert time.perf_counter() - start < 2
+
+
 def test_the_row_marker_attributes_everything_with_nothing_of_its_own():
     data = notedata.NoteData(
         rows={"XXX": {"placeEng": "A", "capitalEng": "B"}},

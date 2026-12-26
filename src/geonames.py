@@ -77,7 +77,7 @@ import sys
 import unicodedata
 import zipfile
 from pathlib import Path
-from . import datasets
+from . import datasets, inputs
 
 DEST = datasets.path("geonames")
 INBOX = datasets.path("geonames_inbox")
@@ -246,6 +246,21 @@ def capital_links(store_items, regions: dict[str, tuple[str, ...]]) -> dict[str,
 def store_codes(store_items) -> set[str]:
     """The codes the pronunciation store was pulled for (any role)."""
     return {link["code"] for record in store_items for link in record.get("codes", ()) if link.get("code")}
+
+
+def region_codes(store_items) -> set[str]:
+    """The codes the pronunciation store holds a region item for."""
+    return {link["code"] for record in store_items for link in record.get("codes", ())
+            if link.get("role") == REGION and link.get("code")}
+
+
+def extract_codes(dest: Path = DEST) -> set[str]:
+    """The codes the extract on disk gives a region item; none where it was never built."""
+    path = Path(dest) / CODES_FILE
+    if not path.exists():
+        return set()
+    with path.open(encoding="utf-8", newline="") as handle:
+        return {row["code"] for row in csv.DictReader(handle, delimiter="\t") if row.get("region_items")}
 
 
 def our_items(regions: dict[str, tuple[str, ...]], capitals: dict[str, list[dict]]) -> dict[str, list[dict]]:
@@ -558,17 +573,24 @@ def note_cells(notes: Path = NOTES_FILE) -> dict[str, dict[str, str]]:
 def build(dest: Path = DEST, notes: Path = NOTES_FILE, wikidata_report: Path = WIKIDATA_REPORT,
           store: Path = PRONUNCIATION_ITEMS, inbox: Path = INBOX, sitelinks: Path = SITELINKS,
           followups: Path = FOLLOWUPS, log=print) -> dict:
-    """Join, stream the three passes, and write joined.jsonl, codes.tsv and joined_meta.json."""
-    from . import safewrite
+    """Join, stream the three passes, and write joined.jsonl, codes.tsv and joined_meta.json.
+
+    The extract is rewritten whole, so a missing input is refused (`inputs.ReportMissing`), and a report without a
+    card that the extract or the pronunciation store has a region item for."""
+    from . import safewrite, wikidata
 
     dest = Path(dest)
     names_path = dest / NAMES_FILE
     if not names_path.exists():
         raise SystemExit(f"{names_path} is missing: unzip the hand download from {inbox} first")
     cards = card_codes(notes)
-    records = json.loads(Path(wikidata_report).read_text(encoding="utf-8"))["records"]
-    regions = region_items(records, cards)
+    for path, command in ((store, "python -m src.pronunciation --pull"), (sitelinks, "python -m src.wikipedia --pull"),
+                          (followups, "python -m src.wikipedia --followups")):
+        inputs.require_file(path, command)
     store_items = read_store(store)
+    stored = region_codes(store_items) | extract_codes(dest)
+    records = wikidata.require_records(wikidata_report, [code for code in cards if code in stored])
+    regions = region_items(records, cards)
     capitals = capital_links(store_items, regions)
     items = our_items(regions, capitals)
     log(f"{len(cards)} cards, {len(regions)} with a region item; {len(items)} items to join")
@@ -953,6 +975,8 @@ def _print(text: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import wikidata
+
     ap = argparse.ArgumentParser(prog="python -m src.geonames", description=__doc__.split("\n\n")[0])
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--build", action="store_true", help="join our items and write the extract (offline)")
@@ -961,9 +985,13 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--compare", action="store_true",
                       help="names against regions.tsv, points against capitals.json; writes data/geonames/compare.json")
     ap.add_argument("--dest", type=datasets.resolve, default=DEST)
+    wikidata.add_report_options(ap)
     args = ap.parse_args(argv)
     if args.build:
-        meta = build(args.dest)
+        try:
+            meta = build(args.dest, wikidata_report=wikidata.report_dir(ap, args) / wikidata.REPORT_FILE)
+        except inputs.ReportMissing as exc:
+            return inputs.refused(exc)
         _print(json.dumps(meta["counts"], indent=1))
         return 0
     if args.show:

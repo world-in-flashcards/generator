@@ -54,8 +54,14 @@ for byte, as ``<wiki>/<pageid>@<revid>.json``; ``<wiki>/<pageid>.json`` is alway
 revision stored and no index names a kept file. Every replaced revision is kept, cited or not:
 a reading cites what it read before any table holds the cite, so the tables cannot say what is
 safe to drop. :func:`stored_revision` reads the revision a cite names, from either file.
-``--cited`` compares every cite in the tables with the store, offline, and ``--fetch-revisions``
-fetches the cited revisions the store lacks by their revision ids.
+``--cited`` compares every cite in the tables, and in the attribution tables of the pictures
+(:func:`cite_files`), with the store, offline, and ``--fetch-revisions`` fetches the cited revisions
+the store lacks by their revision ids.
+
+**A page a table names by its address alone** (``https://en.wikipedia.org/wiki/<title>`` in a
+``#why``) has no revision for those two to look up. ``--linked`` lists the ones the store does not
+hold under that title, and with ``--apply`` stores them as a reader's pages are stored
+(:func:`src.snapshot.store_wikipedia`): at their current revision, not the one that was read.
 
 **Followup pages** are fetched one kind at a time. ``--fetch-followups capital`` takes the
 ``followups.tsv`` rows of that kind whose ``exists`` is ``yes`` and stores each page exactly as a
@@ -72,6 +78,7 @@ checkpointed every :data:`FOLLOWUP_CHUNK` titles, so an interrupted fetch resume
     uv run python -m src.wikipedia --status    # counts and disk size of what is stored
     uv run python -m src.wikipedia --cited     # every cite in the tables against the store; offline
     uv run python -m src.wikipedia --fetch-revisions [CITE ...] [--limit N]   # the cited revisions not stored
+    uv run python -m src.wikipedia --linked [URL ...] [--limit N] [--apply]   # pages linked by address, not stored
 
 **Country-level pages**: ``--fetch-followups`` with one of
 :data:`COUNTRY_KINDS` - ``iso3166-2``, ``languages``, ``flag-gallery``, ``reference`` - first
@@ -96,7 +103,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
-from . import datasets
+from . import datasets, inputs
 
 DEST = datasets.path("wikipedia")
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
@@ -658,7 +665,8 @@ def page_info(http, wiki: str, titles) -> dict[str, dict]:
 
 
 def page_contents(http, wiki: str, pageids) -> dict[int, dict]:
-    """``pageid -> {title, revid, timestamp, wikitext}``: the current revision's wikitext.
+    """``pageid -> {title, revid, timestamp, wikitext}``: the current revision's wikitext. A page whose text the
+    answer leaves out is absent, never an empty page: it could replace the text held of that very revision.
 
     Batched by 50 page ids; a batch too large for one response comes back in parts, joined by
     following ``continue``."""
@@ -677,9 +685,11 @@ def page_contents(http, wiki: str, pageids) -> dict[int, dict]:
                     continue
                 rev = revisions[0]
                 slot = (rev.get("slots") or {}).get("main") or {}
+                if "content" not in slot:
+                    continue
                 out[int(page["pageid"])] = {"title": page["title"], "revid": int(rev["revid"]),
                                             "timestamp": rev.get("timestamp", ""),
-                                            "wikitext": slot.get("content", "")}
+                                            "wikitext": slot["content"]}
             time.sleep(PAUSE_SECONDS)
             if "continue" not in payload:
                 break
@@ -849,8 +859,9 @@ def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
     native editions are those of the first-level card it lies in, else its country's.
 
     The run writes from the Wikidata report in ``reports_dir`` and refuses, writing nothing, when the report is
-    missing or empty, or when ``only`` reaches a region the report holds no record for (one the store's gaps already
-    give as unanswered excepted): the rows of a region left out of the report would leave the store with it.
+    missing or empty, or when ``only`` reaches a region the report holds no record for (one the report or the store's
+    gaps already give as unanswered excepted): the rows of a region left out of the report would leave the store with
+    it. A run on every region is refused for those the store holds pages of.
 
     ``unanswered`` names regions the report was just refreshed for and Wikidata did not answer (a new card whose unit
     has no item, as Niue's Alofi North and Alofi South): a narrowed pull cannot otherwise tell them from a stale
@@ -881,12 +892,10 @@ def pull(dest: Path = DEST, refresh: bool = False, only: set[str] | None = None,
             raise ValueError(f"named as unanswered, but the report holds a record for: {' '.join(answered)}")
         unanswered = set(unanswered) | {g["code"] for g in read_tsv(dest / gaps_file)
                                         if g["reason"] == NO_RECORD_REASON}
-        unrecorded = [c for c in codes if c not in records and c not in unanswered]
-        if unrecorded:
-            raise wikidata.ReportMissing(
-                f"{Path(reports_dir) / wikidata.REPORT_FILE} has no record for {len(unrecorded)} of the regions asked "
-                f"for: {' '.join(unrecorded)}; refresh it with `geo-deck --config config.toml --wikidata "
-                f"{' '.join(sorted(only))}`, or name the folder that holds a current one")
+        wikidata.require_codes(reports_dir, records, [c for c in codes if c not in unanswered])
+    elif planned is None:
+        stored = {row.code for row in read_index(dest / index_file)}
+        wikidata.require_codes(reports_dir, records, [c for c in codes if c in stored and c not in unanswered])
     _say(f"  {len(codes)} regions")
     dest.mkdir(parents=True, exist_ok=True)
     today = dt.date.today().isoformat()
@@ -1285,13 +1294,14 @@ def _write_record(path: Path, record: dict) -> None:
 def keep_replaced(dest: Path, wiki: str, pid: int, revid) -> Path | None:
     """Before a page's file is replaced by revision ``revid``: keep the stored revision, if it is another one,
     as ``<wiki>/<pageid>@<its revid>.json``, byte for byte. Returns the kept file, or ``None`` when nothing is
-    stored, the stored revision is ``revid`` itself, or that revision is already kept."""
+    stored, the stored revision is ``revid`` itself, or that revision is already kept; a kept file that cannot be
+    read keeps nothing and is written again."""
     path = Path(dest) / page_file(wiki, pid)
     held = _stored_revid(path)
     if held is None or held == int(revid):
         return None
     kept = Path(dest) / revision_file(wiki, pid, held)
-    if kept.exists():
+    if _stored_revid(kept) == held:
         return None
     partial = kept.with_suffix(".json.part")
     partial.write_bytes(path.read_bytes())
@@ -2051,19 +2061,28 @@ def stored_revision(dest: Path, wiki: str, pageid, revid) -> dict | None:
     return None
 
 
-def cited_revisions(tables: Path | None = None) -> dict[tuple[str, str, str], collections.Counter]:
-    """``(wiki, pageid, revid) -> {table: cites}`` over every file of the tables."""
+def cite_files(tables: Path | None = None) -> list[tuple[str, Path]]:
+    """``(name, path)`` of every file whose cites the store must hold: every file of the tables and, unless a folder
+    of tables is named, the attribution table of each picture folder (``sources.tsv``), whose rows cite the revision
+    whose infobox named the file. A machine without the pictures has only the tables."""
     root = Path(tables) if tables is not None else datasets.tables()
+    out = [(path.relative_to(root).as_posix(), path) for path in sorted(root.rglob("*"))
+           if path.is_file() and ".git" not in path.relative_to(root).parts]
+    if tables is None:
+        out += [(datasets.label(path), path) for path in sorted(datasets.media_root().glob("*/sources.tsv"))]
+    return out
+
+
+def cited_revisions(tables: Path | None = None) -> dict[tuple[str, str, str], collections.Counter]:
+    """``(wiki, pageid, revid) -> {table: cites}`` over :func:`cite_files`."""
     out: dict[tuple[str, str, str], collections.Counter] = collections.defaultdict(collections.Counter)
-    for path in sorted(root.rglob("*")):
-        if not path.is_file() or ".git" in path.relative_to(root).parts:
-            continue
+    for name, path in cite_files(tables):
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         for match in CITE.finditer(text):
-            out[match.groups()][path.relative_to(root).as_posix()] += 1
+            out[match.groups()][name] += 1
     return dict(out)
 
 
@@ -2199,6 +2218,62 @@ def fetch_revisions(dest: Path = DEST, cites=None, tables: Path | None = None, l
     return {"stored": stored, "refused": refused, "waiting": waiting}
 
 
+# --- pages linked by address alone ---------------------------------------------------------
+
+
+WHY_COLUMN = "#why"
+
+
+def linked_pages(dest: Path = DEST, tables: Path | None = None) -> list[dict]:
+    """The Wikipedia and Wiktionary pages a ``#why`` of the tables names by address, no revision given, that the
+    store's indexes hold under neither that title nor a redirect of it: ``wiki, title, url`` (as first written),
+    ``links`` (how many), ``scope`` (the codes of the rows, of a table that has them) and ``tables``. Read as a card's
+    links are (`src.citations`), so what is listed is what a card would link at its live page."""
+    from . import attribution, citations, mirror
+
+    root = Path(tables) if tables is not None else datasets.tables()
+    held = citations.stored_revisions(Path(dest), mirror.catalogue(Path(dest))[0])
+    found: dict[tuple[str, str], dict] = {}
+    for path in sorted(root.glob("*.tsv")):
+        with io.open(path, encoding="utf-8-sig", newline="") as handle:
+            for row in csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE):
+                for url in attribution.URL.findall(row.get(WHY_COLUMN) or ""):
+                    page = citations.wiki_page(url)
+                    if page is None or page in held:
+                        continue
+                    entry = found.setdefault(page, {"url": url.split("#")[0], "links": 0, "scope": [], "tables": []})
+                    entry["links"] += 1
+                    for key, value in (("scope", row.get("code") or ""), ("tables", path.name)):
+                        if value and value not in entry[key]:
+                            entry[key].append(value)
+    return [{"wiki": wiki, "title": title, "url": e["url"], "links": e["links"], "scope": " ".join(e["scope"]),
+             "tables": " ".join(e["tables"])} for (wiki, title), e in sorted(found.items())]
+
+
+def store_linked(rows: list[dict], dest: Path = DEST, http=None) -> dict:
+    """Store the pages of :func:`linked_pages`, one at a time, each at its current revision, as a reader's page
+    (:func:`src.snapshot.store_wikipedia`). A page the store holds under another title is not fetched: its index gains
+    the title asked for. A Wiktionary entry is refused, since :mod:`src.wiktionary` stores one with its rendered text.
+    Returns ``{"stored": [cite, ...], "held": [cite, ...], "refused": [(url, reason), ...]}``."""
+    from . import snapshot
+
+    out: dict = {"stored": [], "held": [], "refused": []}
+    for number, row in enumerate(rows, start=1):
+        if row["wiki"].endswith(WIKTIONARY):
+            out["refused"].append((row["url"], "a Wiktionary entry: src.wiktionary stores those"))
+            continue
+        http = http or _session()
+        try:
+            got = snapshot.store_wikipedia(row["wiki"], row["title"], None, row["scope"],
+                                           f"named by its address in {row['tables']}", root=Path(dest), http=http)
+        except Exception as exc:        # one page failing leaves the others; a rerun asks again
+            out["refused"].append((row["url"], str(exc)[:160]))
+            continue
+        out["stored" if got["stored"] else "held"].append(got["cite"])
+        _say(f"  [{number}/{len(rows)}] {got['cite']}  {'stored' if got['stored'] else 'already held'}  {got['title']}")
+    return out
+
+
 # --- status ------------------------------------------------------------------------------
 
 
@@ -2261,6 +2336,8 @@ def _gap_kind(reason: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from . import wikidata
+
     ap = argparse.ArgumentParser(prog="wikipedia", description=__doc__.split("\n")[0])
     ap.add_argument("--dest", type=datasets.resolve, default=DEST)
     ap.add_argument("--pull", action="store_true", help="store the English and native pages of every live region")
@@ -2275,31 +2352,23 @@ def main(argv: list[str] | None = None) -> int:
                          "(" + ", ".join(COUNTRY_KINDS) + ") are discovered first, then stored")
     ap.add_argument("--status", action="store_true", help="counts and disk size of what is stored")
     ap.add_argument("--cited", action="store_true",
-                    help="every cite in the tables against what is stored - wiki revisions, web pages, evidence "
-                         "bundles, GeoNames rows; offline, fails nothing, and lists what is not stored in reports/"
+                    help="every cite in the tables against what is stored - wiki revisions (those of the pictures' "
+                         "attribution tables too), web pages, evidence bundles, GeoNames rows; offline, fails nothing, and lists what is not stored in reports/"
                          + CITED_REPORT + " and reports/cites_not_stored.tsv")
     ap.add_argument("--fetch-revisions", nargs="*", metavar="CITE",
                     help="fetch cited revisions the store lacks by revision id and keep them beside their pages: "
                          "the cites named, else every one the tables cite that the store does not hold")
-    ap.add_argument("--limit", type=int, help="with --fetch-revisions: fetch the first so many")
+    ap.add_argument("--linked", nargs="*", metavar="URL",
+                    help="the pages a #why names by address alone that the store does not hold: the addresses named, "
+                         "else every one. A dry run, offline, unless --apply")
+    ap.add_argument("--apply", action="store_true", help="with --linked: fetch and store them")
+    ap.add_argument("--limit", type=int, help="with --fetch-revisions or --linked: the first so many")
     ap.add_argument("--planned", nargs="?", const="", metavar="TABLE",
                     help="with --pull, --followups or --fetch-followups: work on the planned second-level units "
                          "(second_level_planned.tsv, or TABLE) instead of the cards, in the planned_* files; "
                          "--only then names countries, codes or items of the table")
-    ap.add_argument("--config", type=datasets.resolve, default=Path("config.toml"),
-                    help="the run config whose reports folder holds wikidata.json (default config.toml)")
-    ap.add_argument("--reports", type=datasets.resolve,
-                    help="the folder that holds wikidata.json, in place of the config's reports folder")
+    wikidata.add_report_options(ap)
     args = ap.parse_args(argv)
-
-    def reports_dir() -> Path:
-        if args.reports is not None:
-            return args.reports
-        from .config import RunConfig
-
-        if not Path(args.config).exists():
-            ap.error(f"no run config at {args.config}: name one with --config, or the report's folder with --reports")
-        return RunConfig.load(args.config).reports_dir
 
     units = None
     if args.planned is not None:
@@ -2309,6 +2378,32 @@ def main(argv: list[str] | None = None) -> int:
         _say(f"planned: {len(units)} units")
         if args.fetch_followups in COUNTRY_KINDS:
             ap.error(f"--planned has no country pages: {args.fetch_followups} is a country kind")
+    if args.apply and args.linked is None:
+        ap.error("--apply goes with --linked")
+    if args.linked is not None:
+        from . import citations
+
+        rows = linked_pages(args.dest)
+        if args.linked:
+            by_page = {(r["wiki"], r["title"]): r for r in rows}
+            named = {url: by_page.get(citations.wiki_page(url)) for url in args.linked}
+            unknown = [url for url, row in named.items() if row is None]
+            if unknown:
+                ap.error(f"no #why links it, or its page is stored: {' '.join(unknown)}")
+            rows = [r for r in rows if r in named.values()]
+        waiting = 0 if args.limit is None else max(len(rows) - args.limit, 0)
+        rows = rows if args.limit is None else rows[:args.limit]
+        if not args.apply:
+            for r in rows:
+                _say(f"  {r['url']}  ({r['links']} in {r['tables']}: {r['scope']})")
+            _say(f"linked pages not stored: {len(rows)}, {waiting} waiting beyond --limit; nothing fetched (--apply)")
+            return 0
+        result = store_linked(rows, args.dest)
+        for url, reason in result["refused"]:
+            _say(f"  not stored: {url}: {reason}")
+        _say(f"linked pages: {len(result['stored'])} stored, {len(result['held'])} already held under another title, "
+             f"{len(result['refused'])} refused, {waiting} waiting beyond --limit")
+        return 0
     if args.fetch_revisions is not None:
         result = fetch_revisions(args.dest, cites=args.fetch_revisions, limit=args.limit)
         for cite, reason in result["refused"]:
@@ -2348,22 +2443,18 @@ def main(argv: list[str] | None = None) -> int:
                             only=set(args.only) if args.only else None)
         if not (args.status or args.pull or args.followups):
             return 0
-    from . import wikidata
-
     if args.pull:
         try:
             pull(args.dest, refresh=args.refresh, only=set(args.only) if args.only else None,
-                 reports_dir=reports_dir(), followups=not args.no_followups, planned=units)
-        except wikidata.ReportMissing as exc:
-            print(f"refused, nothing written: {exc}", file=sys.stderr)
-            return 2
+                 reports_dir=wikidata.report_dir(ap, args), followups=not args.no_followups, planned=units)
+        except inputs.ReportMissing as exc:
+            return inputs.refused(exc)
     if args.followups and not args.pull:
         dest = args.dest
         try:
-            records = {r.code: r for r in wikidata.require_report(reports_dir())}
-        except wikidata.ReportMissing as exc:
-            print(f"refused, nothing written: {exc}", file=sys.stderr)
-            return 2
+            records = {r.code: r for r in wikidata.require_report(wikidata.report_dir(ap, args))}
+        except inputs.ReportMissing as exc:
+            return inputs.refused(exc)
         if units is not None:
             rows = planned_followups(_session(), dest, read_index(dest / planned_file(INDEX_FILE, units)), records,
                                      {u.key: u.country for u in units})
