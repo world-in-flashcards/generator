@@ -154,7 +154,10 @@ def plan_qualifiers(store, parsed, entered, cfg, label_country) -> dict[str, str
     if not types:
         return {}
 
+    from . import secondlevel
+
     units = []
+    region = region_labeller(store, entered)
     # A defunct unit is built but never packaged, so it must not qualify a card that is.
     gone = getattr(store, "defunct", None) or {}
     for code in parsed:
@@ -176,6 +179,7 @@ def plan_qualifiers(store, parsed, entered, cfg, label_country) -> dict[str, str
             dataset_category=record.category.lower(),
             capital=row.get("capitalEng", ""),
             is_country=code.is_country,
+            parent=region(code) if secondlevel.is_unit(code.value) else "",
         ))
 
     names = {unit.country: label_country(unit.country) for unit in units}
@@ -903,7 +907,12 @@ def _run(argv: list[str] | None) -> int:
         print(f"error: {len(jobs)} map(s) to render, and {NO_ZONES}", file=sys.stderr)
         return 2
     build_store([job.region for job in jobs])
-    fresh_stats = _render_all(jobs, workers=args.jobs)
+    render_error = None
+    try:
+        fresh_stats = _render_all(jobs, workers=args.jobs)
+    except RenderFailed as exc:
+        # The maps that were drawn are kept (recorded below), then the failure is raised.
+        fresh_stats, render_error = exc.finished, exc
     rendered = len(fresh_stats)
     # Each fresh map's canvases, for the capital's dot (src/capitaldot.py), kept under the map's own key
     # beside the cache and taken out of the stats, which the index and the manifest's `frame` record.
@@ -921,6 +930,20 @@ def _run(argv: list[str] | None) -> int:
         canvases = (fresh_stats.get(code.value) or {}).pop(CANVASES_KEY, None)
         if canvases is not None:
             canvas_stores[id(cache_of(code))].put(basenames[code.value], render_key_of(code), canvases)
+    # Every fresh map recorded in the render cache, and the cache written, before the shared and question maps: a step
+    # after this that refuses (a measured list out of date for a new frame) then costs that step and not the whole
+    # render, which the next run finds fresh. The same entries are recorded again below with the same values.
+    for code in parsed:
+        if code.value in fresh_stats:
+            cache_of(code).record(basenames[code.value], code, fresh_stats[code.value],
+                                  geometry=geometry_keys[code.value], data=data_keys[code.value])
+    if fresh_stats:
+        for store_ in canvas_stores.values():
+            store_.flush()
+        cache.flush()
+        defunct_cache.flush()
+    if render_error is not None:
+        raise render_error.error
 
     # An SVG deck shares a country's subdivision maps (`src/sharedmaps.py`, ruled 2026-11-11 by Jens Nordmark
     # (@nordmarj)): each frame's base drawn once, every member checked against its whole map. A defunct card is not
@@ -1399,12 +1422,25 @@ def _report_framing(store, cfg, parsed: list[RegionCode], cache: dict) -> None:
             print(f"  {case}: {' '.join(shown)}{more}")
 
 
+class RenderFailed(Exception):
+    """A render that failed on some job: ``finished`` holds every map that was drawn (code -> stats; for the question
+    maps, ``(stem, result)`` pairs in job order), so the caller can keep them before raising ``error``, the first
+    failure."""
+
+    def __init__(self, finished, error: BaseException) -> None:
+        super().__init__(str(error))
+        self.finished, self.error = finished, error
+
+
 def _render_all(jobs: list[RenderJob], workers: int | None) -> dict[str, dict]:
     """Render every job, in parallel unless there is nothing to gain.
 
     Results come back keyed by code and are read in input order afterwards, so a deck
     does not depend on which worker finished first. One job, or ``--jobs 1``, stays in
     this process: a pool would cost more in dataset loading than it saves.
+
+    **Raises `RenderFailed`** where a job fails, holding every map that was drawn: the other batches run to the end,
+    so one card's refusal costs its batch and not the whole render. An interrupt stops at once.
     """
     if not jobs:
         return {}
@@ -1415,7 +1451,10 @@ def _render_all(jobs: list[RenderJob], workers: int | None) -> dict[str, dict]:
 
     if workers == 1:
         for done, job in enumerate(jobs, start=1):
-            code, measured = render_one(job)
+            try:
+                code, measured = render_one(job)
+            except Exception as exc:
+                raise RenderFailed(stats, exc) from exc
             stats[code] = measured
             _report(done, total, code, measured)
         return stats
@@ -1426,12 +1465,20 @@ def _render_all(jobs: list[RenderJob], workers: int | None) -> dict[str, dict]:
     print(f"rendering {total} region(s) across {workers} processes, "
           f"in {len(batches)} batch(es)...")
     finished: dict[str, dict] = {}
+    failed: list[BaseException] = []
     reported = 0
     with ProcessPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(render_batch, [jobs[i] for i in batch]) for batch in batches]
         try:
             for future in as_completed(futures):
-                for code, measured in future.result():
+                try:
+                    done = future.result()
+                except Exception as exc:
+                    if not failed:
+                        print(f"error: a render batch failed, the others run on: {exc}", file=sys.stderr)
+                    failed.append(exc)
+                    continue
+                for code, measured in done:
                     finished[code] = measured
                 # Reported in input order: a job is reported once every job before it is.
                 while reported < total and jobs[reported].code in finished:
@@ -1439,10 +1486,12 @@ def _render_all(jobs: list[RenderJob], workers: int | None) -> dict[str, dict]:
                     reported += 1
                     _report(reported, total, code, finished[code])
         except BaseException:
-            # Do not sit out every batch not yet started behind a failure.
+            # An interrupt: do not sit out every batch not yet started.
             for future in futures:
                 future.cancel()
             raise
+    if failed:
+        raise RenderFailed({job.code: finished[job.code] for job in jobs if job.code in finished}, failed[0])
     # Built in input order, so nothing downstream depends on which process finished first.
     for job in jobs:
         stats[job.code] = finished[job.code]
@@ -1680,10 +1729,18 @@ def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render
     if stale:
         build_store([by_code[job.host] for job in stale])
         print(f"drawing {len(stale)} question map set(s) for the click cards...")
-        for stem, result in _render_questions(stale, args.jobs):
+        failure = None
+        try:
+            drawn = _render_questions(stale, args.jobs)
+        except RenderFailed as exc:
+            drawn, failure = exc.finished, exc
+        for stem, result in drawn:
             qmaps[stem] = {"key": keys[stem], **result}
+        # Every set drawn is recorded, a failure in another included, so a rerun draws only what failed.
         state_path.write_text(json.dumps({**state, "qmaps": dict(sorted(qmaps.items()))}, indent=1, sort_keys=True)
                               + "\n", encoding="utf-8")
+        if failure is not None:
+            raise failure.error
     out: dict[str, str] = {}
     tally: collections.Counter = collections.Counter()
     for job, whole in jobs:
@@ -1724,19 +1781,34 @@ def _render_questions(jobs: list, workers: int | None) -> list[tuple[str, dict]]
     from .questionmaps import render_question, render_questions
 
     workers = _worker_count(workers, len(jobs))
-    if workers == 1:
-        return [(job.stem, render_question(job)) for job in jobs]
     finished: dict[str, dict] = {}
+    failed: list[BaseException] = []
+    if workers == 1:
+        for job in jobs:
+            try:
+                finished[job.stem] = render_question(job)
+            except Exception as exc:
+                raise RenderFailed([(j.stem, finished[j.stem]) for j in jobs if j.stem in finished], exc) from exc
+        return [(job.stem, finished[job.stem]) for job in jobs]
     with ProcessPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(render_questions, [job]) for job in jobs]
         try:
             for future in as_completed(futures):
-                finished.update(future.result())
+                try:
+                    finished.update(future.result())
+                except Exception as exc:
+                    # The other sets run on and are recorded, so a rerun draws only the set that failed.
+                    if not failed:
+                        print(f"error: a question map set failed, the others run on: {exc}", file=sys.stderr)
+                    failed.append(exc)
         except BaseException:
             for future in futures:
                 future.cancel()
             raise
-    return [(job.stem, finished[job.stem]) for job in jobs]
+    done = [(job.stem, finished[job.stem]) for job in jobs if job.stem in finished]
+    if failed:
+        raise RenderFailed(done, failed[0])
+    return done
 
 
 def _render_frames(jobs: list, workers: int | None) -> list[tuple[str, dict]]:
@@ -2667,12 +2739,16 @@ def _report_capitals(cfg: RunConfig) -> int:
 
     second_items = {r.code: r.item for r in wikidata_mod.load_report(cfg.reports_dir)
                     if secondlevel_mod.is_unit(r.code)}
+    # An Overture-drawn card also reaches the county it is drawn from by the division id its row names, so a county
+    # that names no Wikidata item still gives its capital.
+    second_units = {u.code: u.unit for u in secondlevel_mod.units().values() if u.dataset == "ovt"}
     ovt_table, connections = None, None
     try:
         second_items.update({code: (item,) for code, item in secondlevel_mod.own_items(store).items()})
         ovt_table = overture_mod.read_capitals(
             store.overture_dir, assigned=boundaries_mod.OVERTURE_ASSIGNED_CODES,
-            items=[q for found_items in second_items.values() for q in found_items])
+            items=[q for found_items in second_items.values() for q in found_items],
+            units=sorted(set(second_units.values())))
     except Exception as exc:          # no mirror, or no duckdb: the column stays empty
         print(f"  overture: not read ({exc})")
     try:
@@ -2683,7 +2759,8 @@ def _report_capitals(cfg: RunConfig) -> int:
     for code in codes:
         how, entries = "", ()
         if ovt_table is not None and secondlevel_mod.is_unit(code):
-            how, entries = capitals_mod.overture_item_join(second_items.get(code.value), ovt_table)
+            how, entries = capitals_mod.overture_item_join(second_items.get(code.value), ovt_table,
+                                                           second_units.get(code.value, ""))
         elif ovt_table is not None:
             source = "" if code.level.value == 0 else store.subdivision_source(code.country)
             how, entries = capitals_mod.overture_join(

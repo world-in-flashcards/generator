@@ -99,15 +99,16 @@ def test_the_table_is_alpha3_once_each(tmp_path):
 
 def test_every_listed_country_has_a_claiming_unit_and_no_claimant_card_lists_one():
     listed = claimedground.load(TABLE)
-    assert len(listed) == 19
+    assert len(listed) == 20
     units = disputed.load_units(UNITS, disputed.load_areas(AREAS))
     for iso3, row in listed.items():
         cards = row["units"].split()
         assert cards and all(c in units and c not in CLAIMANT_UNITS for c in cards), iso3
         assert float(row["max_px2"]) >= claimedground.MIN_PX2, iso3
-    # Taiwan Province is a claimant card, drawn in no sibling layer: China is not listed for it; nor is Argentina,
-    # whose claim lies outside the unit (AR-V).
-    assert "CHN" not in listed and "ARG" not in listed
+    # Taiwan Province is a claimant card, drawn in no sibling layer: China is listed for Tibet and three of its
+    # prefecture-level units, never for it. Argentina is not listed: its claim lies outside the unit (AR-V).
+    assert listed["CHN"]["units"].split() == ["CN-5402", "CN-5405", "CN-5425", "CN-XZ"]
+    assert "ARG" not in listed
     assert {"IND", "MDA", "GEO", "SOM", "UKR", "ESH", "MAR", "PAK", "CYP"} <= set(listed)
 
 
@@ -155,7 +156,8 @@ def test_only_a_listed_countrys_subdivision_cards_carry_it():
     assert "claimed_ground" in names(RegionCode(value="IN-HP", level=Level.ADM1, country="IND"))
     assert "claimed_ground" in names(RegionCode(value="ESH.1_1", level=Level.ADM1, country="ESH"))
     assert "claimed_ground" not in names(RegionCode(value="IND", level=Level.COUNTRY, country="IND"))
-    assert "claimed_ground" not in names(RegionCode(value="CN-BJ", level=Level.ADM1, country="CHN"))
+    assert "claimed_ground" in names(RegionCode(value="CN-BJ", level=Level.ADM1, country="CHN"))
+    assert "claimed_ground" not in names(RegionCode(value="FR-BRE", level=Level.ADM1, country="FRA"))
 
 
 # --- the paint -----------------------------------------------------------------------------------------------------

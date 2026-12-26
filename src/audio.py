@@ -369,7 +369,8 @@ def refusal(c: Candidate, half: str = "", languages: tuple[str, ...] = ()) -> st
         return NOT_ENGLISH_ALONE
     if c.match == "less-type-word" and c.language == "English" and half:
         from . import wiktionary
-        if wiktionary.less_type_word(nfc(half))[1] not in ENGLISH_TYPE_WORDS:
+        from .notedata import country_of
+        if wiktionary.less_type_word(nfc(half), country_of(c.code))[1] not in ENGLISH_TYPE_WORDS:
             return "English, type word not English"
     if c.duration is None:
         return "no duration"
@@ -782,14 +783,15 @@ def credit_line(source_row: dict[str, str]) -> str:
     return CREDIT_FORMAT.format(page=page, credit=html.escape(credit, quote=False)) if credit else page
 
 
-def spoken_forms(native: str, language: str) -> list[tuple[str, str]]:
-    """Per half of a native cell as it now stands, ``(the half, the half less its type word)``."""
+def spoken_forms(native: str, language: str, country: str = "") -> list[tuple[str, str]]:
+    """Per half of a native cell as it now stands, ``(the half, the half less its type word)``; ``country``, the
+    card's alpha-3, adds its words of `type_words.tsv` (`wiktionary.country_type_words`)."""
     from . import wiktionary
 
     out = []
     for half, _langs in wiktionary.halves(native, language):
         half = nfc(half)
-        out.append((half, nfc(wiktionary.less_type_word(half)[0])))
+        out.append((half, nfc(wiktionary.less_type_word(half, country)[0])))
     return out
 
 
@@ -806,11 +808,13 @@ def attach(note, table: dict, directory: Path, sources: dict[str, dict[str, str]
     returns the files to package and what was left out. Derived on every build, like `map`."""
     directory = Path(directory)
     paths, problems, stale, missing = [], [], [], []
+    from .notedata import country_of
+
     code = note.code.value
     credits = []
     for field, target in FIELDS.items():
         tags = []
-        forms = spoken_forms(note.fields.get(field, ""), note.fields.get("language", ""))
+        forms = spoken_forms(note.fields.get(field, ""), note.fields.get("language", ""), country_of(code))
         for n, (half, short) in enumerate(forms, start=1):
             row = table.get((code, field, n))
             if row is None or row.get("file", NONE).strip() in ("", NONE):
@@ -1055,7 +1059,8 @@ def native_halves(notes: Path = datasets.resolve("assets/notes/regions.tsv"),
                 half = nfc(half)
                 wikis = tuple(dict.fromkeys((w, lang) for lang in langs
                                             for w in wikipedia.wikis_for_language(lang, country_of(code))))
-                out.append(Half(code, fld, n, half, nfc(wiktionary.less_type_word(half)[0]), tuple(langs), wikis))
+                out.append(Half(code, fld, n, half, nfc(wiktionary.less_type_word(half, country_of(code))[0]),
+                                tuple(langs), wikis))
     return out
 
 
@@ -1195,6 +1200,28 @@ def _open_wiktionaries(cache) -> set[str]:
     return out
 
 
+def _cached_batches(cache, api: str, prop: str, first, titles: list[str]) -> dict[str, tuple[str, ...]]:
+    """title -> the latest cached batch of ``prop`` asked of ``api`` that holds it. An answer is reused per title,
+    whatever batch it came in: a narrowed run, or a card added or renamed, batches the titles anew, and a batch key
+    alone would ask every one of them again. ``first(batch)`` is a batch's first request; a cached request that is
+    not one (a continuation) is not a batch."""
+    latest: dict[str, tuple[str, ...]] = {}
+    path = getattr(cache, "path", None)
+    if path is None or not Path(path).exists():
+        return latest
+    want, marker = set(titles), f'"prop": "{prop}"'
+    with Path(path).open(encoding="utf-8") as f:
+        for line in f:
+            head = line[:600]
+            if marker not in head or api not in head:
+                continue
+            params = json.loads(line)["params"]
+            batch = tuple(params.get("titles", "").split("|"))
+            if params == first(list(batch)):          # a batch's first page; its later pages follow from it
+                latest.update({t: batch for t in batch if t in want})
+    return latest
+
+
 def entry_files(cache, wiki: str, titles: list[str]) -> dict[tuple[str, str], list[str]]:
     """(wiki, exact title) -> the audio files its entry uses, by `prop=images`; a title the wiki redirects is
     answered by the page it redirects to (`广东` -> `廣東`, `จังหวัดเชียงใหม่` -> `เชียงใหม่`), as measured and ruled on
@@ -1229,21 +1256,7 @@ def entry_files(cache, wiki: str, titles: list[str]) -> dict[tuple[str, str], li
             params = {**params, **{k: str(v) for k, v in cont.items()}}
         out.update({key: files for key, files in found.items() if keep is None or key[1] in keep})
 
-    # An answer is reused per title, whatever batch it came in: a narrowed run, or a card added or renamed, batches
-    # the titles anew, and a batch key alone would ask every one of them again. A title takes its latest answer.
-    latest: dict[str, tuple[str, ...]] = {}
-    path = getattr(cache, "path", None)
-    if path is not None and Path(path).exists():
-        want = set(titles)
-        with Path(path).open(encoding="utf-8") as f:
-            for line in f:
-                head = line[:600]
-                if '"prop": "images"' not in head or api not in head:
-                    continue
-                params = json.loads(line)["params"]
-                batch = tuple(params.get("titles", "").split("|"))
-                if params == first(list(batch)):          # a batch's first page; its later pages follow from it
-                    latest.update({t: batch for t in batch if t in want})
+    latest = _cached_batches(cache, api, "images", first, titles)
     for batch in dict.fromkeys(latest.values()):
         ask(list(batch), keep={nfc(t) for t in batch if latest.get(t) == batch})
     todo = [t for t in titles if t not in latest]
@@ -1368,13 +1381,17 @@ def wikitext_sections(text: str) -> dict[str, set[str]]:
 
 
 def entry_wikitext(cache, titles: list[str], wiki: str = "en") -> dict[str, str]:
-    """exact title -> its entry's wikitext, redirects followed as :func:`entry_files` follows them."""
+    """exact title -> its entry's wikitext, redirects followed as :func:`entry_files` follows them, and answers
+    reused per title as it reuses them."""
     api = f"https://{wiki}.wiktionary.org/w/api.php"
     out: dict[str, str] = {}
-    for batch in batches(titles):
-        params = {"format": "json", "formatversion": "2", "action": "query", "prop": "revisions",
-                  "rvprop": "content", "rvslots": "main", "titles": "|".join(batch), "redirects": "1"}
-        data = cache.get(api, params)
+
+    def first(batch: list[str]) -> dict:
+        return {"format": "json", "formatversion": "2", "action": "query", "prop": "revisions",
+                "rvprop": "content", "rvslots": "main", "titles": "|".join(batch), "redirects": "1"}
+
+    def ask(batch: list[str], keep: set[str] | None = None) -> None:
+        data = cache.get(api, first(batch))
         q = data.get("query") or {}
         back: dict[str, list[str]] = collections.defaultdict(list)
         for step in q.get("normalized", []) + q.get("redirects", []):
@@ -1385,7 +1402,14 @@ def entry_wikitext(cache, titles: list[str], wiki: str = "en") -> dict[str, str]
                 continue
             text = ((revs[0].get("slots") or {}).get("main") or {}).get("content", "")
             for asked in {page["title"], *back.get(page["title"], [])}:
-                out[nfc(asked)] = text
+                if keep is None or nfc(asked) in keep:
+                    out[nfc(asked)] = text
+
+    latest = _cached_batches(cache, api, "revisions", first, titles)
+    for batch in dict.fromkeys(latest.values()):
+        ask(list(batch), keep={nfc(t) for t in batch if latest.get(t) == batch})
+    for batch in batches([t for t in titles if t not in latest]):
+        ask(batch)
     return out
 
 
@@ -1421,19 +1445,50 @@ def enwiktionary_candidates(halves: list[Half], entries: dict[tuple[str, str], l
     return counting, untagged
 
 
+def enwiktionary_halves(halves: list[Half], have: set[tuple], measured: set[tuple],
+                        codes: frozenset[str] | None = None) -> tuple[list[Half], collections.Counter]:
+    """The native halves English Wiktionary is asked about, and a tally of why. Narrowed to ``codes``, every half of
+    those cards: the measurement is read as on a table with no row of theirs, whatever the selection has written
+    since, so a rerun keeps and refreshes their rows. Over the whole deck, every half ``have`` (the table's keys)
+    has no row for, and every half ``measured`` already holds (the keys of the measurement's two files, each row read
+    under today's code and half as :class:`Today` reads it), so a rerun refreshes the rows on record and drops none
+    for a row the selection took from them."""
+    out, why = [], collections.Counter()
+    for h in halves:
+        key = (h.code, h.field, h.half)
+        if codes is not None:
+            if h.code in codes:
+                out.append(h)
+                why["halves of the cards named"] += 1
+        elif key not in have:
+            out.append(h)
+            why["halves with no row"] += 1
+        elif key in measured:
+            out.append(h)
+            why["halves with a row, measured before"] += 1
+    return out, why
+
+
 def measure_enwiktionary(offline: bool = False, out_dir: Path = MEASUREMENT_DIR, table: Path = TABLE,
                          untagged_path: Path = ENWIKT_UNTAGGED, log=print, codes: frozenset[str] | None = None,
                          cache=None) -> collections.Counter:
-    """English Wiktionary's audio for every native half the table has no row for -> ``out_dir/``
-    :data:`ENWIKT_CANDIDATES`, and the untagged files no section places -> ``untagged_path``. Every API answer is
-    cached in :data:`ENWIKT_CACHE`; offline, an uncached request raises. Narrowed to ``codes``, only those cards'
-    halves are asked about, and both tables keep every other card's rows."""
+    """English Wiktionary's audio -> ``out_dir/`` :data:`ENWIKT_CANDIDATES`, and the untagged files no section
+    places -> ``untagged_path``. Every API answer is cached in :data:`ENWIKT_CACHE`; offline, an uncached request
+    raises. The halves asked about are :func:`enwiktionary_halves`'. Narrowed to ``codes``, both files keep every
+    other card's rows as they stand."""
     from . import audio_eng
 
     cache = cache or audio_eng.Cache(path=ENWIKT_CACHE, offline=offline, http=Http(), log=log)
-    have = set(load(table))
-    halves = [h for h in native_halves() if (h.code, h.field, h.half) not in have
-              and (codes is None or h.code in codes)]
+    every = native_halves()
+    today, measured = Today(every, recoded_codes()), set()
+    for path in (Path(out_dir) / ENWIKT_CANDIDATES, Path(untagged_path)):
+        for r in (_read_tsv(path) if path.exists() else ()):
+            # read as the selection reads it, under today's code and half; the untagged list has no `match`
+            now = next((k for m in ((r["match"],) if r.get("match") else ("exact", "less-type-word"))
+                        if (k := today.key(r["code"], r["field"], int(r["half"]), r["spelling"], m))), None)
+            if now is not None:
+                measured.add((now[0], r["field"], now[1]))
+    halves, why = enwiktionary_halves(every, set(load(table)), measured, codes)
     asked = [h for h in halves if not in_abjad(" / ".join(h.languages), h.spelling) and h.wikis]
     titles = sorted({s for h in asked for s, _m in _forms(h)})
     entries = entry_files(cache, "en", titles)
@@ -1473,7 +1528,7 @@ def measure_enwiktionary(offline: bool = False, out_dir: Path = MEASUREMENT_DIR,
     safewrite.write_text(Path(untagged_path), "\n".join(
         ["\t".join(UNTAGGED_COLUMNS)] + ["\t".join(" ".join(str(r.get(c, "")).split()) for c in UNTAGGED_COLUMNS)
                                          for r in left]) + "\n", encoding="utf-8-sig", newline="\n")
-    tally.update({"halves with no row": len(halves), "halves asked": len(asked), "titles asked": len(titles),
+    tally.update({**why, "halves asked": len(asked), "titles asked": len(titles),
                   "entries with audio": len(entries), "entries read for their sections": len(untagged_pages),
                   "candidate rows": len(good), "untagged rows for a reader": len(left),
                   "halves with a candidate": len({(r["code"], r["field"], r["half"]) for r in good}),
@@ -2125,7 +2180,9 @@ def main(argv=None) -> int:
     what.add_argument("--measure-more", action="store_true",
                       help=f"the sources ruled 2026-11-08 -> {MEASUREMENT_DIR / MORE_CANDIDATES} and {UNTAGGED}")
     what.add_argument("--measure-enwiktionary", action="store_true",
-                      help=f"English Wiktionary's audio for the halves with no row -> {MEASUREMENT_DIR / ENWIKT_CANDIDATES}")
+                      help=f"English Wiktionary's audio -> {ENWIKT_CANDIDATES} in the --candidates folder: for the "
+                           "cards named, every half; for the whole deck, the halves --table has no row for and "
+                           "those the measurement already holds")
     what.add_argument("--measure-base", action="store_true",
                       help="for the cards named: Lingua Libre by listing, the Commons title probe and the recordings "
                            f"Wikidata ties to the card's item -> {CANDIDATES} in the --candidates folder")
@@ -2157,7 +2214,7 @@ def main(argv=None) -> int:
         print("measure-more: " + ", ".join(f"{v} {k}" for k, v in sorted(tally.items())))
         return 0
     if args.measure_enwiktionary:
-        tally = measure_enwiktionary(offline=args.offline, codes=codes)
+        tally = measure_enwiktionary(offline=args.offline, out_dir=args.candidates, table=args.table, codes=codes)
         print("measure-enwiktionary: " + ", ".join(f"{v} {k}" for k, v in sorted(tally.items())))
         return 0
     if args.select:

@@ -39,7 +39,7 @@ def test_ground_that_is_no_card_is_keyed_on_its_dataset_and_unit():
 
 
 @pytest.mark.parametrize("row, message", [
-    (CITY.replace("\tlocality\t", "\t2\t"), "no card is read from one of ovt locality, cod 2, cod 3, not ovt 2"),
+    (CITY.replace("\tlocality\t", "\t3\t"), "no card is read from one of ovt locality, ovt localadmin, ovt 2, cod 2, cod 3, not ovt 3"),
     (CITY.replace("\tovt\t", "\tgadm\t"), "not gadm locality"),
     (SANTIAGO.replace("\t3\t", "\t1\t"), "not cod 1"),
     (CITY.replace(A, ""), "no dataset unit"),
@@ -222,7 +222,7 @@ def test_the_cut_and_the_shared_pair_are_judgement_rows(tmp_path):
     assert loaded["secondlevel.SHARED_PAIRS"][("XXX", frozenset({"ovt2-ne", "ovt2-wd"}))] == "the ruling's words"
     with (tmp_path / "geometry_repairs.tsv").open("a", encoding="utf-8") as handle:
         handle.write(f"ovt\tcounty-cut\tXXX\t{B}\t-\t-\tgadm XYZ.1_1\t1 2\t-\t-\t-\t-\twhy\n")
-    with pytest.raises(judgements.JudgementTableError, match="not `ovt <division id>` or `cod <level> <P-code>`"):
+    with pytest.raises(judgements.JudgementTableError, match="not `ovt <division id>`, `cod <level> <P-code>` or `gadm <level> <GID>`"):
         judgements.load(tmp_path)
 
 
@@ -260,6 +260,9 @@ class _Store:
     def subdivision_frame(self, iso3):
         return gpd.GeoDataFrame(index=["PH-01", "PH-14"], geometry=[box(-1, 9, 1, 12), box(1, 9, 3, 12)],
                                 crs="EPSG:4326")
+
+    def country_geometry(self, iso3):
+        return box(-1, 9, 3, 12)
 
 
 def _route(name, reads, codes):

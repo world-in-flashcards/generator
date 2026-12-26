@@ -1028,3 +1028,12 @@ def test_the_linked_command_is_a_dry_run_unless_applied(tmp_path, monkeypatch, c
     with pytest.raises(SystemExit):
         wp.main(["--dest", str(dest), "--apply"])
     assert asked == []
+
+
+def test_the_command_line_names_a_new_card_wikidata_did_not_answer(tmp_path, monkeypatch):
+    got = {}
+    monkeypatch.setattr(wp, "pull", lambda dest, **kw: got.update(kw) or 0)
+    args = ["--pull", "--no-followups", "--only", "CN-4331", "CN-4404", "--dest", str(tmp_path), "--reports", str(tmp_path)]
+    assert wp.main(args + ["--unanswered", "CN-4331"]) == 0
+    assert got["only"] == {"CN-4331", "CN-4404"} and got["unanswered"] == {"CN-4331"} and got["followups"] is False
+    assert wp.main(args) == 0 and got["unanswered"] == set()

@@ -97,6 +97,25 @@ def test_collisions_a_qualifier_cannot_fix_are_reported_not_hidden():
     assert result.unresolved == [("XXX.1_1", "XXX.2_1")]
 
 
+def test_second_level_cards_alike_in_name_and_type_name_their_first_level_card():
+    # Suzhou in Jiangsu and Suzhou in Anhui, both prefecture-level cities named after their seats: the type answers
+    # the seat, and only the province tells the two apart (ruled 2026-12-24, "Add the province").
+    types = {**TYPES, "prefecture-level city": TypeTerm("prefecture-level city", "prefecture-level city")}
+    units = [Unit("CN-3205", "CHN", "Suzhou", "prefecture-level city", capital="Suzhou", parent="Jiangsu"),
+             Unit("CN-3413", "CHN", "Suzhou", "prefecture-level city", capital="Suzhou", parent="Anhui"),
+             Unit("CN-3501", "CHN", "Fuzhou", "prefecture-level city", capital="Fuzhou", parent="Fujian")]
+    result = qualify.plan(units, types, {"CHN": "China"})
+    assert result.qualifiers == {"CN-3205": "prefecture-level city, Jiangsu", "CN-3413": "prefecture-level city, Anhui",
+                                 "CN-3501": "prefecture-level city"}
+    assert result.unresolved == []
+
+
+def test_a_parent_is_not_added_where_the_type_already_separates():
+    units = [Unit("BLR.5_1", "BLR", "Minsk", "region", parent="Minsk Region"),
+             Unit("BLR.7_1", "BLR", "Minsk", "city", parent="Minsk")]
+    assert qualify.plan(units, TYPES, COUNTRIES).qualifiers == {"BLR.5_1": "region", "BLR.7_1": "city"}
+
+
 def test_a_resolved_collision_is_not_reported_as_unresolved():
     units = [Unit("BLR.5_1", "BLR", "Minsk", "region"),
              Unit("BLR.7_1", "BLR", "Minsk", "city")]

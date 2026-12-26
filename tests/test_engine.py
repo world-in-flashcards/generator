@@ -663,3 +663,30 @@ def test_a_one_shape_layer_lands_where_its_geometry_is():
     assert abs(x - 20.25) < 0.02 and abs(y - 20.25) < 0.02
     two, _, _ = ink([shape, diamond(69.85, 19.85)])
     assert abs(one[:50, :50] - two[:50, :50]).max() < 0.01
+
+
+def test_a_replaced_lake_two_world_rows_share_is_split_by_their_outlines():
+    """Ruled 2026-12-24 ("Split it, in the generator"): where the renderer refuses a world row holding a replaced lake
+    only in part, the row takes the lake within its own outline; a row holding a lake whole takes it whole."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    from shapely.geometry import box
+
+    from src import engine
+
+    lake = box(0, 0, 2, 1)                       # half in A (x < 1), half in B
+    countries = SimpleNamespace(labels=["A", "B", "C"], healed=np.array([False, False, False]),
+                                lakes=[[(7, 2.0, 1.0)], [(7, 2.0, 1.0)], [(8, 1.0, 1.0)]])
+    world = SimpleNamespace(countries=countries, lakes=SimpleNamespace(full={7: lake, 8: box(5, 5, 6, 6)}))
+    outlines = SimpleNamespace(geometry={"A": box(-5, -5, 1, 5), "B": box(1, -5, 5, 5), "C": box(4, 4, 7, 7)})
+    card = engine.Card.__new__(engine.Card)
+    card.code = "X"
+    card._pieces = {}
+    card._replaced = frozenset({7, 8})
+    card.pc, card.sc = SimpleNamespace(world_cut=None), SimpleNamespace(gap_parts=None)
+    card.eng = SimpleNamespace(entries=SimpleNamespace(world=world), today=lambda: SimpleNamespace(
+        countries=lambda: outlines))
+    (a,), (b,), (c,) = (card._pieces_of("world", r) for r in range(3))
+    assert a.equals(box(0, 0, 1, 1)) and b.equals(box(1, 0, 2, 1))
+    assert c.equals(box(5, 5, 6, 6))             # held whole: the renderer's own answer

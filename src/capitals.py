@@ -212,20 +212,22 @@ def overture_join(code: str, country: str, level: int, source: str, alpha2: str,
     return "", ()
 
 
-def overture_item_join(items, table) -> tuple[str, tuple]:
+def overture_item_join(items, table, unit: str = "") -> tuple[str, tuple]:
     """``(how, entries)`` for a second-level card: the Overture `county` division(s) carrying the card's
-    own Wikidata item.
+    own Wikidata item; else, where that reaches none, the county the card is drawn from.
 
     A second-level unit is no Overture `region`: its division carries its parent region's ISO code, so
     neither the code nor the connections report (first-level units only) reaches it. The card's item is the
     one Wikidata's P300 gives its code (``reports/wikidata.json``), and Overture records the same item on
-    the division: **a join on ids, never on a name**. A card whose code matched several items joins nothing.
-    """
+    the division: **a join on ids, never on a name**. A card whose code matched several items joins nothing
+    by item. ``unit`` is the Overture division id `second_level_units.tsv` draws the card from (an
+    Overture-drawn tier only): a county that names no Wikidata item is reached by it (``division-unit``)."""
     items = tuple(items or ())
-    if len(items) != 1:
-        return "", ()
-    found = getattr(table, "items", {}).get(items[0])
-    return ("wikidata-item", found) if found else ("", ())
+    found = getattr(table, "items", {}).get(items[0]) if len(items) == 1 else None
+    if found:
+        return "wikidata-item", found
+    found = getattr(table, "units", {}).get(unit) if unit else None
+    return ("division-unit", found) if found else ("", ())
 
 
 def overture_columns(entries) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:

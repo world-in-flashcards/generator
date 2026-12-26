@@ -25,6 +25,12 @@ the factfile row joined on the card's code, never a name, less the rows `assets/
 names (a point the factfile prints wrongly, or one our extraction reads wrongly). This
 module combines them by one rule and writes one row per capital city.
 
+**A city whose capital is the city itself** (its `category` one of ``capitalpoints.CITY_ITSELF_CATEGORIES``; ruled
+2026-12-24 by Jens Nordmark (@nordmarj): "the city itself is capital not some tiny subunits within the city") takes
+GeoNames' populated place of the card's own item instead of its ``P36``'s, which names a district within the city;
+a point its source ties to the card's own item counts, one tied to another item never does, one tied to none only
+where it names the city, and none counts for standing near a named one (:func:`counting`).
+
 The rule, R1 at 10 km
 ---------------------
 
@@ -143,6 +149,11 @@ RULE = ("rule R1 of 2026-10-19: only points naming the capital, "
         "GeoNames > Overture > PCGN > Wikipedia > Natural Earth (PCGN added 2026-10-21), a point inside the "
         "region preferred")
 REDO = "redo: apply rule R1 to the sources listed"
+# Impersonal on purpose: a row whose `#why` names a person is a person's row, never overwritten (`PERSON`).
+CITY_ITSELF_RULE = ("the capital is the city itself (the city-itself rule of 2026-12-24): GeoNames' place of the "
+                    "card's own Wikidata item, not of its P36; a point tied to the card's own item counts, a point "
+                    "tied to another item (a district within the city) never does, a point tied to none only where "
+                    "it names the city, and no point counts for standing near a named one")
 SOURCE_NAME = "capital-points"   # questions.tsv's `source`
 FIELD = "capitalPoint"           # the cell a question is raised on: not capitalEng, whose fills it must not hold back
 
@@ -166,6 +177,7 @@ class Candidate:
     names: tuple[str, ...] = ()
     cite: str = ""
     outside_km: float | None = None     # km outside the card's region; 0.0 inside; None not measured
+    item: str = ""                      # the Wikidata item the source ties the point to; "" where not read
 
 
 @dataclass(frozen=True)
@@ -179,8 +191,9 @@ class Pick:
     chosen: Candidate | None = None
     counting: dict = field(default_factory=dict)       # source -> Candidate, after the outlier was dropped
     dropped: dict = field(default_factory=dict)        # source -> Candidate, the outvoted outlier
-    how: dict = field(default_factory=dict)            # source -> "named", "near-spelling", "same-place"
+    how: dict = field(default_factory=dict)            # source -> "named", "near-spelling", "same-place", "own item"
     another_place: tuple = ()                          # Candidates naming another place
+    city_itself: bool = False                          # picked under the city-itself rule (:func:`counting`)
 
     @property
     def far(self) -> dict:
@@ -238,23 +251,40 @@ def _median_point(points: list[Candidate]) -> tuple[float, float]:
     return lat, ((lon + 180) % 360) - 180
 
 
-def counting(city: str, cities: list[str], candidates: list[Candidate]) -> tuple[dict, dict, list]:
+def counting(city: str, cities: list[str], candidates: list[Candidate],
+             own_items: tuple[str, ...] | None = None) -> tuple[dict, dict, list]:
     """``(source -> Candidate, source -> how, the candidates naming another place)`` for one city.
 
     A source's point counts where it names the city exactly, else as a near-spelling; of several, the one
     nearest the other sources' single named points. A source with none counts the point within
-    :data:`SAME_PLACE_KM` of a named point - never one that names another city of a split capital."""
+    :data:`SAME_PLACE_KM` of a named point - never one that names another city of a split capital.
+
+    **A card whose capital is the city itself** (``own_items`` given: the card's own Wikidata items; ruled
+    2026-12-24 by Jens Nordmark (@nordmarj)) counts only the city's own place: a point its source ties to one of
+    the card's own items counts first ("own item"); a point tied to **another** item - a district within the
+    city - never counts, whatever its name; a point tied to no item counts only where it names the city. No
+    point counts for standing near a named one."""
+    own = None if own_items is None else frozenset(own_items)
+
+    def eligible(c: Candidate) -> bool:
+        return own is None or not c.item or c.item in own
+
     by_source: dict[str, list[Candidate]] = {}
     for c in candidates:
         by_source.setdefault(c.source, []).append(c)
     named: dict[str, list[Candidate]] = {}
     how: dict[str, str] = {}
     for source, cands in by_source.items():
-        hits = [c for c in cands if names_exactly(c.names, city)]
+        if own is not None:
+            hits = [c for c in cands if c.item and c.item in own]
+            if hits:
+                named[source], how[source] = hits, "own item"
+                continue
+        hits = [c for c in cands if eligible(c) and names_exactly(c.names, city)]
         if hits:
             named[source], how[source] = hits, "named"
             continue
-        hits = [c for c in cands if near_spelling(c.names, city)]
+        hits = [c for c in cands if eligible(c) and near_spelling(c.names, city)]
         if hits:
             named[source], how[source] = hits, "near-spelling"
     accepted = {s: hits[0] for s, hits in named.items() if len(hits) == 1}
@@ -271,7 +301,7 @@ def counting(city: str, cities: list[str], candidates: list[Candidate]) -> tuple
     anchors = list(accepted.values())
     others = [o for o in cities if o != city]
     for source, cands in sorted(by_source.items()):
-        if source in accepted or not anchors:
+        if source in accepted or not anchors or own is not None:
             continue
         near = [(min(_km(c, a) for a in anchors), c) for c in cands
                 if not any(names_exactly(c.names, o) or near_spelling(c.names, o) for o in others)]
@@ -294,15 +324,17 @@ def _off(c: Candidate) -> bool:
 
 
 def pick(code: str, city: str, candidates: list[Candidate], cities: list[str] | None = None,
-         order: tuple[str, ...] = PRIORITY) -> Pick:
+         order: tuple[str, ...] = PRIORITY, own_items: tuple[str, ...] | None = None) -> Pick:
     """R1 for one capital city: ``candidates`` are every point the four sources give the card, ``cities``
-    every city of its capital (a split capital has several; one by default)."""
+    every city of its capital (a split capital has several; one by default); ``own_items`` the card's own
+    Wikidata items where its capital is the city itself (:func:`counting`), else None."""
     cities = list(cities or [city])
-    accepted, how, another = counting(city, cities, candidates)
+    itself = own_items is not None
+    accepted, how, another = counting(city, cities, candidates, own_items)
     if not accepted:
         if another:
-            return Pick(code, city, QUESTION, ANOTHER_PLACE, another_place=tuple(another))
-        return Pick(code, city, NONE, NO_POINT)
+            return Pick(code, city, QUESTION, ANOTHER_PLACE, another_place=tuple(another), city_itself=itself)
+        return Pick(code, city, NONE, NO_POINT, city_itself=itself)
     points = dict(accepted)
     dropped: dict[str, Candidate] = {}
     if len(points) >= 3:
@@ -313,7 +345,7 @@ def pick(code: str, city: str, candidates: list[Candidate], cities: list[str] | 
     chosen_source = next((s for s in ranked if _inside(points[s])), ranked[0])
     chosen = points[chosen_source]
     result = Pick(code, city, POINT, OUTVOTED if dropped else AGREED, chosen, points, dropped, how,
-                  tuple(another))
+                  tuple(another), itself)
     if result.far:
         return replace(result, outcome=QUESTION, kind=DISAGREE)
     if _off(chosen):
@@ -363,8 +395,12 @@ def why(p: Pick) -> str:
         others.sort(key=lambda c: _km(c, p.chosen))
     for c in others[:ANOTHER_PLACE_SHOWN]:
         name = c.names[0] if c.names else "?"
+        if p.city_itself and c.item:
+            name = f"{name!r} (Wikidata {c.item}, not the card's own item)"
+        else:
+            name = repr(name)
         at = f", {_km(c, p.chosen):.1f} km from it" if p.chosen is not None else ""
-        parts.append(f"{SHORT.get(c.source, c.source)} names another place, {name!r}{at}, {_where(c)}, {c.cite}")
+        parts.append(f"{SHORT.get(c.source, c.source)} names another place, {name}{at}, {_where(c)}, {c.cite}")
     if len(others) > ANOTHER_PLACE_SHOWN:
         parts.append(f"and {len(others) - ANOTHER_PLACE_SHOWN} more points naming other places")
     if p.kind == DISAGREE:
@@ -376,6 +412,8 @@ def why(p: Pick) -> str:
         parts.append("question: no source's point names the capital")
     elif p.kind == SEAT_OUTSIDE:
         parts.append("outside the region, and the sources agree: the seat stands outside the unit")
+    if p.city_itself:
+        parts.append(CITY_ITSELF_RULE)
     parts.append(RULE)
     parts.append(REDO)
     return "; ".join(x.replace("\t", " ").replace("\n", " ") for x in parts if x)
@@ -552,12 +590,49 @@ _GN_CODE_TAGS = frozenset({"link", "wkdt", "post", "iata", "icao", "unlc", "lauc
                            "abbr"})
 
 
+def overture_items(ids, release: str | None = None) -> dict[str, str]:
+    """``Overture division id -> its Wikidata item`` ("" where it names none), read from the pinned mirror. A
+    missing mirror is an error, never an empty answer."""
+    import duckdb
+
+    from . import overture
+
+    ids = sorted(set(ids))
+    if not ids:
+        return {}
+    glob = overture.parquet_glob("division", release=release or overture.RELEASE)
+    con = duckdb.connect()
+    try:
+        con.execute("CREATE TEMP TABLE wanted (id VARCHAR)")
+        con.executemany("INSERT INTO wanted VALUES (?)", [(i,) for i in ids])
+        got = con.execute(f"SELECT d.id, d.wikidata FROM read_parquet('{glob}') d JOIN wanted w ON d.id = w.id"
+                          ).fetchall()
+    finally:
+        con.close()
+    return {i: (q or "") for i, q in got}
+
+
+CITY_ITSELF_NOTE = "city_itself"     # gather's note: `<code>: <own items>` for each card whose capital is itself
+
+
+def own_items_of(notes_out: dict) -> dict[str, tuple[str, ...]]:
+    """``code -> its own Wikidata items`` for each card :func:`gather` found to be a city whose capital is itself."""
+    out = {}
+    for line in notes_out.get(CITY_ITSELF_NOTE) or ():
+        code, _, items = line.partition(":")
+        out[code] = tuple(items.split())
+    return out
+
+
 def gather(notes: Path = NOTES_FILE, capitals_report: Path = CAPITALS_REPORT, geonames_dest: Path | None = None,
            wikipedia_dest: Path | None = None, pcgn_adm1: Path | None = None
            ) -> tuple[dict[str, list[str]], dict[str, list[Candidate]], dict]:
     """``(code -> its cities, code -> every candidate point, notes)``: offline, from the stored sources.
 
-    ``notes`` says what was left out and why (a stale Wikipedia row, a GeoNames item with several places)."""
+    ``notes`` says what was left out and why (a stale Wikipedia row, a GeoNames item with several places), and
+    under :data:`CITY_ITSELF_NOTE` each card whose capital is the city itself (``capitalpoints.city_itself``),
+    with its own items. For such a card GeoNames' place is that of the card's own item, not its P36's, and each
+    GeoNames and Overture point carries the item its source ties it to (the city-itself rule of 2026-12-24)."""
     from . import capitalpoints, geonames, pcgn
     from .overture import RELEASE
 
@@ -570,10 +645,13 @@ def gather(notes: Path = NOTES_FILE, capitals_report: Path = CAPITALS_REPORT, ge
     pcgn_points = pcgn.centre_points() if pcgn_adm1 is None else pcgn.centre_points(pcgn_adm1)
     gn_items, _, _ = geonames.load(str(gn_dest))
     version = ne_version()
+    itself = {code for code, cell in cells.items() if capitalpoints.city_itself(cell)}
+    ovt_items = overture_items(p[0] for code in sorted(itself)
+                               for p in ((rows.get(code) or {}).get("overture_points") or ()))
     cities: dict[str, list[str]] = {}
     found: dict[str, list[Candidate]] = {}
     notes_out: dict[str, list[str]] = {"not_in_capitals_report": [], "capitals_report_stale": [],
-                                       "wikipedia_stale": [], "geonames_no_point": []}
+                                       "wikipedia_stale": [], "geonames_no_point": [], CITY_ITSELF_NOTE: []}
     for code, cell in sorted(cells.items()):
         capital = (cell.get("capitalEng") or "").strip()
         parts = cities_of(capital)
@@ -581,13 +659,17 @@ def gather(notes: Path = NOTES_FILE, capitals_report: Path = CAPITALS_REPORT, ge
             continue
         cities[code] = parts
         cands: list[Candidate] = []
-        for qid in geonames.items_for(code, gn_dest)[1]:
+        own, capital_items = geonames.items_for(code, gn_dest)
+        if code in itself:
+            notes_out[CITY_ITSELF_NOTE].append(f"{code}: {' '.join(own)}".rstrip())
+        for qid in (own if code in itself else capital_items):
             place, reason = geonames.city_point(qid, gn_dest)
             if place is None:
                 notes_out["geonames_no_point"].append(f"{code} {qid}: {reason}")
                 continue
             cands.append(Candidate(GEONAMES, float(place["latitude"]), float(place["longitude"]),
-                                   _gn_names(gn_items.get(qid, {}), place), place["cite"]))
+                                   _gn_names(gn_items.get(qid, {}), place), place["cite"],
+                                   item=qid if code in itself else ""))
         row = rows.get(code)
         if row is None:
             notes_out["not_in_capitals_report"].append(code)
@@ -596,7 +678,8 @@ def gather(notes: Path = NOTES_FILE, capitals_report: Path = CAPITALS_REPORT, ge
                 notes_out["capitals_report_stale"].append(f"{code}: report {row.get('ours')!r}, notes {capital!r}")
             for ovt_id, name, lon, lat in row.get("overture_points") or ():
                 cands.append(Candidate(OVERTURE, float(lat), float(lon), (name,),
-                                       f"overture:{ovt_id} (release {RELEASE})"))
+                                       f"overture:{ovt_id} (release {RELEASE})",
+                                       item=ovt_items.get(ovt_id, "") if code in itself else ""))
             for name, lon, lat in row.get("natural_earth_points") or ():
                 cands.append(Candidate(NATURAL_EARTH, float(lat), float(lon), (name,),
                                        f"naturalearth:ne_10m_populated_places {version} \"{name}\""))
@@ -641,8 +724,11 @@ def measure_inside(found: dict[str, list[Candidate]], config: Path = Path("confi
     return out, failed
 
 
-def pick_all(cities: dict[str, list[str]], found: dict[str, list[Candidate]]) -> list[Pick]:
-    return [pick(code, city, found.get(code, []), parts)
+def pick_all(cities: dict[str, list[str]], found: dict[str, list[Candidate]],
+             own_items: dict[str, tuple[str, ...]] | None = None) -> list[Pick]:
+    """Every city's pick; ``own_items`` the cards whose capital is the city itself, with their own items."""
+    own_items = own_items or {}
+    return [pick(code, city, found.get(code, []), parts, own_items=own_items.get(code))
             for code, parts in sorted(cities.items()) for city in parts]
 
 
@@ -723,7 +809,7 @@ def run(config: Path, notes: Path, capitals_report: Path, log=_print, codes=None
         "its region...")
     found, failed = measure_inside(found, config, log)
     notes_out["not_drawable"] = [f"{c}: {e}" for c, e in sorted(failed.items())]
-    return pick_all(cities, found), cities, notes_out
+    return pick_all(cities, found, own_items_of(notes_out)), cities, notes_out
 
 
 def lost_by_geonames(existing: dict, cities, geonames_dest: Path | None = None) -> list[str]:

@@ -506,6 +506,13 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "rows": secondlevel.stamp(iso3),
             "borders": secondlevel.gap_stamp(iso3),
         }
+        # Counties clipped to their region's ground (`OVERTURE_CLIPPED_TO_REGION`): the counties' digest above already
+        # holds the clipped ground; the rows themselves, sliced by country, so a country with none keeps its key.
+        clipped = [[county, region, list(point)]
+                   for county, (country, region, point) in sorted(boundaries.OVERTURE_CLIPPED_TO_REGION.items())
+                   if country == iso3]
+        if clipped and tier_datasets == {"ovt"}:
+            payload["level2"]["clipped_to_region"] = clipped
         # The repairs of the tier's own GADM units (`gadm_part_repairs`), where a row names one: none, no key moved.
         repairs = gadm_part_repairs(iso3, int(secondlevel.of_country(iso3)[0].level), store) \
             if "file" in drawn and secondlevel.of_country(iso3) else {}
@@ -598,6 +605,13 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
                       if ovt_alpha2 and code.split("-")[0] == ovt_alpha2}
         if unassigned:
             payload["ovt"]["unassigned_ground"] = unassigned
+        # Ground moved from one county to another and so between their regions (`OVERTURE_GROUND_MOVED`, Tanggula):
+        # sliced by country, so a country with no row keeps its key exactly as before the table.
+        ground_moved = [[giver, receiver, list(clip), list(point)]
+                        for giver, entries in sorted(boundaries.OVERTURE_GROUND_MOVED.items())
+                        for country, receiver, clip, point in entries if country == iso3]
+        if ground_moved:
+            payload["ovt"]["ground_moved"] = ground_moved
         # Ground nobody holds, cut out of its region (`OVERTURE_UNHELD_GROUND`, Perejil out of ES-CE): sliced the same way,
         # so only the country's subdivision cards move.
         unheld = {code: [list(point), reach_m, max_km2]

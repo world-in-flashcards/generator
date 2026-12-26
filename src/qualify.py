@@ -69,6 +69,9 @@ class Unit:
     # Where the term has no row, this does, and the run says so rather than quietly lengthening an
     # answer - a missing row is a word somebody has to choose, not a card to spoil.
     dataset_category: str = ""
+    # A second-level card's first-level card, named in full as its own card names it (`cli.region_labeller`); empty
+    # for every other card. The one thing that tells apart two units of one country alike in name and type.
+    parent: str = ""
 
     @property
     def base(self) -> str:
@@ -149,6 +152,13 @@ def plan(units: list[Unit], types: dict, country_names: dict[str, str]) -> Plan:
                 result.no_qualifier_row.setdefault(unit.category, []).append(unit.code)
         if needs_type and type_word and not _already_says(unit.base, type_word):
             parts.append(type_word)
+
+        # Alike in name and type inside one country, the type separates nothing: a second-level card names the
+        # first-level card it lies in, in full - `Suzhou (prefecture-level city, Jiangsu)` and `(..., Anhui)` (ruled
+        # 2026-12-24 by Jens Nordmark (@nordmarj), by quiz, as recommended: "Add the province").
+        if unit.parent and any(p.category == unit.category for p in same_country) \
+                and not _already_says(unit.base, unit.parent):
+            parts.append(unit.parent)
 
         if other_country and not unit.is_country:
             label = country_names.get(unit.country, "")

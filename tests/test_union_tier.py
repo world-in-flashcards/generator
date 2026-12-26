@@ -34,7 +34,7 @@ def test_the_rulings_are_in_the_tables():
     assert boundaries.TIER_UNIONS["TZ-ZN"][2] == ("TZ-06", "TZ-07", "TZ-10", "TZ-11", "TZ-15")
     assert set(boundaries.TIER_UNIONS) == {c for c, s in boundaries.TIER_UNITS.items() if s == "union"}
     assert sorted(boundaries.OVERTURE_COUNTY_CODES["SRB"].values()) == [f"RS-{n:02d}" for n in range(25)]
-    assert boundaries.OVERTURE_COUNTRY_NOT_UNITS == {"SRB": ("Q190773",)}
+    assert boundaries.OVERTURE_COUNTRY_NOT_UNITS == {"CHN": ("Q230830",), "SRB": ("Q190773",)}
     assert "SRB" not in {c.split("-")[0] for c in boundaries.OVERTURE_ASSIGNED_CODES.values()}
 
 

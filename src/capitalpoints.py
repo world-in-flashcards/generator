@@ -120,6 +120,19 @@ LEAD_CHARS = 30000            # the wikitext kept per page: its lead (infobox in
 FAR_KM = 25.0                 # a point farther than this from the card's own region is listed as suspect
 SPLIT = " / "                 # a split capital (`Gwangju / Muan / Suncheon`) has no one article
 
+# A card whose capital is the city itself, by its `category` (ruled 2026-12-24 by Jens Nordmark (@nordmarj), "the
+# city itself is capital not some tiny subunits within the city"): a prefecture-level city's capital is the city,
+# never a district within it, so its point is the city's own place. Wikidata's P36 for such a city names a seat
+# district, so the P36 is not read for it: here, its sitelink is not asked and its GeoNames place does not close the
+# gap; in src/capitalpick.py, GeoNames' place of the card's own item stands in for it.
+CITY_ITSELF_CATEGORIES = frozenset({"prefecture-level city"})
+
+
+def city_itself(cells: dict[str, str]) -> bool:
+    """The card is a city whose capital is the city itself: its ``category`` is one of
+    :data:`CITY_ITSELF_CATEGORIES`."""
+    return (cells.get("category") or "").strip() in CITY_ITSELF_CATEGORIES
+
 # --- the settlement test -----------------------------------------------------------------------------
 #
 # A page's non-hidden categories decide first; its infobox only where no category speaks. The words are
@@ -617,6 +630,12 @@ def capital_why(cells: dict[str, str]) -> str:
     return why.get("capitalEng") or why.get(attribution.ROW, "")
 
 
+def followups_of(code: str, cells: dict[str, str], found: dict[str, list[dict]]) -> list[dict]:
+    """The card's P36 followup pages, none for a card whose capital is the city itself (:func:`city_itself`):
+    its P36 names a district within the city, never its capital."""
+    return [] if city_itself(cells) else found.get(code, [])
+
+
 def followups(index: Path = FOLLOWUP_INDEX) -> dict[str, list[dict]]:
     """``code -> [followup index row]``: the code's English capital pages stored, by ``P36``'s sitelink."""
     out: dict[str, list[dict]] = {}
@@ -633,7 +652,8 @@ def followups(index: Path = FOLLOWUP_INDEX) -> dict[str, list[dict]]:
 def gap_codes(notes: Path = NOTES_FILE, capitals_report: Path = CAPITALS_REPORT,
               geonames_dest: Path | None = None) -> list[str]:
     """The cards with a capital and no point from any other source we hold: no GeoNames city point for
-    any of the card's capital items, and no Natural Earth or Overture capital point in capitals.json."""
+    any of the card's capital items (for a card whose capital is the city itself, :func:`city_itself`, of its own
+    items instead), and no Natural Earth or Overture capital point in capitals.json."""
     from . import geonames
 
     dest = geonames.DEST if geonames_dest is None else geonames_dest
@@ -646,7 +666,8 @@ def gap_codes(notes: Path = NOTES_FILE, capitals_report: Path = CAPITALS_REPORT,
         row = rows.get(code) or {}
         if row.get("natural_earth_points") or row.get("overture_points"):
             continue
-        _, items = geonames.items_for(code, dest)
+        own, capitals = geonames.items_for(code, dest)
+        items = own if city_itself(cells) else capitals
         if any(geonames.city_point(item, dest)[0] for item in items):
             continue
         out.append(code)
@@ -912,7 +933,7 @@ def fetch(codes: list[str] | None = None, dest: Path = DEST, notes: Path = NOTES
     if unknown:
         raise SystemExit(f"not in {notes}: {' '.join(unknown)}")
     fu = followups(index)
-    plans = [plan(c, cells[c], fu.get(c, [])) for c in codes]
+    plans = [plan(c, cells[c], followups_of(c, cells[c], fu)) for c in codes]
     cache = read_cache(dest)
     titles = sorted({t for p in plans for t in asked_titles(p)})
     pageids = sorted({pid for p in plans for pid in p["followups"] + p["why_ids"]})
@@ -941,7 +962,8 @@ def fetch(codes: list[str] | None = None, dest: Path = DEST, notes: Path = NOTES
 def rebuild(dest: Path = DEST, notes: Path = NOTES_FILE, index: Path = FOLLOWUP_INDEX) -> list[dict]:
     """The table again from the cache and ``regions.tsv``, for the codes it already holds: no network."""
     cells, fu, cache = note_rows(notes), followups(index), read_cache(dest)
-    rows = [decide(plan(c, cells[c], fu.get(c, [])), cache) for c in sorted(read_table(dest)) if c in cells]
+    rows = [decide(plan(c, cells[c], followups_of(c, cells[c], fu)), cache)
+            for c in sorted(read_table(dest)) if c in cells]
     write_table(rows, dest)
     return rows
 

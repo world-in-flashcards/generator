@@ -57,9 +57,14 @@ def test_duration_transcode_and_the_language_anomalies_refuse():
     # Four Philippine cards' recordings of a namesake or a word (ruled 2026-12-17): Jordan, Kalinga, San Jose, Pili
     # ZA-DC2's and HKG.11_1's English capitals: recordings of Worcester, Massachusetts and Aberdeen, Scotland
     # (ruled 2026-12-22)
+    # CN-6230's capital `合作`: a recording of the common word "cooperation", not the city of Hezuo; CN-3702's place
+    # half: a non-native speaker's tied file, so the half takes a native speaker's (both ruled 2026-12-24)
     assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX", "MA-SAL",
                                              "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS", "TZ-ZN", "CI-MG", "CI-R32",
-                                             "CD-BU", "NE-2", "DZ-01", "MAC", "ZA-DC2", "HKG.11_1"}
+                                             "CD-BU", "NE-2", "DZ-01", "MAC", "ZA-DC2", "HKG.11_1", "CN-6230",
+                                             "CN-3702"}
+    assert ("CN-6230", "capitalOri", "Zh-hézuò.ogg") in audio.REFUSED
+    assert ("CN-3702", "placeOri", "Zh-Qingdao.ogg") in audio.REFUSED
     # MAC's Portuguese half `Macau`: a file tied to its item says the full official name (ruled 2026-12-22)
     assert ("MAC", "placeOri 2", "Portuguese-Macau full name.ogg") in audio.REFUSED
     # the `Zgh` series' Standard Moroccan Amazigh `adrar` on Algeria's Adrar Province, both of its files (ruled
@@ -465,13 +470,15 @@ def test_the_committed_table_is_well_formed():
     less its type word): a renamed card's row is a stale row, re-run `--select --apply`."""
     rows = audio.load()
     from src import wiktionary
+    from src.notedata import country_of
 
     notes = wiktionary.load_rows(wiktionary.NOTES)
     stale = []
     for (code, field, half), row in rows.items():
         if audio.by_person(row) or row["file"] == audio.NONE:
             continue
-        forms = audio.spoken_forms(notes.get(code, {}).get(field, ""), notes.get(code, {}).get("language", ""))
+        forms = audio.spoken_forms(notes.get(code, {}).get(field, ""), notes.get(code, {}).get("language", ""),
+                                   country_of(code))
         if half > len(forms) or row["spelling"] != forms[half - 1][row["match"] == "less-type-word"]:
             stale.append((code, field, half))
         assert row["match"] in audio.MATCH_RANK and row["tie"] in ("tied", "spelling-only")
@@ -796,6 +803,125 @@ def test_the_english_wiktionary_candidates_are_read_beside_the_measurement(tmp_p
     assert (c.code, c.file, c.sources) == ("MK-201", "Mk-Berovo.ogg", ("wiktionary-enwiktionary",))
     chosen, _refused, _counted = audio.choose([c])
     assert "rule of 2026-11-01 on native recordings" in audio.why_for(chosen[("MK-201", "placeOri", 1)], 1)
+
+
+def test_english_wiktionary_is_asked_every_half_of_the_cards_named_and_the_decks_empty_or_measured_halves():
+    halves = [half(code="CN-3702", spelling="青岛市", languages=("Chinese",), wikis=(("zh", "Chinese"),)),
+              half(code="CN-3702", field="capitalOri", spelling="青岛", short="", languages=("Chinese",),
+                   wikis=(("zh", "Chinese"),)),
+              half(code="MK-303", field="capitalOri", n=2, spelling="Дебар", short="", languages=("Macedonian",),
+                   wikis=(("mk", "Macedonian"),)),
+              half(code="FIN", spelling="Suomi", short="", languages=("Finnish",), wikis=(("fi", "Finnish"),))]
+    have = {("CN-3702", "placeOri", 1), ("MK-303", "capitalOri", 2), ("FIN", "placeOri", 1)}
+    measured = {("MK-303", "capitalOri", 2)}
+    named, why = audio.enwiktionary_halves(halves, have, measured, frozenset({"CN-3702"}))
+    assert [h.code for h in named] == ["CN-3702", "CN-3702"]       # a half with a row in the table too
+    assert why == {"halves of the cards named": 2}
+    whole, why = audio.enwiktionary_halves(halves, have, measured)
+    assert [(h.code, h.field) for h in whole] == [("CN-3702", "capitalOri"), ("MK-303", "capitalOri")]
+    assert why == {"halves with no row": 1, "halves with a row, measured before": 1}      # never FIN: no row of it
+
+
+ENWIKT_COLS = ("code", "field", "half", "spelling", "language", "source", "file", "licence", "author", "duration",
+               "mp3_transcode", "match", "tie")
+
+
+def _enwikt_row(code, field, n, spelling, file, language="Chinese", match="exact"):
+    return dict(zip(ENWIKT_COLS, (code, field, str(n), spelling, language, audio.ENWIKT_SOURCE, file, "CC BY-SA 4.0",
+                                  "A", "1.0", "yes", match, "spelling-only")))
+
+
+def _measure_offline(monkeypatch, tmp_path, halves, have, entries, codes=None):
+    """`measure_enwiktionary` on stand-ins for the deck, the table and the answers; the two files it writes, read."""
+    from src import audio_eng
+
+    monkeypatch.setattr(audio, "native_halves", lambda: halves)
+    monkeypatch.setattr(audio, "load", lambda table: {k: {} for k in have})
+    monkeypatch.setattr(audio, "recoded_codes", lambda: {})
+    monkeypatch.setattr(audio, "entry_files", lambda cache, wiki, titles: {
+        (wiki, t): files for t, files in entries.items() if t in titles})
+    monkeypatch.setattr(audio, "entry_wikitext", lambda cache, titles: {})
+    monkeypatch.setattr(audio_eng, "videoinfo", lambda cache, files, log=None: {
+        f: {"missing": False, "licence": "CC BY-SA 4.0", "author": "A", "duration": 1.0, "mp3": True}
+        for f in files})
+    cache = type("NoCache", (), {"hits": {}})()
+    audio.measure_enwiktionary(out_dir=tmp_path, table=tmp_path / "audio.tsv", untagged_path=tmp_path / "u.tsv",
+                               codes=codes, cache=cache, log=lambda *a: None)
+    return ({(r["code"], r["field"], r["half"], r["file"]) for r in audio._read_tsv(tmp_path / audio.ENWIKT_CANDIDATES)},
+            (tmp_path / audio.ENWIKT_CANDIDATES).read_text(encoding="utf-8-sig"))
+
+
+def _seed(tmp_path, rows):
+    audio.safewrite.write_text(tmp_path / audio.ENWIKT_CANDIDATES, "\n".join(
+        ["\t".join(ENWIKT_COLS)] + ["\t".join(r[c] for c in ENWIKT_COLS) for r in rows]) + "\n",
+        encoding="utf-8-sig", newline="\n")
+
+
+def test_a_narrowed_english_wiktionary_rerun_keeps_and_refreshes_its_cards_rows_and_no_other_cards(
+        monkeypatch, tmp_path):
+    # Round 2 of 2026-12-24: a narrowed rerun after the selection asked only the halves the table had no row for, and
+    # dropped the cards' earlier rows. Now every half of a card named is asked, whatever the table holds.
+    halves = [half(code="CN-3702", spelling="青岛市", short="青岛", languages=("Chinese",), wikis=(("zh", "Chinese"),)),
+              half(code="CN-6230", field="capitalOri", spelling="合作", short="", languages=("Chinese",),
+                   wikis=(("zh", "Chinese"),)),
+              half(code="HU-BU", field="capitalOri", spelling="Budapest", short="", languages=("Hungarian",),
+                   wikis=(("hu", "Hungarian"),))]
+    other = _enwikt_row("HU-BU", "capitalOri", 1, "Budapest", "Hu-Budapest-old.ogg", language="Hungarian")
+    _seed(tmp_path, [_enwikt_row("CN-3702", "placeOri", 1, "青岛", "Zh-old.ogg", match="less-type-word"), other])
+    have = {("CN-3702", "placeOri", 1), ("HU-BU", "capitalOri", 1)}        # the selection has written both
+    entries = {"青岛": ["Zh-Qingdao.ogg"], "合作": ["Zh-hézuò.ogg"], "Budapest": ["Hu-Budapest.ogg"]}
+    got, text = _measure_offline(monkeypatch, tmp_path, halves, have, entries, codes=frozenset({"CN-3702", "CN-6230"}))
+    assert got == {("CN-3702", "placeOri", "1", "Zh-Qingdao.ogg"),        # refreshed, though the table has its row
+                   ("CN-6230", "capitalOri", "1", "Zh-hézuò.ogg"),
+                   ("HU-BU", "capitalOri", "1", "Hu-Budapest-old.ogg")}   # another card's row, as it stood
+    assert "\t".join(other[c] for c in ENWIKT_COLS) in text.splitlines()
+
+
+def test_a_whole_deck_english_wiktionary_rerun_refreshes_the_measured_halves_under_todays_half(monkeypatch, tmp_path):
+    # `Дебар` was MK-303's first capital half when measured and is its second since `Dibër / Дебар`: the row is read
+    # under today's half, as the selection reads it, refreshed there, and not dropped for the table's row.
+    halves = [half(code="MK-303", field="capitalOri", n=1, spelling="Dibër", short="", languages=("Albanian",),
+                   wikis=(("sq", "Albanian"),)),
+              half(code="MK-303", field="capitalOri", n=2, spelling="Дебар", short="", languages=("Macedonian",),
+                   wikis=(("mk", "Macedonian"),)),
+              half(code="FIN", spelling="Suomi", short="", languages=("Finnish",), wikis=(("fi", "Finnish"),))]
+    _seed(tmp_path, [_enwikt_row("MK-303", "capitalOri", 1, "Дебар", "Mk-Debar.ogg", language="Macedonian")])
+    have = {("MK-303", "capitalOri", 2), ("FIN", "placeOri", 1)}
+    entries = {"Дебар": ["Mk-Debar.ogg"], "Suomi": ["Fi-Suomi.ogg"]}
+    got, _text = _measure_offline(monkeypatch, tmp_path, halves, have, entries)
+    assert got == {("MK-303", "capitalOri", "2", "Mk-Debar.ogg")}        # FIN has a row and was never measured: not asked
+
+
+def test_an_entrys_wikitext_is_reused_per_title_whatever_its_batch(tmp_path):
+    from src import audio_eng
+
+    api = "https://en.wiktionary.org/w/api.php"
+
+    def line(titles, pages):
+        params = {"format": "json", "formatversion": "2", "action": "query", "prop": "revisions",
+                  "rvprop": "content", "rvslots": "main", "titles": "|".join(titles), "redirects": "1"}
+        return json.dumps({"key": audio_eng.cache_key(api, params), "api": api, "params": params,
+                           "response": {"query": {"pages": pages}}}) + "\n"
+
+    def page(title, text):
+        return {"title": title, "revisions": [{"slots": {"main": {"content": text}}}]}
+
+    path = tmp_path / "cache.jsonl"
+    path.write_text(line(["中山", "佛山"], [page("中山", "old"), page("佛山", "==Chinese==")])
+                    + line(["中山", "珠海"], [page("中山", "==Chinese== new"), page("珠海", "==Chinese==")]),
+                    encoding="utf-8")
+    cache = audio_eng.Cache(path, old=None, offline=True)
+    assert audio.entry_wikitext(cache, ["佛山", "中山"]) == {"佛山": "==Chinese==", "中山": "==Chinese== new"}
+    with pytest.raises(LookupError):
+        audio.entry_wikitext(cache, ["中山", "惠州"])                     # no answer holds 惠州: it is asked
+
+
+def test_the_english_wiktionary_measurement_reads_the_table_and_folder_named(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(audio, "measure_enwiktionary", lambda **kw: seen.update(kw) or {})
+    assert audio.main(["--measure-enwiktionary", "--offline", "--table", str(tmp_path / "t.tsv"),
+                       "--candidates", str(tmp_path)]) == 0
+    assert (seen["table"], seen["out_dir"], seen["offline"], seen["codes"]) == (tmp_path / "t.tsv", tmp_path, True, None)
 
 
 # --- codes narrow a run; a trial never writes the measurement on record ------------------------------------------

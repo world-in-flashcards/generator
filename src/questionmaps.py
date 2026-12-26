@@ -926,6 +926,74 @@ def load_odd_table(path: Path) -> dict[str, dict[str, str]]:
     return rows
 
 
+# `plan_tiles`' results, kept beside the rendered maps (``build/media/question_plans/<stem>-<key>.pkl``): a cache, which
+# deleting costs time and never a result. A plan of a few hundred cards takes hours (China's prefectures, 2.5 h on
+# 2026-12-25); kept, a refusal (`OddTileUnlisted`), the measurement (`--odd`) and the rerun plan it once. The key holds
+# every input of the plan and the source of this module and `sharedmaps`, so any change to them plans afresh.
+PLAN_CACHE_DIR = "question_plans"
+
+
+def _plan_code_digest() -> str:
+    import shapely
+
+    h = hashlib.sha256()
+    for module in (__file__, sharedmaps.__file__):
+        h.update(Path(module).read_bytes())
+    h.update(f"{shapely.__version__} {shapely.geos_version_string}".encode("utf-8"))
+    return h.hexdigest()
+
+
+def plan_cache_key(stem: str, regions: dict, codes, width: float, height: float, whole_width: float, context: list,
+                   odd_rule: bool, whole_codes, answered_only: bool, zoom_out: bool) -> str:
+    """The key of one `plan_tiles` call: its every input, each geometry by its WKB, and the code that plans."""
+    import shapely
+
+    h = hashlib.sha256(_plan_code_digest().encode("utf-8"))
+    h.update(json.dumps([stem, list(codes), repr(float(width)), repr(float(height)), repr(float(whole_width)),
+                         bool(odd_rule), list(whole_codes), bool(answered_only), bool(zoom_out)]).encode("utf-8"))
+
+    def wkb(g) -> bytes:
+        return b"-" if g is None else shapely.to_wkb(g, byte_order=1, output_dimension=2, include_srid=False)
+
+    for code in sorted(regions):
+        h.update(b"\0r" + code.encode("utf-8") + b"\0" + wkb(regions[code]))
+    for g in context or ():
+        h.update(b"\0c" + wkb(g))
+    return h.hexdigest()[:32]
+
+
+def planned_tiles(job: QuestionJob, regions: dict, small: list, width: float, height: float, whole_width: float,
+                  context: list, on_whole: list) -> tuple[dict, set, set, dict]:
+    """`plan_tiles` for ``job``: ``(tiles, zoomed_out, lonely, classes)``, read from the build's plan cache
+    (`PLAN_CACHE_DIR`) where this very plan was made before, else planned and kept there."""
+    import os
+    import pickle
+
+    args = dict(odd_rule=job.odd_rule, whole_codes=on_whole, answered_only=job.answered_rings,
+                zoom_out=zoom_out_applies(job))
+    build_dir = getattr(job.config, "build_dir", None)
+    path = None
+    if build_dir is not None:
+        key = plan_cache_key(job.stem, regions, small, width, height, whole_width, context, **args)
+        path = Path(build_dir) / PLAN_CACHE_DIR / f"{job.stem}-{key}.pkl"
+        if path.exists():
+            try:
+                return pickle.loads(path.read_bytes())
+            except Exception:
+                pass                # a damaged entry is planned again
+    zoomed_out: set = set()
+    lonely: set = set()
+    classes: dict = {}
+    tiles = plan_tiles(job.stem, regions, small, width, height, whole_width, zoomed_out, context, lonely,
+                       classes=classes, **args)
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_bytes(pickle.dumps((tiles, zoomed_out, lonely, classes), protocol=4))
+        os.replace(tmp, path)
+    return tiles, zoomed_out, lonely, classes
+
+
 def plan_question(job: QuestionJob, eng=None, card=None, measure: dict | None = None) -> dict:
     """What `render_question` plans before it draws a tile: the whole map drawn where ``job`` draws it, the regions and
     land in its canvas px, how each card shows there, and the tiles (`plan_tiles`) with the odd-one-out classes - the
@@ -1015,15 +1083,10 @@ def plan_question(job: QuestionJob, eng=None, card=None, measure: dict | None = 
         small = [c for c in job.cards if how.get(c) == "tile"]
         on_whole = [c for c in job.cards if how.get(c) in ("whole", "ringed")]
         whole_width = plan["layout"]["width"]
-        zoomed_out: set = set()
-        lonely: set = set()
-        classes: dict = {}
         if measure is not None and not measure.get("plan"):
             # The rule leaves the tiles' plan as it is: what it changes is the whole map's rings alone.
             return {"plan": plan, "regions": regions, "how": how, "files": files}
-        tiles = plan_tiles(job.stem, regions, small, w, h, whole_width, zoomed_out, context, lonely,
-                           odd_rule=job.odd_rule, classes=classes, whole_codes=on_whole,
-                           answered_only=job.answered_rings, zoom_out=zoom_out_applies(job))
+        tiles, zoomed_out, lonely, classes = planned_tiles(job, regions, small, w, h, whole_width, context, on_whole)
         on_whole_too = sorted(c for c in small if c not in tiles and classes.get(c, {}).get("cls") != "speck")
         if measure is not None:
             measure["whole_too"] = on_whole_too
