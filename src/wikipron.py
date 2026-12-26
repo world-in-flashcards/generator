@@ -585,12 +585,13 @@ LIAISON = re.compile(r"[sxztdnp]$", re.I)
 VOWEL_START = re.compile(r"^[aeiouyhàâäéèêëîïôöûüœæ]", re.I)
 
 
-def spoken(half: str, language: str) -> tuple[str, str, bool]:
-    """``(the words the IPA pronounces, the type word left out or "", pronounced_type_word)``."""
+def spoken(half: str, language: str, country: str = "") -> tuple[str, str, bool]:
+    """``(the words the IPA pronounces, the type word left out or "", pronounced_type_word)``; ``country``, the card's
+    alpha-3, adds its words of `type_words.tsv` (`wiktionary.country_type_words`)."""
     from . import wiktionary
 
     name = re.sub(r"\s*\([^)]*\)\s*$", "", half.strip())
-    short, word = wiktionary.less_type_word(name)
+    short, word = wiktionary.less_type_word(name, country)
     if not short:
         return name, "", False
     if short.lower() in ADJECTIVES.get(language, set()):
@@ -747,7 +748,7 @@ def halves_to_join(rows: list[dict[str, str]], dest: Path = DEST, stored_whole=N
                 label = "" if (len(halves) == 1 and not cell and
                                (non_english == [lang] or (lang == "English" and not non_english))) else lang
                 h = Half(code, fld, native_field, half, lang, country, label)
-                h.text, h.left_out, h.type_pronounced = spoken(half, lang)
+                h.text, h.left_out, h.type_pronounced = spoken(half, lang, country)
                 tally["halves"] += 1
                 srcs, why_not = sources_for(lang, country, dest, all_sources, text=h.text)
                 h.sources = srcs
@@ -760,7 +761,7 @@ def halves_to_join(rows: list[dict[str, str]], dest: Path = DEST, stored_whole=N
                 else:
                     twin = (row.get(wiktionary.SOURCE_OF[other[fld]]) or "").strip()
                     if twin and (row.get(other[fld]) or "").strip() and \
-                            any(h.text == spoken(t, lang)[0] for t, _ in wiktionary.halves(twin, row.get("language", ""))):
+                            any(h.text == spoken(t, lang, country)[0] for t, _ in wiktionary.halves(twin, row.get("language", ""))):
                         h.refused = "the row's other field shares the name and has an IPA (the shared-name rule)"
                     else:
                         h.words = words_for(h.text, srcs, dest)

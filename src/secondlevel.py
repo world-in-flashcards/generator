@@ -53,6 +53,11 @@ match, whatever share of the county the unit covers, since a county's land may r
 unit leaves out (six of Bangladesh's coastal districts; ruled 2026-12-15 by Jens Nordmark (@nordmarj)). The code
 must still be the one the article links to that county's item.
 
+**China's national division code is read by two routes of its own** (`DIVISION_CODES`, `ovt2-p442`, Wikidata's
+`P442` of the item Overture's county names; `INFOBOX_DIVISION_CODES`, `wp-division`, the code that item's English
+article gives in its lead infobox under a label naming it, or in the first column of its table of division codes),
+each pairing with `gn2`, and with each other on a tier Overture draws, as `ovt2-iso` pairs with `ovt2-wd`.
+
 **A provisional code may be read from COD-AB's P-code** (`--reference cod1` or `cod2`, `CODAB_TIER`), for a tier
 the register holds no codes of whose provisional codes number COD-AB's units (Côte d'Ivoire's `CI-R03` is COD-AB's
 `CI03`): the unit joined to COD-AB's unit on geometry, each the other's best match, and the code a person's row gives
@@ -123,6 +128,12 @@ so.
     uv run python -m src.secondlevel --measure CIV --category region --reference ruled --reference cod1 [--apply]
     uv run python -m src.secondlevel --measure ZAF --dataset cod --category "district municipality" \
         --category-for ZA-CPT,ZA-BUF,...="metropolitan municipality" --column adm2_name1 --reference ruled [--apply]
+    uv run python -m src.secondlevel --pull-division-codes CHN
+    uv run python -m src.secondlevel --pull-division-items CHN
+    uv run python -m src.secondlevel --measure CHN --dataset ovt --category "prefecture-level city" \
+        --category-for CN-2224,...="autonomous prefecture" --reference gn2 --reference ovt2-p442 [--apply]
+    uv run python -m src.secondlevel --measure CHN --dataset ovt --category "prefecture-level city" ... \
+        --pair gn2,ovt2-p442 --pair gn2,wp-division --pair ovt2-p442,wp-division [--apply]
 """
 from __future__ import annotations
 
@@ -166,9 +177,12 @@ GAP_COLUMNS = ("country", "card", "dataset", "level", "unit", "lon", "lat")
 # A gap row that is no card: ground the law puts in no unit of the tier and that is no first-level card either (the
 # Philippines' independent cities, ruled 2026-12-15 by Jens Nordmark (@nordmarj): "Grey, ordinary border"). Its
 # `card` cell is `NO_CARD`; its ground is read from a dataset and level of `NO_CARD_LEVELS`, by the unit's own key:
-# an Overture division of the subtype named (its id), or a COD-AB unit of the level named (its P-code).
+# an Overture division of the subtype named (its id), or a COD-AB unit of the level named (its P-code). China's
+# county-level units directly under a province are no part of any prefecture-level unit (ruled 2026-12-23 by Jens
+# Nordmark (@nordmarj): "Grey gap rows"): Overture draws most as a `localadmin` under the region, and two, the XPCC's
+# 4th Division and Caohu, as counties (`ovt` 2, read from the tier's frame) that are no unit of the tier.
 NO_CARD = "-"
-NO_CARD_LEVELS = {"ovt": ("locality",), "cod": (2, 3)}
+NO_CARD_LEVELS = {"ovt": ("locality", "localadmin", 2), "cod": (2, 3)}
 # The border between two gaps that are no card, drawn at the tier's own weight; in the key of a country that lists
 # such a gap, and of no other (`gap_stamp`).
 NO_CARD_LINES_VERSION = 1
@@ -229,6 +243,38 @@ OTHER_REFERENCES = (*OTHER_REFERENCES, ISO_ARTICLE)
 # followed through the action API's stored answer (`src/isolinks.py`). Joined on items and page ids, never on a name.
 ARTICLE_LINKS = "ovt2-iso"
 OTHER_REFERENCES = (*OTHER_REFERENCES, ARTICLE_LINKS)
+# The reference that reads a national division code from the item Overture's county names: the People's Republic of
+# China's administrative division code (GB/T 2260; Wikidata `DIVISION_CODE_PROPERTY`, P442), its current statements
+# only (no end time, not deprecated), from the newest answer `pull_division_codes` stored. The unit's code is the
+# country's alpha-2 and the first `DIVISION_CODE_DIGITS` digits, the prefecture level's (`CN-4403`, Shenzhen's `44 03`:
+# ruled 2026-12-23 by Jens Nordmark (@nordmarj): "CN-4403 style"); a value with any other digit after them is a county's
+# or a township's, never the tier's, and is refused. Joined on the county's division id and the item's id, never on a
+# name; independent of GeoNames.
+DIVISION_CODES = "ovt2-p442"
+DIVISION_CODE_PROPERTY = "P442"
+DIVISION_CODE_DIGITS = 4
+OTHER_REFERENCES = (*OTHER_REFERENCES, DIVISION_CODES)
+# The reference that reads the same national division code from English Wikipedia (ruled 2026-12-23 by Jens Nordmark
+# (@nordmarj): "Build a third route", for the units one route misses): the item the unit's Overture county names
+# (`_county_items`), the item's English article as the mirror stores it (`isolinks.item_pages`, the revision the index
+# names), and the code the article's lead infobox gives under a label naming the division code
+# (`infobox_division_codes`) or its table of division codes gives in the column that table opens with
+# (`table_division_codes`: ruled the same day, "Widen route; rows for two", for Zhuhai and Zhongshan, whose infoboxes
+# give none), its first `DIVISION_CODE_DIGITS` digits the tier's (`division_code`); a page whose infobox and tables give
+# two codes gives none. Joined on items, page ids, a parameter's label and a column's heading, never on a name. It
+# reads its codes from Wikipedia, so it may stand beside `ovt2-p442` (Wikidata) and `gn2` (GeoNames); on a tier
+# Overture draws the county is the unit itself and its item the card's own identity, so Overture gives it no code, as
+# `ovt2-iso`'s (`isolinks.route`); any other tier reads Overture's counties too.
+INFOBOX_DIVISION_CODES = "wp-division"
+OTHER_REFERENCES = (*OTHER_REFERENCES, INFOBOX_DIVISION_CODES)
+# A lead infobox's parameters that label another's value, with the value's parameter: `custom_label4_sec1` labels
+# `custom_data4_sec1` (the form China's prefecture pages use most), `blank1_name_sec2` labels `blank1_info_sec2`,
+# `subdivision_type2` labels `subdivision_name2` (four of Yunnan's pages). A label names the division code where it says so, or names the
+# standard or its article.
+INFOBOX_LABEL_RE = re.compile(r"^(custom_label|custom_type|subdivision_type|blank(\d*)_name)(.*)$")
+INFOBOX_LABEL_VALUE = {"custom_label": "custom_data", "custom_type": "custom_data",
+                       "subdivision_type": "subdivision_name"}
+DIVISION_CODE_LABEL_RE = re.compile(r"division\s+codes?|GB/T\s*2260|行政区划代码", re.IGNORECASE)
 # The references that read a unit's P-code from OCHA COD-AB by geometry, for a tier the register holds no codes of
 # whose provisional codes number COD-AB's units (ruled 2026-12-15 by Jens Nordmark (@nordmarj): Côte d'Ivoire's
 # regions `CI-R` and COD-AB's two digits, "with a route reading COD-AB's P-code by geometry as the second"): each unit
@@ -251,7 +297,9 @@ SHARED_PAIRS: dict[tuple[str, frozenset], str] = _judgements.loaded()["secondlev
 # Africa's district municipalities keyed on the Municipal Demarcation Board's codes, `ZA-DC21`: ruled 2026-12-21 by Jens
 # Nordmark (@nordmarj)). No ISO 3166-2 code has a four-character tail, so such a code never meets one.
 _CODE_RE = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,4}$")
-# A code read from GeoNames' admin-2 codes is ISO 3166-2's shape, its tail one to three characters.
+# A code read from GeoNames' admin-2 codes is ISO 3166-2's shape, its tail one to three characters, or a provisional
+# code's (`_CODE_RE`, four), which the register and `iso3166_2.PROVISIONAL` then decide (`measure_tier`): China's
+# admin-2 codes are GB/T 2260's four digits (`CN.30.4403`), the tier's provisional codes (`CN-4403`).
 _ISO_CODE_RE = re.compile(r"^[A-Z]{2}-[A-Z0-9]{1,3}$")
 _ISO3_RE = re.compile(r"^[A-Z]{3}$")
 _GID1_RE = re.compile(r"^[A-Z]{3}\.\d+_\d+$")
@@ -284,14 +332,21 @@ def dataset_frame(store, iso3: str, dataset: str, level: int):
     return getattr(store, READERS[(dataset, level)])(iso3)
 
 
-def own_items(store) -> dict[str, str]:
+def own_items(store, dest: Path | None = None) -> dict[str, str]:
     """``card -> Wikidata item`` for the cards of every tier Overture draws: the item its own division names, which says
     which unit the card is where its code does not (a code Wikidata gives no item, or gives another unit's). A card
-    whose division names none is left out."""
+    whose division names none takes the one item whose current national division code is the card's code, where its
+    country's answer is stored (`division_code_items`, ruled 2026-12-24); else it is left out."""
     out: dict[str, str] = {}
     for iso3 in sorted({u.country for u in units().values() if u.dataset == "ovt"}):
         items = dataset_frame(store, iso3, "ovt", 2)["wikidata"]
         out.update({u.code: items[u.unit] for u in of_country(iso3) if items.get(u.unit)})
+        unnamed = [u.code for u in of_country(iso3) if not items.get(u.unit)]
+        if unnamed:
+            by_code = division_code_items(iso3, dest)
+            taken = set(out.values())
+            out.update({code: by_code[code][0] for code in unnamed
+                        if len(by_code.get(code, ())) == 1 and by_code[code][0] not in taken})
     return out
 
 
@@ -679,7 +734,12 @@ def region_border_lines(groups: dict, gaps: Sequence, tolerance: float, min_leng
     names = list(shapes)
     pieces = []
     for n, name in enumerate(names):
-        others = [shapes[other] for other in names[n + 1:]] + ground
+        # Only what may lie within ``tolerance`` of this group's outline can give it a border: a shape whose bounds,
+        # widened by ``tolerance``, miss the group's adds nothing near its outline, and buffering the union of every
+        # other group in the country once per group cost minutes on a country of many groups and gaps (China).
+        reach = _widened(shapes[name].bounds, tolerance)
+        others = [shape for shape in [shapes[other] for other in names[n + 1:]] + ground
+                  if _overlap(reach, shape.bounds)]
         if not others:
             continue
         near = shapely.buffer(shapely.union_all(others), tolerance)
@@ -687,6 +747,16 @@ def region_border_lines(groups: dict, gaps: Sequence, tolerance: float, min_leng
     if not pieces:
         return []
     return [line for line in _lines(shapely.line_merge(shapely.union_all(pieces))) if line.length >= min_length]
+
+
+def _widened(bounds, by: float) -> tuple:
+    """Bounds (min x, min y, max x, max y) widened by ``by`` on every side."""
+    return bounds[0] - by, bounds[1] - by, bounds[2] + by, bounds[3] + by
+
+
+def _overlap(a, b) -> bool:
+    """Whether two bounds (min x, min y, max x, max y) meet."""
+    return a[0] <= b[2] and b[0] <= a[2] and a[1] <= b[3] and b[1] <= a[3]
 
 
 def _lines(geometry) -> list:
@@ -990,7 +1060,7 @@ def _find_by_admin2_point(store, iso3: str, units) -> dict:
         code = iso3166_2.current(read)
         found = (f"GeoNames' admin-2 code {entry.code}, whose feature {entry.cite} has its point (longitude "
                  f"{entry.point[0]}, latitude {entry.point[1]}) inside the unit")
-        if not _ISO_CODE_RE.match(code):
+        if not _CODE_RE.match(code):
             out[unit] = Answer(None, f"{found}, makes no code of ISO 3166-2's shape")
             continue
         out[unit] = Answer(code, f"{found}: {part}, the part of the code after `{alpha2}-`"
@@ -1085,6 +1155,309 @@ def _find_by_point_item(store, iso3: str, units) -> dict:
         else:
             out[unit] = Answer(given[0], f"{found}, and whose geonameid Wikidata's {named[0]} names (P1566), the item "
                                          f"with the ISO 3166-2 code {given[0]} (P300), read {asked}")
+    return out
+
+
+# The national division codes (`DIVISION_CODE_PROPERTY`) of the items listed, every statement with its rank and end
+# time, so the reader can keep the current ones.
+DIVISION_CODES_QUERY = """SELECT ?item ?code ?rank ?end WHERE {
+  VALUES ?item { %s }
+  ?item p:%s ?st . ?st ps:%s ?code ; wikibase:rank ?rank .
+  OPTIONAL { ?st pq:P582 ?end }
+}"""
+
+
+def pull_division_codes(iso3: str, items: Sequence[str], today: str, http=None, sparql=None, dest: Path | None = None,
+                        sleep=None) -> list[Path]:
+    """Asks Wikidata for the national division codes (`DIVISION_CODE_PROPERTY`) of ``items`` - the items a country's
+    Overture counties name - in batches of `planned.SPARQL_BATCH`, one request at a time, and stores each answer as
+    received with its query and date under ``dest`` (`ITEM_PULLS`), named ``<ISO3>-p442-<day>-r<run>-<batch>``
+    (`planned.run_stem`), never overwriting one. Raises ValueError for anything but an item, and LookupError where no
+    item is given."""
+    import time
+
+    from . import planned
+
+    items = sorted(set(items))
+    if not items:
+        raise LookupError(f"no item to ask Wikidata the division codes of for {iso3}")
+    bad = [i for i in items if not re.match(r"^Q\d+$", i)]
+    if bad:
+        raise ValueError(f"{', '.join(bad)} is not a Wikidata item")
+    dest = Path(ITEM_PULLS if dest is None else dest)
+    run = planned.run_stem(dest, f"{iso3}-{DIVISION_CODE_PROPERTY.lower()}-{today}")
+    paths = []
+    for start in range(0, len(items), planned.SPARQL_BATCH):
+        chunk = items[start:start + planned.SPARQL_BATCH]
+        query = DIVISION_CODES_QUERY % (" ".join(f"wd:{i}" for i in chunk), DIVISION_CODE_PROPERTY,
+                                        DIVISION_CODE_PROPERTY)
+        bindings = planned._ask(query, http, sparql)
+        name = f"{run}-{start // planned.SPARQL_BATCH + 1:03d}"
+        planned._keep(dest, name, query, bindings, today)
+        paths.append(dest / f"{name}.json")
+        (sleep or time.sleep)(planned.PAUSE_SECONDS)
+    return paths
+
+
+def stored_division_codes(iso3: str, dest: Path | None = None) -> dict[str, tuple[tuple[str, ...], str]]:
+    """``{item: (its current national division codes, the day Wikidata was asked)}`` from the country's stored answers
+    (`pull_division_codes`), the newest answer that asked an item standing: a statement with an end time (P582) or the
+    deprecated rank is not current. An item asked and given no current code has none; one never asked is not listed.
+    Raises FileNotFoundError where no answer is stored."""
+    import json
+
+    dest = Path(ITEM_PULLS if dest is None else dest)
+    stem = f"{iso3}-{DIVISION_CODE_PROPERTY.lower()}-"
+    stored = sorted(dest.glob(f"{stem}*.json"))
+    if not stored:
+        raise FileNotFoundError(f"{dest}: no answer of Wikidata's {DIVISION_CODE_PROPERTY} stored for {iso3}; run "
+                                f"--pull-division-codes {iso3} first")
+    answers = []
+    for path in stored:
+        answer = json.loads(path.read_text(encoding="utf-8"))
+        answers.append((answer["asked"], path.name, answer))
+    out: dict[str, tuple[tuple[str, ...], str]] = {}
+    for asked, _name, answer in sorted(answers, key=lambda a: a[:2]):
+        codes: dict[str, set[str]] = {item: set() for item in re.findall(r"\bwd:(Q\d+)\b", answer["query"])}
+        for b in answer["bindings"]:
+            item = b["item"]["value"].rsplit("/", 1)[-1]
+            if "end" in b or b.get("rank", {}).get("value", "").endswith("DeprecatedRank"):
+                codes.setdefault(item, set())
+                continue
+            codes.setdefault(item, set()).add(b["code"]["value"].strip())
+        out.update({item: (tuple(sorted(given)), asked) for item, given in codes.items()})
+    return out
+
+
+def division_code(alpha2: str, value: str) -> str | None:
+    """The tier's code a national division code gives (`DIVISION_CODES`): ``alpha2``, a hyphen and its first
+    `DIVISION_CODE_DIGITS` digits, where the value's digits (Wikidata writes them in pairs, `44 03` for Shenzhen) are
+    four, six or twelve and every digit after those four is 0; None for any other value (a county's `44 03 05`)."""
+    digits = re.sub(r"\s", "", value)
+    if not re.match(r"^\d{4}(\d{2}|\d{8})?$", digits) or set(digits[DIVISION_CODE_DIGITS:]) - {"0"}:
+        return None
+    return f"{alpha2}-{digits[:DIVISION_CODE_DIGITS]}"
+
+
+def _find_by_county_item_division_code(store, iso3: str, units) -> dict:
+    """`DIVISION_CODES`' search: each unit's Overture county and its item (`_county_items`), and the one tier code
+    its item's current national division codes give (`division_code`), from the stored answer."""
+    alpha2 = store.alpha3_to_alpha2().get(iso3, "")
+    if not alpha2:
+        raise LookupError(f"no ISO 3166-1 alpha-2 code for {iso3}, which the tier's codes open with")
+    stored = stored_division_codes(iso3)
+    found, missing = _county_items(store, iso3, units)
+    out = {unit: Answer(None, why) for unit, why in missing.items()}
+    prop = DIVISION_CODE_PROPERTY
+    for unit, (item, how, county) in found.items():
+        if item not in stored:
+            out[unit] = Answer(None, f"{county} names {item}, whose division code ({prop}) no stored answer asked for")
+            continue
+        values, asked = stored[item]
+        codes = sorted({division_code(alpha2, v) for v in values} - {None})
+        if not values:
+            out[unit] = Answer(None, f"{county} names {item}, which has no current division code ({prop}), read {asked}")
+        elif len(codes) != 1:
+            out[unit] = Answer(None, f"{county} names {item}, whose current division codes ({prop}) "
+                                     f"{', '.join(values)}, read {asked}, give "
+                                     + (f"the codes {', '.join(codes)}" if codes else "no prefecture-level code"))
+        else:
+            out[unit] = Answer(codes[0], f"{how} has the division code {', '.join(values)} ({prop}, current), read "
+                                         f"{asked}: {codes[0]}, its first {DIVISION_CODE_DIGITS} digits")
+    return out
+
+
+# A card whose Overture county names no Wikidata item finds its item by its national division code (ruled 2026-12-24 by
+# Jens Nordmark (@nordmarj), by quiz, as recommended: "By its division code"): the item whose current
+# `DIVISION_CODE_PROPERTY` statement gives the card's code (`division_code`). Wikidata is asked by value, every way it
+# may write the code (`division_code_values`), for the cards of a country whose counties name none
+# (`pull_division_code_items`), and the answer is stored under `ITEM_PULLS` as `<ISO3>-p442value-<day>-r<run>-<batch>`.
+# `own_items` takes an item only where exactly one answers and no other card holds it; codes and items, never a name.
+DIVISION_CODE_ITEMS_QUERY = """SELECT ?item ?code ?rank ?end WHERE {
+  VALUES ?code { %s }
+  ?st ps:%s ?code . ?item p:%s ?st . ?st wikibase:rank ?rank .
+  OPTIONAL { ?st pq:P582 ?end }
+}"""
+DIVISION_CODE_ITEMS_STEM = f"{DIVISION_CODE_PROPERTY.lower()}value"
+
+
+def division_code_values(code: str) -> list[str]:
+    """Every way Wikidata may write the national division code a tier code stands for, each of which `division_code`
+    reads back to it: its four, six or twelve digits, bare or in groups (`43 31`, `43 31 00`, `43 31 00 000 000`)."""
+    digits = code.split("-", 1)[1]
+    if not re.match(rf"^\d{{{DIVISION_CODE_DIGITS}}}$", digits):
+        raise ValueError(f"{code} is not a tier code of {DIVISION_CODE_DIGITS} digits")
+    groups = [[digits[:2], digits[2:]], [digits[:2], digits[2:], "00"], [digits[:2], digits[2:], "00", "000", "000"]]
+    return sorted({form for g in groups for form in ("".join(g), " ".join(g))})
+
+
+def pull_division_code_items(iso3: str, codes: Sequence[str], today: str, http=None, sparql=None,
+                             dest: Path | None = None, sleep=None) -> list[Path]:
+    """Asks Wikidata which items hold the national division codes (`DIVISION_CODE_PROPERTY`) of ``codes`` - cards whose
+    Overture county names no item - in batches of `planned.SPARQL_BATCH` values, one request at a time, and stores
+    each answer as received with its query and date under ``dest`` (`ITEM_PULLS`), named
+    ``<ISO3>-p442value-<day>-r<run>-<batch>``, never overwriting one. Raises LookupError where no code is given."""
+    import time
+
+    from . import planned
+
+    values = sorted({v for code in codes for v in division_code_values(code)})
+    if not values:
+        raise LookupError(f"no card of {iso3} to ask Wikidata the item of by its division code")
+    dest = Path(ITEM_PULLS if dest is None else dest)
+    run = planned.run_stem(dest, f"{iso3}-{DIVISION_CODE_ITEMS_STEM}-{today}")
+    paths = []
+    for start in range(0, len(values), planned.SPARQL_BATCH):
+        chunk = values[start:start + planned.SPARQL_BATCH]
+        query = DIVISION_CODE_ITEMS_QUERY % (" ".join(f'"{v}"' for v in chunk), DIVISION_CODE_PROPERTY,
+                                             DIVISION_CODE_PROPERTY)
+        bindings = planned._ask(query, http, sparql)
+        name = f"{run}-{start // planned.SPARQL_BATCH + 1:03d}"
+        planned._keep(dest, name, query, bindings, today)
+        paths.append(dest / f"{name}.json")
+        (sleep or time.sleep)(planned.PAUSE_SECONDS)
+    return paths
+
+
+def division_code_items(iso3: str, dest: Path | None = None) -> dict[str, tuple[str, ...]]:
+    """``{card code: the items whose current national division code gives it}`` from the country's stored answers
+    (`pull_division_code_items`), the newest answer that asked a value standing; a statement with an end time (P582)
+    or the deprecated rank is not current. A code asked and held by no item maps to ``()``; one never asked is not
+    listed, nor is anything where no answer is stored."""
+    import json
+
+    dest = Path(ITEM_PULLS if dest is None else dest)
+    stored = sorted(dest.glob(f"{iso3}-{DIVISION_CODE_ITEMS_STEM}-*.json"))
+    alpha2: str | None = None
+    out: dict[str, tuple[str, ...]] = {}
+    answers = sorted(((a["asked"], p.name, a) for p in stored
+                      for a in [json.loads(p.read_text(encoding="utf-8"))]), key=lambda a: a[:2])
+    for _asked, _name, answer in answers:
+        asked = re.findall(r'"([\d ]+)"', answer["query"].split("}", 1)[0])
+        found: dict[str, set[str]] = {}
+        for b in answer["bindings"]:
+            if "end" in b or b.get("rank", {}).get("value", "").endswith("DeprecatedRank"):
+                continue
+            found.setdefault(b["code"]["value"].strip(), set()).add(b["item"]["value"].rsplit("/", 1)[-1])
+        codes: dict[str, set[str]] = {}
+        for value in asked:
+            alpha2 = alpha2 or next((u.code.split("-")[0] for u in of_country(iso3)), None)
+            code = division_code(alpha2, value) if alpha2 else None
+            if code:
+                codes.setdefault(code, set()).update(found.get(value, set()))
+        out.update({code: tuple(sorted(items)) for code, items in codes.items()})
+    return out
+
+
+def infobox_division_codes(wikitext: str) -> list[tuple[str, str, str, str]]:
+    """``[(label's parameter, the label as read, value's parameter, the digits)]``: every national division code a
+    page's lead infobox (`infobox.lead_infobox`) gives under a label naming it (`INFOBOX_LABEL_RE`,
+    `DIVISION_CODE_LABEL_RE`), each run of six or twelve digits of the value (pairs separated by spaces allowed), its
+    references and comments left out. A value under any other label (a postal code, a population) is never read,
+    whatever its digits."""
+    from .capitalpoints import plain, template_params
+    from .infobox import lead_infobox
+
+    box = lead_infobox(wikitext or "")
+    if not box.startswith("{{"):
+        return []
+    params = template_params(box)
+    out = []
+    for key, label in params.items():
+        m = INFOBOX_LABEL_RE.match(key)
+        if not m or not DIVISION_CODE_LABEL_RE.search(label):
+            continue
+        head = m.group(1)
+        value_key = (f"blank{m.group(2)}_info{m.group(3)}" if head.startswith("blank")
+                     else f"{INFOBOX_LABEL_VALUE[head]}{m.group(3)}")
+        value = re.sub(r"<ref[^>/]*/>|<ref[^>]*>.*?</ref>|<!--.*?-->", "", params.get(value_key, ""),
+                       flags=re.DOTALL | re.IGNORECASE)
+        for digits in re.findall(r"(?<!\d)(?<!\d )(\d{2}(?:\s?\d{2}){2}(?:\s?\d{2}){0,3})(?!\s?\d)", value):
+            out.append((key, plain(label), value_key, re.sub(r"\s", "", digits)))
+    return out
+
+
+def table_division_codes(wikitext: str) -> list[str]:
+    """Every national division code a page's division-code tables give, in the page's order: a wikitable is read from
+    a header row whose **first** cell names the division code (`DIVISION_CODE_LABEL_RE`; China's prefecture pages head
+    their table of districts and counties with a link to *Administrative division codes of the People's Republic of
+    China*), and of every row after it **the first cell only**, where that cell is nothing but a run of six or twelve
+    digits (pairs separated by spaces allowed). A table whose division codes stand in another column is not read, and
+    no other column ever is: the same tables list postal codes, six digits ending in zeros (Guangzhou's 510000). A
+    cell's attributes, references, comments, bold and line breaks are left out first."""
+    out = []
+    for table in re.findall(r"^\{\|.*?^\|\}", wikitext or "", flags=re.MULTILINE | re.DOTALL):
+        table = re.sub(r"<ref[^>/]*/>|<ref[^>]*>.*?</ref>|<!--.*?-->", "", table, flags=re.DOTALL | re.IGNORECASE)
+        reading = False
+        for row in re.split(r"\n\|-[^\n]*", table):
+            lines = [line for line in row.split("\n")
+                     if line[:1] in ("|", "!") and not line.startswith(("{|", "|}", "|+"))]
+            if not lines:
+                continue
+            first = _table_first_cell(lines[0])
+            if lines[0].startswith("!") and DIVISION_CODE_LABEL_RE.search(first):
+                reading = True
+            elif reading and re.fullmatch(r"\d{2}(?:\s?\d{2}){2}(?:(?:\s?\d{2}){3})?", first):
+                out.append(re.sub(r"\s", "", first))
+    return out
+
+
+def _table_first_cell(line: str) -> str:
+    """The text of the first cell of a wikitable line (`! a !! b`, `| a || b`): its attributes (`scope="col" | a`),
+    bold and tags left out, a line break read as a space."""
+    cell = re.split(r"\|\||!!", line.lstrip("!|"), maxsplit=1)[0]
+    attributes = re.match(r"^[^\[\]{}|]*=[^\[\]{}|]*\|(?!\|)", cell)
+    cell = cell[attributes.end():] if attributes else cell
+    cell = re.sub(r"<br\s*/?>", " ", re.sub(r"'{2,}", "", cell), flags=re.IGNORECASE)
+    return re.sub(r"<[^>]*>", "", cell).strip()
+
+
+def _find_by_infobox_division_code(store, iso3: str, units, dest: Path | None = None) -> dict:
+    """`INFOBOX_DIVISION_CODES`' search: each unit's Overture county and its item (`_county_items`), the item's
+    English article as the mirror stores it, and the one tier code its lead infobox (`infobox_division_codes`) and its
+    division-code tables (`table_division_codes`, their prefecture-level codes only: a table's other rows are the
+    unit's districts and counties) give together (`division_code`). An item the mirror's indexes hold no article of, a
+    revision the store does not hold, a page giving no code, one whose infobox and tables give two codes between them,
+    and one whose infobox gives a code that is no prefecture's (a county's article), give nothing."""
+    from . import isolinks, wikipedia
+
+    alpha2 = store.alpha3_to_alpha2().get(iso3, "")
+    if not alpha2:
+        raise LookupError(f"no ISO 3166-1 alpha-2 code for {iso3}, which the tier's codes open with")
+    dest = Path(wikipedia.DEST if dest is None else dest)
+    by_item, _by_title = isolinks.item_pages(dest)
+    found, missing = _county_items(store, iso3, units)
+    out = {unit: Answer(None, why) for unit, why in missing.items()}
+    for unit, (item, how, county) in found.items():
+        page = by_item.get(item)
+        if page is None:
+            out[unit] = Answer(None, f"{county} names {item}, for which the mirror's indexes hold no English article")
+            continue
+        record = wikipedia.stored_revision(dest, isolinks.WIKI, page.pageid, page.revid)
+        article = f"`{page.title}` ({page.cite})"
+        if record is None:
+            out[unit] = Answer(None, f"{county} names {item}, whose English article {article} the store does not hold")
+            continue
+        text = record.get("wikitext", "")
+        given = [(f"its infobox gives the division code {digits} (`{value}`, labelled `{label}`)", digits)
+                 for _key, label, value, digits in infobox_division_codes(text)]
+        given += [(f"its division-code table gives the division code {digits} in a row's first cell", digits)
+                  for digits in dict.fromkeys(table_division_codes(text)) if division_code(alpha2, digits)]
+        codes = sorted({division_code(alpha2, digits) for _, digits in given} - {None})
+        lower = [digits for _, digits in given if division_code(alpha2, digits) is None]
+        if not given:
+            out[unit] = Answer(None, f"{county} names {item}, whose English article {article} gives no division code "
+                                     f"in its infobox or a division-code table")
+        elif len(codes) != 1 or lower:
+            # Two codes, or an infobox naming a county's or a township's code: the page is no one prefecture's.
+            gives = ([f"the code{'s' if len(codes) > 1 else ''} {', '.join(codes)}"] if codes else []) + (
+                ["no prefecture-level code"] if lower else [])
+            out[unit] = Answer(None, f"{county} names {item}, whose English article {article} gives the division "
+                                     f"codes {', '.join(d for _, d in given)}, which give {' and '.join(gives)}")
+        else:
+            out[unit] = Answer(codes[0], f"{how} has the English article {article}: "
+                                         f"{'; '.join(dict.fromkeys(where for where, _ in given))}: "
+                                         f"{codes[0]}, its first {DIVISION_CODE_DIGITS} digits")
     return out
 
 
@@ -1194,8 +1567,9 @@ def reference_route(reference: str, dataset: str = "gadm") -> Route:
     Natural Earth's; `COUNTY_ITEM_CODES`, the item's own); or through GeoNames' admin-2 codes, each joined by its point
     lying inside the unit (`ADMIN2_POINTS`), or through the Wikidata item of such an entry (`POINT_ITEMS`); or the units
     of ``dataset``, the one drawing the tier, that a person's codes name (`RULED_UNITS`); or through the link of the
-    country's ISO 3166-2 article that reaches the item's English article (`ARTICLE_LINKS`). Raises ValueError for any
-    other name."""
+    country's ISO 3166-2 article that reaches the item's English article (`ARTICLE_LINKS`); or through the item's
+    national division code, in Wikidata (`DIVISION_CODES`) or in the infobox of its English article
+    (`INFOBOX_DIVISION_CODES`). Raises ValueError for any other name."""
     if reference == COUNTY_ITEMS:
         return Route(reference, frozenset({"Overture", "Natural Earth"}), _find_by_county_item)
     if reference == COUNTY_ITEM_CODES:
@@ -1208,6 +1582,11 @@ def reference_route(reference: str, dataset: str = "gadm") -> Route:
         return Route(reference, frozenset({"code_keys.tsv"}), _find_ruled(dataset))
     if reference == ISO_ARTICLE:
         return Route(reference, frozenset({"Wikipedia", "Overture"}), _find_by_iso_article)
+    if reference == DIVISION_CODES:
+        return Route(reference, frozenset({"Overture", "Wikidata"}), _find_by_county_item_division_code)
+    if reference == INFOBOX_DIVISION_CODES:
+        return Route(reference, frozenset({"Wikipedia"} | ({"Overture"} if dataset != "ovt" else set())),
+                     lambda store, iso3, units: _find_by_infobox_division_code(store, iso3, units))
     if reference in CODAB_TIER:
         return Route(reference, frozenset({"COD-AB"}), _find_by_codab_pcode(CODAB_TIER[reference]))
     if reference == ARTICLE_LINKS:
@@ -1497,13 +1876,24 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
                    f"ground no second-level unit holds is a grey gap). {point}")
         gap_rows.append({"country": iso3, "card": code, "dataset": dataset, "level": str(level), "unit": str(gid),
                          "lon": f"{lon}", "lat": f"{lat}", "#why": why})
-    # The listed ground that is no card: its point must lie in no unit of the tier, or the unit still holds it.
-    for g in sorted((g for g in (listed or {}).values() if g.country == iso3 and not g.is_card), key=lambda g: g.key):
-        holding = [str(u) for u, geometry in zip(frame.index, frame.geometry) if geometry.covers(Point(*g.point))]
+    # The listed ground that is no card: its point must lie in no unit of the tier, or the unit still holds it. A unit
+    # of the tier's own dataset and level listed as no card (a county that is no unit of the register) holds its own.
+    # Nor outside the country's outline, which the tier's gap is cut from (`BoundaryStore.subdivision_gap`): a unit
+    # drawn by another dataset than the outline may reach past it, and the map then finds no part holding the point.
+    no_card = sorted((g for g in (listed or {}).values() if g.country == iso3 and not g.is_card), key=lambda g: g.key)
+    outline = store.country_geometry(iso3) if no_card else None
+    for g in no_card:
+        own = set(g.units) if (g.dataset, g.level) == (dataset, 2) else set()
+        holding = [str(u) for u, geometry in zip(frame.index, frame.geometry)
+                   if str(u) not in own and geometry.covers(Point(*g.point))]
         if holding:
             left_out.append(f"gap {g.key}: ground that is no card by its row in {GAPS_TABLE}, but its point "
                             f"{g.point[0]} {g.point[1]} lies in {', '.join(holding)}: cut it out of the unit "
                             f"(`geometry_repairs.tsv`, `ovt county-cut`) or mend the row")
+        elif outline is not None and not outline.covers(Point(*g.point)):
+            left_out.append(f"gap {g.key}: ground that is no card by its row in {GAPS_TABLE}, but its point "
+                            f"{g.point[0]} {g.point[1]} lies outside {iso3}'s outline, which the tier's gap is cut "
+                            f"from: move the point to the centre of the largest circle inside its ground in the gap")
     return sorted(rows, key=lambda r: r["code"]), sorted(gap_rows, key=lambda r: r["card"]), left_out
 
 
@@ -1566,16 +1956,50 @@ def main(argv: list[str] | None = None) -> int:
                          f"through their Wikidata items ({POINT_ITEMS}), or the codes a person's rows give a unit "
                          f"({RULED_UNITS}), or the stored ISO 3166-2 article's links ({ISO_ARTICLE}), or the "
                          f"article's link to the item's English article ({ARTICLE_LINKS}), or COD-AB's P-code by "
-                         f"geometry and the code a person's row gives it ({', '.join(CODAB_TIER)}); twice for two")
+                         f"geometry and the code a person's row gives it ({', '.join(CODAB_TIER)}), or the national "
+                         f"division code of the item Overture's county names ({DIVISION_CODES}); twice for two")
     ap.add_argument("--pair", action="append", default=[], metavar="NAME,NAME",
                     help="with --measure: two references that must agree, repeated for a tier no one pair covers; a "
                          "unit takes the code of the first pair that agrees")
     ap.add_argument("--pull-items", metavar="ISO3", help="ask Wikidata for a country's items like one unit, with their "
                                                          "codes and GeoNames ids, and store the answer")
+    ap.add_argument("--pull-division-codes", metavar="ISO3",
+                    help=f"ask Wikidata for the national division codes ({DIVISION_CODE_PROPERTY}) of the items a "
+                         f"country's Overture counties name, and store the answers")
+    ap.add_argument("--pull-division-items", metavar="ISO3",
+                    help=f"ask Wikidata for the items whose national division code ({DIVISION_CODE_PROPERTY}) is the "
+                         f"code of a country's card whose Overture county names no item, and store the answers")
     ap.add_argument("--like", metavar="ITEM", help="with --pull-items: one unit of the tier")
     ap.add_argument("--in", dest="country_item", metavar="ITEM", help="with --pull-items: the country's item")
     ap.add_argument("--apply", action="store_true", help="with --measure: add the rows (never touching one there)")
     args = ap.parse_args(argv)
+    if args.pull_division_codes:
+        import datetime
+
+        from .boundaries import BoundaryStore
+        from .config import RunConfig
+
+        iso3 = args.pull_division_codes.upper()
+        store = BoundaryStore.from_config(RunConfig.load(Path("config.toml")))
+        items = [q for q in store.admin2_ovt(iso3)["wikidata"] if q]
+        for path in pull_division_codes(iso3, items, datetime.date.today().isoformat()):
+            print(f"stored {path}")
+        return 0
+    if args.pull_division_items:
+        import datetime
+
+        from .boundaries import BoundaryStore
+        from .config import RunConfig
+
+        iso3 = args.pull_division_items.upper()
+        store = BoundaryStore.from_config(RunConfig.load(Path("config.toml")))
+        items = dataset_frame(store, iso3, "ovt", 2)["wikidata"]
+        codes = sorted(u.code for u in of_country(iso3) if u.dataset == "ovt" and not items.get(u.unit))
+        print(f"{iso3}: {len(codes)} card(s) whose county names no item: {', '.join(codes) or 'none'}")
+        if codes:
+            for path in pull_division_code_items(iso3, codes, datetime.date.today().isoformat()):
+                print(f"stored {path}")
+        return 0
     if args.pull_items:
         import datetime
 

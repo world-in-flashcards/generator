@@ -946,3 +946,42 @@ def test_only_the_maps_the_painted_over_rule_changes_take_its_key(monkeypatch):
             assert stem not in questionmaps.PAINTED_OVER_MAPS | questionmaps.DASH_RULE_MAPS
             assert not _key_moves(monkeypatch, _region_job(["X"], stem, draw_whole=False), sharedmaps, name, -1), \
                 (stem, name)
+
+
+def test_a_plan_is_kept_in_the_build_and_read_back_only_for_the_very_same_inputs(monkeypatch, tmp_path):
+    # A plan of a few hundred cards takes hours: a refusal, the measurement and the rerun must plan it once.
+    import dataclasses
+    from types import SimpleNamespace
+
+    from src.codes import Level
+
+    calls = []
+
+    def fake(stem, regions, codes, width, height, whole_width, zoomed_out, context, lonely, **kw):
+        calls.append(stem)
+        zoomed_out.add("B")
+        lonely.add("C")
+        kw["classes"]["A"] = {"cls": "odd", "zoom": 2}
+        return {"A": (2, 1, 1)}
+
+    monkeypatch.setattr(questionmaps, "plan_tiles", fake)
+    job = questionmaps.QuestionJob("CHN-l2", "X", "CHN", Level.ADM1.value, {"A": "A"}, ("A",), "out",
+                                   SimpleNamespace(build_dir=str(tmp_path)))
+    regions = {"A": box(0, 0, 10, 10), "B": box(20, 0, 30, 10), "C": None}
+    args = (["A"], 800.0, 600.0, 900.0, [box(40, 0, 50, 10)], [])
+    first = questionmaps.planned_tiles(job, regions, *args)
+    assert first == ({"A": (2, 1, 1)}, {"B"}, {"C"}, {"A": {"cls": "odd", "zoom": 2}})
+    assert questionmaps.planned_tiles(job, dict(regions), *args) == first
+    assert calls == ["CHN-l2"]
+    assert len(list((tmp_path / questionmaps.PLAN_CACHE_DIR).glob("CHN-l2-*.pkl"))) == 1
+    # Any input moved plans afresh: a region, the context, the rule, the cards.
+    questionmaps.planned_tiles(job, {**regions, "A": box(0, 0, 10, 11)}, *args)
+    questionmaps.planned_tiles(job, regions, ["A"], 800.0, 600.0, 900.0, [], [])
+    questionmaps.planned_tiles(dataclasses.replace(job, odd_rule=True), regions, *args)
+    questionmaps.planned_tiles(job, regions, ["A", "B"], *args[1:])
+    assert len(calls) == 5
+    # No build directory (a test's job): planned every time, nothing kept.
+    bare = dataclasses.replace(job, config=None)
+    questionmaps.planned_tiles(bare, regions, *args)
+    questionmaps.planned_tiles(bare, regions, *args)
+    assert len(calls) == 7

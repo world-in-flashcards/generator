@@ -269,6 +269,9 @@ class Capitals:
     # Wikidata item -> entries, for the `county` divisions a caller asked for by item: the division a
     # second-level card is, which carries its parent region's code and so is in none of the three above.
     items: dict = field(default_factory=dict, kw_only=True)
+    # county division id -> entries, for the `county` divisions a caller asked for by id: the unit an
+    # Overture-drawn second-level card is drawn from, reached so even where the division names no item.
+    units: dict = field(default_factory=dict, kw_only=True)
     # capital division id -> (lon, lat). Every capital division in 2026-08-19.0 is a point (3,765
     # localities, 21 macrohoods, one neighborhood, one microhood); `--capitals` measures Natural
     # Earth's populated places against it, since a point survives the transliteration a name does not.
@@ -276,19 +279,24 @@ class Capitals:
 
 
 def read_capitals(dest: Path = DEST, release: str = RELEASE, assigned: dict | None = None,
-                  items=()) -> Capitals:
+                  items=(), units=()) -> Capitals:
     """Every capital the release records. ``assigned`` is ``boundaries.OVERTURE_ASSIGNED_CODES``:
     a region Overture leaves uncoded is also indexed under the code the deck gives it, so a
     region of ours reaches it exactly as the Overture reader keyed it.
 
     ``items`` are Wikidata items (`Q...`) of second-level cards: a `county` division carrying one is
-    read too and indexed under it in ``Capitals.items``, and nowhere else, so no first-level join sees it."""
+    read too and indexed under it in ``Capitals.items``, and nowhere else, so no first-level join sees it.
+    ``units`` are division ids of the counties second-level cards are drawn from: each is read too and
+    indexed under its id in ``Capitals.units``, likewise nowhere else."""
     import collections
 
     assigned = assigned or {}
     wanted_items = sorted({q for q in items if re.fullmatch(r"Q[1-9][0-9]*", q or "")})
+    wanted_units = sorted({u for u in units if re.fullmatch(r"[0-9a-f-]{36}", u or "")})
     counties = (f" OR (subtype = 'county' AND wikidata IN ({', '.join(repr(q) for q in wanted_items)}))"
                 if wanted_items else "")
+    counties += (f" OR (subtype = 'county' AND id IN ({', '.join(repr(u) for u in wanted_units)}))"
+                 if wanted_units else "")
 
     import duckdb
 
@@ -314,14 +322,18 @@ def read_capitals(dest: Path = DEST, release: str = RELEASE, assigned: dict | No
             WHERE (subtype IN ('country', 'dependency', 'region'){counties})
               AND len(capital_division_ids) > 0""").fetchall()
     con.close()
-    countries, regions, divisions, by_item = (collections.defaultdict(list) for _ in range(4))
+    countries, regions, divisions, by_item, by_unit = (collections.defaultdict(list) for _ in range(5))
+    unit_set = set(wanted_units)
     for id_, subtype, country, region, qid, capital_ids in rows:
         caps = tuple((c, names[c]) for c in capital_ids if names.get(c))
         if not caps:
             continue
         entry = (id_, caps)
         if subtype == "county":
-            by_item[qid].append(entry)
+            if qid in wanted_items:
+                by_item[qid].append(entry)
+            if id_ in unit_set:
+                by_unit[id_].append(entry)
             continue
         divisions[id_].append(entry)
         if subtype in ("country", "dependency"):
@@ -332,7 +344,7 @@ def read_capitals(dest: Path = DEST, release: str = RELEASE, assigned: dict | No
     # Sorted, because DuckDB's scan order is not stable and the report must be.
     freeze = lambda table: {k: tuple(sorted(v)) for k, v in sorted(table.items())}  # noqa: E731
     return Capitals(freeze(countries), freeze(regions), freeze(divisions), dict(sorted(points.items())),
-                    items=freeze(by_item))
+                    items=freeze(by_item), units=freeze(by_unit))
 
 
 def region_items(dest: Path = DEST, release: str = RELEASE) -> dict[tuple[str, str], tuple[str, ...]]:

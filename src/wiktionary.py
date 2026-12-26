@@ -24,6 +24,12 @@ can compare it with the region's item. The language matters as much: an IPA in a
 is German phonology, which stands only where German is another language of the place and the card's
 own language has none (ruled 2026-09-15).
 
+**A soft redirect is followed, one hop.** English Wiktionary files a Chinese name under its traditional
+spelling; the simplified spelling's entry - the one a card shows - holds only ``{{zh-see|<traditional>}}`` and
+no pronunciation. The entry it names is looked up and stored under the same rules, its index row's ``why``
+naming the title that sent there (``soft redirect: ... whose entry sends its Chinese to ...``). An entry
+answered ``no-transcription`` was not stored, so its redirect is found by parsing it again (``--recheck``).
+
 **Which editions.** :data:`EDITIONS` for every key (English Wiktionary, which has a section per
 language; the other editions were measured on 2026-10-18 and none joined it), plus the Wiktionary of each half's
 own language (``wikipedia.LANGUAGE_WIKIS``) where the sitematrix lists it open.
@@ -71,6 +77,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import dataclasses
 import datetime as dt
 import html as _html
 import json
@@ -184,10 +191,14 @@ class Key:
     half: int            # 1-based position of the half in the native cell
     languages: tuple[str, ...]
     less: str = ""       # the type word taken off, where this is the shortened key
+    via: str = ""        # the title asked, where this key is the entry that title's soft redirect sends to
 
     def why(self) -> str:
-        what = f"{self.code} {self.source} half {self.half} `{self.title}`" if not self.less else \
-            f"{self.code} {self.source} half {self.half} less the type word `{self.less.strip()}`: `{self.title}`"
+        asked = self.via or self.title
+        what = f"{self.code} {self.source} half {self.half} `{asked}`" if not self.less else \
+            f"{self.code} {self.source} half {self.half} less the type word `{self.less.strip()}`: `{asked}`"
+        if self.via:
+            what += f", whose entry sends its Chinese to `{self.title}` ({{{{zh-see}}}})"
         return what + (f" ({' / '.join(self.languages)})" if self.languages else "")
 
 
@@ -205,9 +216,53 @@ def halves(native: str, language: str) -> list[tuple[str, tuple[str, ...]]]:
     return [(p, langs) for p in parts]
 
 
-def less_type_word(half: str) -> tuple[str, str]:
-    """``(shortened, the word taken off)``, or ``("", "")`` where the half carries none."""
-    for where, word in TYPE_WORDS:
+# The words of `type_words.tsv` are type words too, **scoped by country** (ruled 2026-12-24 by Jens Nordmark
+# (@nordmarj), by quiz, as recommended: "Scope by country"): a row's word is stripped only from the cards of the
+# country the row names (`notedata.country_of`), so China's `市`, `自治州`, `地区` and `盟` reach China's cards, CN-TW
+# included, and Taiwan's own `X市` stays whole. They are tried after `TYPE_WORDS`, whose reach is unchanged, the
+# longer first; a word of a script written without spaces (`NO_SPACE_SCRIPT`) is a suffix written on, any other a
+# suffix or prefix set off by a space. The Wiktionary keys, the recordings (`audio`) and the IPA joins (`wikipron`)
+# all read this one list through `less_type_word`.
+#
+# **Read for the countries ruled so far, and no other**: the measurement of 2026-12-24 found that the rows of three
+# other countries would reach names they do not reach today (Bosnia and Herzegovina's `kanton` and `županija`, 13
+# halves; Hong Kong's `區`, 18; South Africa's municipality words, 26, some leaving an inflected remainder such as
+# `tša Mopani`), and a row that changes reach waits for a person's ruling. A country is added here by ruling.
+TYPE_WORD_COUNTRIES = frozenset({"CHN"})
+TYPE_WORDS_TABLE = "type_words.tsv"
+NO_SPACE_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def scoped_forms(word: str) -> tuple[tuple[str, str], ...]:
+    """The forms a `type_words.tsv` word is stripped in, as `TYPE_WORDS` writes them."""
+    if NO_SPACE_SCRIPT.match(word):
+        return (("suffix", word),)
+    return (("suffix", f" {word}"), ("prefix", f"{word} "))
+
+
+_COUNTRY_TYPE_WORDS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {}
+
+
+def country_type_words(country: str, path: Path | None = None) -> tuple[tuple[str, str], ...]:
+    """The forms of the `type_words.tsv` words of ``country`` (and of `*`) that `TYPE_WORDS` does not already hold,
+    the longer first; empty for no country and for a country not in `TYPE_WORD_COUNTRIES`. Read once per table."""
+    from . import notedata
+
+    if country not in TYPE_WORD_COUNTRIES:
+        return ()
+    path = Path(path) if path is not None else datasets.tables(TYPE_WORDS_TABLE)
+    key = (str(path), country)
+    if key not in _COUNTRY_TYPE_WORDS:
+        words = notedata.type_words_for(notedata.load_type_words(path), country)
+        forms = dict.fromkeys(f for w in words for f in scoped_forms(w) if f not in TYPE_WORDS)
+        _COUNTRY_TYPE_WORDS[key] = tuple(sorted(forms, key=lambda f: -len(f[1])))
+    return _COUNTRY_TYPE_WORDS[key]
+
+
+def less_type_word(half: str, country: str = "") -> tuple[str, str]:
+    """``(shortened, the word taken off)``, or ``("", "")`` where the half carries none. ``country`` (an alpha-3, the
+    card's `notedata.country_of`) adds that country's words of `type_words.tsv` (`country_type_words`)."""
+    for where, word in TYPE_WORDS + country_type_words(country):
         if where == "prefix" and half.startswith(word) and len(half) > len(word):
             return half[len(word):].strip(), word
         if where == "suffix" and half.endswith(word) and len(half) > len(word):
@@ -218,6 +273,8 @@ def less_type_word(half: str) -> tuple[str, str]:
 def keys_for(code: str, row: dict[str, str], fields=("placeIPA", "capitalIPA"), only_empty: bool = True) -> list[Key]:
     """The titles one row asks for: per IPA field (empty ones only, by default), each half of the
     native name it transcribes, and each half less a type word the card keeps."""
+    from .notedata import country_of
+
     out = []
     for fld in fields:
         if only_empty and (row.get(fld) or "").strip():
@@ -225,7 +282,7 @@ def keys_for(code: str, row: dict[str, str], fields=("placeIPA", "capitalIPA"), 
         source = SOURCE_OF[fld]
         for n, (half, langs) in enumerate(halves(row.get(source, ""), row.get("language", "")), start=1):
             out.append(Key(half, code, fld, source, n, langs))
-            short, word = less_type_word(half)
+            short, word = less_type_word(half, country_of(code))
             if short:
                 out.append(Key(short, code, fld, source, n, langs, less=word))
     return out
@@ -280,6 +337,24 @@ def sense_items(wikitext: str) -> list[str]:
         else:
             found |= {q.strip() for q in m.group(2).split(",")}
     return sorted(found, key=lambda q: int(q[1:]))
+
+
+# English Wiktionary's soft redirect: a simplified or variant Chinese spelling's entry holds `{{zh-see|<entry>}}`
+# (with an optional kind, `|s`, `|v`) and no pronunciation; the entry under the spelling it names has them.
+ZH_SEE = re.compile(r"\{\{\s*zh-see\s*\|\s*([^|{}\n]+?)\s*(?:\|[^{}]*)?\}\}")
+SOFT_REDIRECT_WIKIS = ("enwiktionary",)
+
+
+def soft_redirects(wikitext: str, title: str = "") -> list[str]:
+    """The entries an entry's `{{zh-see}}` sends its reader to, in order, the entry itself left out."""
+    found = (m.group(1).strip() for m in ZH_SEE.finditer(wikitext or ""))
+    return [t for t in dict.fromkeys(found) if t and t != title]
+
+
+def redirect_keys(keys: list[Key], source: str, target: str) -> list[Key]:
+    """The keys that asked for `source`, asking for the entry its soft redirect names. One hop: a key that came
+    by a redirect is not sent on."""
+    return [dataclasses.replace(k, title=target, via=source) for k in keys if not k.via]
 
 
 def rendered_text(markup: str) -> str:
@@ -474,7 +549,8 @@ def index_row(wiki: str, title: str, keys: list[Key], status: str, pageid="", re
         raise ValueError(f"not a wiktionary status: {status!r}")
     codes = sorted({k.code for k in keys})
     whys = list(dict.fromkeys(k.why() for k in keys))
-    why = "exact title: " + "; ".join(whys[:WHY_CAP]) + (f"; (+{len(whys) - WHY_CAP} more)" if len(whys) > WHY_CAP else "")
+    how = "soft redirect: " if keys and all(k.via for k in keys) else "exact title: "
+    why = how + "; ".join(whys[:WHY_CAP]) + (f"; (+{len(whys) - WHY_CAP} more)" if len(whys) > WHY_CAP else "")
     return {"scope": " ".join(codes), "kind": KIND, "wiki": wiki, "title": title, "pageid": pageid,
             "revid": revid, "file": file, "why": why, "status": status}
 
@@ -507,14 +583,23 @@ def edition_order(by_edition: dict[str, list[str]]) -> list[str]:
 
 
 def settle(dest: Path, http, wiki: str, title: str, keys: list[Key], found: dict, prior: dict, today: str,
-           refresh: bool = False, recheck: bool = False, say=None) -> tuple[str, dict]:
+           refresh: bool = False, recheck: bool = False, say=None, follow: list | None = None) -> tuple[str, dict]:
     """One lookup's answer, stored where it renders an IPA: ``(what, row)``, `what` one of ``missing`` (the
-    row a miss), ``unchanged``, ``no-transcription``, ``error``, ``stored`` (the row an index row)."""
+    row a miss), ``unchanged``, ``no-transcription``, ``error``, ``stored`` (the row an index row).
+
+    Where `follow` is a list, the ``(title, target)`` of each soft redirect the entry's wikitext holds
+    (:func:`soft_redirects`) is added to it - read from the stored file where the entry is unchanged, so
+    an entry not stored and not parsed again (an unchanged ``no-transcription``) gives none."""
+    def sends(wikitext: str) -> None:
+        if follow is not None and wiki in SOFT_REDIRECT_WIKIS and not all(k.via for k in keys):
+            follow.extend((title, target) for target in soft_redirects(wikitext, title))
+
     if found.get("missing"):
         return "missing", {"wiki": wiki, "title": title, "checked": today}
     file = wikipedia.page_file(wiki, found["pageid"])
     stored = wikipedia._stored(Path(dest) / file)
     if not refresh and stored and int(stored.get("revid", 0)) == found["revid"]:
+        sends(stored.get("wikitext", ""))
         return "unchanged", index_row(wiki, title, keys, "reused" if prior.get("status") != "stored" else "stored",
                                       found["pageid"], found["revid"], file)
     if not (refresh or recheck) and prior.get("status") == "no-transcription" and str(prior.get("revid")) == str(found["revid"]):
@@ -524,6 +609,7 @@ def settle(dest: Path, http, wiki: str, title: str, keys: list[Key], found: dict
     except Exception as exc:  # noqa: BLE001
         (say or wikipedia._say)(f"  {wiki} {title!r}: parse failed: {str(exc)[:120]}")
         return "error", index_row(wiki, title, keys, "error", found["pageid"], found["revid"])
+    sends(parsed["wikitext"])
     if not transcriptions(parsed["html"]):
         return "no-transcription", index_row(wiki, title, keys, "no-transcription", found["pageid"], found["revid"])
     file = store(dest, entry_record(wiki, found, parsed, today))
@@ -566,12 +652,27 @@ def pull(dest: Path = DEST, notes_file: Path = NOTES, only: set[str] | None = No
         except Exception as exc:     # noqa: BLE001 - one edition failing is not the end of the pull
             say(f"  {wiki}: lookup failed: {str(exc)[:160]}")
             continue
+        follow: list[tuple[str, str]] = []
         for title in by_edition[edition]:
             pending.discard((wiki, title))
             what, row = settle(dest, http, wiki, title, titles[title], info.get(title, {"missing": True}),
+                               before.get((wiki, title), {}), today, refresh, recheck, say, follow=follow)
+            (misses if what == "missing" else done).append(row)
+            counts[what] += 1
+        settled = {(r["wiki"], r["title"]) for r in done + misses}
+        targets = {t: keys for t, keys in redirected(follow, titles).items() if (wiki, t) not in settled}
+        try:                             # the entries this edition's soft redirects name, one hop
+            found = entry_info(http, wiki, list(targets)) if targets else {}
+        except Exception as exc:     # noqa: BLE001 - the targets wait for a rerun; a failed lookup is no miss
+            say(f"  {wiki}: soft-redirect lookup failed: {str(exc)[:160]}")
+            found, targets = {}, {}
+        for title, keys in targets.items():
+            what, row = settle(dest, http, wiki, title, keys, found.get(title, {"missing": True}),
                                before.get((wiki, title), {}), today, refresh, recheck, say)
             (misses if what == "missing" else done).append(row)
             counts[what] += 1
+            counts["soft redirects followed"] += 1
+        kept = [r for r in kept if (r["wiki"], r["title"]) not in {(d["wiki"], d["title"]) for d in done}]
         wikipedia.write_tsv(dest / INDEX_FILE, INDEX_COLUMNS, kept + merge_index(previous, done, pending))
         say(f"  [{number}/{len(order)}] {wiki}: {len(by_edition[edition])} titles; "
             + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) + f" ({time.time() - started:.0f}s)")
@@ -769,14 +870,30 @@ def widen(row: dict, keys: list[Key]) -> dict | None:
             "why": "; ".join(part for part in (row.get("why", ""), more) if part)}
 
 
+def redirected(follow, titles: dict[str, list[Key]]) -> dict[str, list[Key]]:
+    """``target -> keys``: the entries the soft redirects in `follow` (``(title, target)`` pairs) name, each
+    asked for by the keys of the titles that send there (:func:`redirect_keys`)."""
+    out: dict[str, list[Key]] = {}
+    for source, target in dict.fromkeys(follow):
+        for key in redirect_keys(titles.get(source, []), source, target):
+            if key not in out.setdefault(target, []):
+                out[target].append(key)
+    return {target: keys for target, keys in out.items() if keys}
+
+
 def backfill(dest: Path = DEST, notes_file: Path = NOTES, only: set[str] | None = None,
              editions: tuple[str, ...] = EDITIONS, native: bool = True, only_empty: bool = True, http=None,
-             today: str | None = None, say=None) -> dict:
-    """Ask every lookup a pull plans that no run has answered (:func:`waiting`), and nothing else.
+             today: str | None = None, say=None, recheck: bool = False) -> dict:
+    """Ask every lookup a pull plans that no run has answered (:func:`waiting`), and nothing else - then the
+    entries English Wiktionary's soft redirects name (:func:`soft_redirects`), one hop, as its own pass.
 
     `http` is the run's network, a :class:`Paced` session in a real run: its cap and its stops end the
     run from inside any request, and what was answered before then is already written - the index and the
     misses are saved after every lookup. No row is dropped: the index keeps every entry it held.
+
+    A redirect is read from every entry parsed, and from the stored file of an answered entry, offline. An
+    entry answered ``no-transcription`` is not stored, so its redirect is known only by parsing it again:
+    `recheck` asks those again, as a pull's ``--recheck`` does.
     """
     say = say or wikipedia._say
     dest = Path(dest)
@@ -786,36 +903,32 @@ def backfill(dest: Path = DEST, notes_file: Path = NOTES, only: set[str] | None 
     index = {(r["wiki"], r["title"]): r for r in wikipedia.read_tsv(dest / INDEX_FILE)}
     misses = {(m["wiki"], m["title"]): m for m in wikipedia.read_tsv(dest / MISSES_FILE)}
     counts: collections.Counter = collections.Counter()
+    follow: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
 
     def save() -> None:                  # every row where it stood, the new ones after them
         wikipedia.write_tsv(dest / INDEX_FILE, INDEX_COLUMNS, list(index.values()))
         wikipedia.write_tsv(dest / MISSES_FILE, MISS_COLUMNS, list(misses.values()))
 
-    open_editions = open_wiktionaries(http)
-    dest.mkdir(parents=True, exist_ok=True)
-    wikipedia.write_tsv(dest / EDITIONS_FILE, EDITION_COLUMNS,
-                        [{"edition": e, "checked": today} for e in sorted(open_editions)])
-    by_edition = by_editions(titles, editions, native, open_editions)
-    todo: dict[str, list[str]] = {}
-    for edition in edition_order(by_edition):
-        wiki = wiki_code(edition)
-        for title in by_edition[edition]:
-            row = index.get((wiki, title))
-            if row is not None and row.get("status") in ANSWERED:
-                wider = widen(row, titles[title])
-                if wider:
-                    index[(wiki, title)] = wider
-                    counts["scope widened"] += 1
-            elif (wiki, title) not in misses:
-                todo.setdefault(edition, []).append(title)
-    if counts["scope widened"]:
-        save()
-    lookups, waits = sum(len(v) for v in by_edition.values()), sum(len(v) for v in todo.values())
-    say(f"wiktionary backfill: {waits} lookups wait in {len(todo)} editions; {lookups - waits} of {lookups} are "
-        f"answered already")
+    def answered_row(wiki: str, title: str, keys: list[Key]) -> bool:
+        """Widen an answered row's scope and read its stored redirects; False where the title is to be asked."""
+        row = index.get((wiki, title))
+        if row is None or row.get("status") not in ANSWERED:
+            return (wiki, title) in misses
+        wider = widen(row, keys)
+        if wider:
+            index[(wiki, title)] = wider
+            counts["scope widened"] += 1
+        if recheck and row.get("status") == "no-transcription":
+            return False
+        if row.get("file") and wiki in SOFT_REDIRECT_WIKIS and not all(k.via for k in keys):
+            stored = wikipedia._stored(dest / row["file"]) or {}
+            follow[wiki].extend((title, t) for t in soft_redirects(stored.get("wikitext", ""), title))
+        return True
+
     failures = 0
-    for number, (edition, wanted) in enumerate(todo.items(), start=1):
-        wiki = wiki_code(edition)
+
+    def ask(wiki: str, wanted: list[str], keys_of: dict[str, list[Key]]) -> None:
+        nonlocal failures
         for batch in wikipedia.title_batches(wanted):
             try:
                 info = entry_info(http, wiki, batch)
@@ -829,8 +942,9 @@ def backfill(dest: Path = DEST, notes_file: Path = NOTES, only: set[str] | None 
             failures = 0
             try:
                 for title in batch:
-                    what, row = settle(dest, http, wiki, title, titles[title], info.get(title, {"missing": True}),
-                                       index.get((wiki, title), {}), today, say=say)
+                    what, row = settle(dest, http, wiki, title, keys_of[title], info.get(title, {"missing": True}),
+                                       index.get((wiki, title), {}), today, recheck=recheck, say=say,
+                                       follow=follow[wiki])
                     if what == "missing":
                         misses[(wiki, title)] = row
                         index.pop((wiki, title), None)
@@ -839,8 +953,38 @@ def backfill(dest: Path = DEST, notes_file: Path = NOTES, only: set[str] | None 
                     counts[what] += 1
             finally:                     # whatever ended the batch: what it answered is kept
                 save()
+
+    open_editions = open_wiktionaries(http)
+    dest.mkdir(parents=True, exist_ok=True)
+    wikipedia.write_tsv(dest / EDITIONS_FILE, EDITION_COLUMNS,
+                        [{"edition": e, "checked": today} for e in sorted(open_editions)])
+    by_edition = by_editions(titles, editions, native, open_editions)
+    todo: dict[str, list[str]] = {}
+    for edition in edition_order(by_edition):
+        wiki = wiki_code(edition)
+        for title in by_edition[edition]:
+            if not answered_row(wiki, title, titles[title]):
+                todo.setdefault(edition, []).append(title)
+    if counts["scope widened"]:
+        save()
+    lookups, waits = sum(len(v) for v in by_edition.values()), sum(len(v) for v in todo.values())
+    say(f"wiktionary backfill: {waits} lookups wait in {len(todo)} editions; {lookups - waits} of {lookups} are "
+        f"answered already" + (" (entries without a transcription asked again)" if recheck else ""))
+    for number, (edition, wanted) in enumerate(todo.items(), start=1):
+        wiki = wiki_code(edition)
+        ask(wiki, wanted, titles)
         say(f"  [{number}/{len(todo)}] {wiki}: {len(wanted)} titles; "
             + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    for wiki in sorted(follow):
+        targets = redirected(follow[wiki], titles)
+        if not targets:
+            continue
+        wanted = [t for t, keys in targets.items() if not answered_row(wiki, t, keys)]
+        if counts["scope widened"]:
+            save()
+        say(f"  {wiki}: soft redirects name {len(targets)} entries; {len(wanted)} asked")
+        ask(wiki, wanted, targets)
+        counts["soft redirects followed"] += len(targets)
     return {"counts": counts, "titles": len(titles), "lookups": lookups, "waited": waits}
 
 
@@ -889,7 +1033,7 @@ def run_backfill(args, http=None, say=None) -> int:
               "only_empty": not args.all_cells}
     code = 0
     try:
-        got = backfill(args.dest, args.notes, http=net, say=told, **choice)
+        got = backfill(args.dest, args.notes, http=net, say=told, recheck=getattr(args, "recheck", False), **choice)
         say("wiktionary backfill done: " + (", ".join(f"{k} {v}" for k, v in sorted(got["counts"].items())) or "nothing waited"))
     except CapReached as stop:
         left = waiting(args.dest, args.notes, open_editions=recorded_editions(args.dest), **choice)
@@ -929,7 +1073,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--all-cells", action="store_true", help="ask for filled IPA cells too, to check them")
     ap.add_argument("--refresh", action="store_true", help="re-download every entry found")
     ap.add_argument("--recheck", action="store_true",
-                    help="parse again the entries found to render no transcription, at an unchanged revision too")
+                    help="parse again the entries found to render no transcription, at an unchanged revision too "
+                         "(with --pull or --backfill)")
     ap.add_argument("--backfill", action="store_true",
                     help="ask only the lookups no run has answered; drops no row; capped, paced, resumable")
     ap.add_argument("--plan", action="store_true",
@@ -940,8 +1085,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="with --backfill: stop cleanly once N requests are made; the same command resumes")
     ap.add_argument("--status", action="store_true")
     args = ap.parse_args(argv)
-    if args.backfill and (args.pull or args.refresh or args.recheck):
-        ap.error("--backfill goes alone: --pull, --refresh and --recheck ask again what is answered")
+    if args.backfill and (args.pull or args.refresh):
+        ap.error("--backfill goes alone: --pull and --refresh ask again what is answered")
     choice = {"only": set(args.only) if args.only else None,
               "editions": tuple(args.editions) if args.editions else EDITIONS, "native": not args.no_native,
               "only_empty": not args.all_cells}

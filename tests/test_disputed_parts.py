@@ -103,18 +103,23 @@ def test_artsvashen_is_gadabays_ground(store):
 
 def test_unassigned_ground_constants():
     # Ruled 2026-10-27: Tiris Zemmour's corner, left in no region by release 2026-09-23.1, goes back to MR-11.
-    assert set(boundaries.OVERTURE_UNASSIGNED_GROUND) == {"MR-11"}
+    # Ruled 2026-12-24 ("Lhasa, who runs it"): the Golmud Tibet-Qinghai Industrial Park, in no region, is CN-XZ's.
+    assert set(boundaries.OVERTURE_UNASSIGNED_GROUND) == {"MR-11", "CN-XZ"}
     for (x, y), (x0, y0, x1, y1) in boundaries.OVERTURE_UNASSIGNED_GROUND.values():
         assert x0 < x < x1 and y0 < y < y1
 
 
 @pytest.mark.skipif(not datasets.path("overture/release").exists(), reason="no Overture mirror")
-def test_unassigned_ground_read_by_code_and_point():
+@pytest.mark.parametrize("code", ["MR-11", "CN-XZ"])
+def test_unassigned_ground_read_by_code_and_point(code):
     from shapely.geometry import box
 
-    pieces = boundaries.read_overture_unassigned("MR", boundaries.OVERTURE_UNASSIGNED_GROUND, datasets.path("overture"))
-    point, bounds = boundaries.OVERTURE_UNASSIGNED_GROUND["MR-11"]
-    assert pieces["MR-11"].covers(Point(*point)) and box(*bounds).covers(pieces["MR-11"])
+    # A country's own entries, as `admin1_ovt` passes them.
+    alpha2 = code.split("-")[0]
+    mine = {c: e for c, e in boundaries.OVERTURE_UNASSIGNED_GROUND.items() if c.split("-")[0] == alpha2}
+    pieces = boundaries.read_overture_unassigned(alpha2, mine, datasets.path("overture"))
+    point, bounds = boundaries.OVERTURE_UNASSIGNED_GROUND[code]
+    assert pieces[code].covers(Point(*point)) and box(*bounds).covers(pieces[code])
 
 
 def test_tiris_zemmours_corner_is_mr11s_ground(store):

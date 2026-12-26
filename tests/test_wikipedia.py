@@ -846,3 +846,12 @@ def test_the_pull_reads_the_report_from_the_configured_reports_folder(tmp_path, 
     assert seen == [tmp_path / "configured", tmp_path / "named"]
     with pytest.raises(SystemExit):                              # a named config that is not there is an error
         wp.main(["--dest", str(tmp_path / "w"), "--pull", "--config", str(tmp_path / "absent.toml")])
+
+
+def test_the_command_line_names_a_new_card_wikidata_did_not_answer(tmp_path, monkeypatch):
+    got = {}
+    monkeypatch.setattr(wp, "pull", lambda dest, **kw: got.update(kw) or 0)
+    args = ["--pull", "--no-followups", "--only", "CN-4331", "CN-4404", "--dest", str(tmp_path), "--reports", str(tmp_path)]
+    assert wp.main(args + ["--unanswered", "CN-4331"]) == 0
+    assert got["only"] == {"CN-4331", "CN-4404"} and got["unanswered"] == {"CN-4331"} and got["followups"] is False
+    assert wp.main(args) == 0 and got["unanswered"] == set()

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import csv
 import functools
+import re
 from pathlib import Path
 from . import datasets
 
@@ -107,7 +108,9 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                              ("gb", "swapped"): "GB_SWAPPED_GEOMETRY", ("gb", "misfiled"): "GB_MISFILED_GROUND",
                              ("gb", "islands-from-overture"): "GB_ISLANDS_FROM_OVERTURE",
                              ("ne", "swapped"): "NE_SWAPPED_GEOMETRY",
-                             ("ovt", "county-cut"): "OVERTURE_COUNTY_CUTS"},
+                             ("ovt", "county-cut"): "OVERTURE_COUNTY_CUTS",
+                             ("ovt", "ground-moved"): "OVERTURE_GROUND_MOVED",
+                             ("ovt", "clipped-to-region"): "OVERTURE_CLIPPED_TO_REGION"},
     "text_repairs.tsv": {("gadm", "truncation"): "GADM_TRUNCATIONS", ("gadm", "type-spelling"): "GADM_TYPE_SPELLING",
                          ("gadm", "native-separator"): "GADM_NATIVE_SEPARATOR",
                          ("gadm", "complete-at-32"): "GADM_COMPLETE_AT_32",
@@ -479,15 +482,25 @@ def _one(table, name, r, put, out, where) -> None:
             out[name].setdefault(iso3, {})[unit] = _points(r["points"])
         elif name == "NE_SWAPPED_GEOMETRY":
             put(name, unit, r["to"], where)
-        elif name == "OVERTURE_COUNTY_CUTS":
+        elif name in ("OVERTURE_COUNTY_CUTS", "OVERTURE_GROUND_MOVED"):
             ds, *rest = r["source"].split(" ")
             if ds == "ovt" and len(rest) == 1:
                 clip = (ds, None, rest[0])
-            elif ds == "cod" and len(rest) == 2:
+            elif ds in ("cod", "gadm") and len(rest) == 2:
                 clip = (ds, int(rest[0]), rest[1])
             else:
-                raise ValueError(f"source {r['source']!r} is not `ovt <division id>` or `cod <level> <P-code>`")
-            out[name][unit] = out[name].get(unit, ()) + ((iso3, clip, _point(r["point"])),)
+                raise ValueError(f"source {r['source']!r} is not `ovt <division id>`, `cod <level> <P-code>` or "
+                                 "`gadm <level> <GID>`")
+            if name == "OVERTURE_COUNTY_CUTS":
+                out[name][unit] = out[name].get(unit, ()) + ((iso3, clip, _point(r["point"])),)
+            else:
+                if r["to"] in ("", "-") or r["to"] == unit:
+                    raise ValueError(f"ground moved from {unit} names no other county to move it to")
+                out[name][unit] = out[name].get(unit, ()) + ((iso3, r["to"], clip, _point(r["point"])),)
+        elif name == "OVERTURE_CLIPPED_TO_REGION":
+            if not re.match(r"^[A-Z]{2}-[A-Z0-9]{1,3}$", r["to"]):
+                raise ValueError(f"county {unit} is clipped to {r['to']!r}, which is no region's code")
+            put(name, unit, (iso3, r["to"], _point(r["point"])), where)
     elif table == "text_repairs.tsv":
         if name in ("GADM_COMPLETE_AT_32", "GADM_NON_ADMIN_TYPES"):
             put(name, r["value"], None, where)

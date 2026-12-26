@@ -2267,6 +2267,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--refresh", action="store_true", help="ask Wikidata again and re-download every page")
     ap.add_argument("--only", nargs="*", help="limit to these codes or countries (ISO3); other rows are kept")
     ap.add_argument("--no-followups", action="store_true", help="skip writing followups.tsv")
+    ap.add_argument("--unanswered", nargs="+", metavar="CODE",
+                    help="with --pull --only: regions the Wikidata report was just refreshed for and Wikidata did not "
+                         "answer (a new card whose unit has no item); written as no-record gaps, not refused. A code "
+                         "the report does hold a record for is refused")
     ap.add_argument("--followups", action="store_true",
                     help="rewrite followups.tsv from the stored index and pages, without pulling pages")
     ap.add_argument("--fetch-followups", metavar="KIND",
@@ -2353,7 +2357,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.pull:
         try:
             pull(args.dest, refresh=args.refresh, only=set(args.only) if args.only else None,
-                 reports_dir=reports_dir(), followups=not args.no_followups, planned=units)
+                 reports_dir=reports_dir(), followups=not args.no_followups, planned=units,
+                 unanswered=set(args.unanswered or ()))
         except wikidata.ReportMissing as exc:
             print(f"refused, nothing written: {exc}", file=sys.stderr)
             return 2

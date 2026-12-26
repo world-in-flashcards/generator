@@ -333,3 +333,43 @@ def test_a_region_without_a_code_fails_rather_than_vanishing(tmp_path):
     _gb_file(tmp_path, "IRN", [("IR-01", "Markazi"), (None, "Tehran")])
     with pytest.raises(LookupError, match="Tehran"):
         _gb_store(tmp_path).admin1_gb("IRN")
+
+
+def test_a_failed_render_hands_back_the_maps_that_were_drawn(monkeypatch):
+    # One card's refusal must not cost the maps drawn before it: the caller records them, then raises the failure.
+    import pytest
+
+    from src import cli
+
+    def fake(job):
+        if job.code == "B":
+            raise LookupError("B refuses")
+        return job.code, {"drawn": job.code}
+
+    monkeypatch.setattr(cli, "render_one", fake)
+    monkeypatch.setattr(cli, "_report", lambda *a: None)
+    jobs = [RenderJob(code=c, level=0, country=c, out_path=f"{c}.svg", config=None) for c in "AB"]
+    with pytest.raises(cli.RenderFailed) as failed:
+        _render_all(jobs, workers=1)
+    assert failed.value.finished == {"A": {"drawn": "A"}}
+    assert isinstance(failed.value.error, LookupError)
+
+
+def test_a_failed_question_map_set_hands_back_the_sets_that_were_drawn(monkeypatch):
+    # One set's refusal (an unlisted odd tile) must not cost the sets drawn beside it: the build records them.
+    import pytest
+    from types import SimpleNamespace
+
+    from src import cli, questionmaps
+
+    def fake(job):
+        if job.stem == "B":
+            raise questionmaps.OddTileUnlisted("B refuses")
+        return {"drawn": job.stem}
+
+    monkeypatch.setattr(questionmaps, "render_question", fake)
+    jobs = [SimpleNamespace(stem=s) for s in "ABC"]
+    with pytest.raises(cli.RenderFailed) as failed:
+        cli._render_questions(jobs, workers=1)
+    assert failed.value.finished == [("A", {"drawn": "A"})]
+    assert isinstance(failed.value.error, questionmaps.OddTileUnlisted)

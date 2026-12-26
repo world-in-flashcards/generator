@@ -264,3 +264,27 @@ def test_the_item_index_is_out_of_reach_of_the_first_level_join():
     # The county carries its parent region's code: neither the code nor a division id may reach it.
     assert capitals.overture_join("BE-VAN", "BEL", 1, "ovt", "BE", COUNTIES, None) == ("", ())
     assert capitals.overture_join("BE-VAN", "BEL", 1, "gb", "BE", COUNTIES, None) == ("", ())
+
+
+# --- a second-level card whose county names no Wikidata item: reached by the division id it is drawn from --------
+
+UNITS = Capitals(
+    countries={}, regions={}, divisions={},
+    items={"Q1116": (ENTRY("antwerp-county", "antwerp", "Antwerp"),)},
+    units={"antwerp-county": (ENTRY("antwerp-county", "antwerp", "Antwerp"),),
+           "unnamed-county": (ENTRY("unnamed-county", "seat", "Seat"),)},
+)
+
+
+def test_a_county_naming_no_item_is_reached_by_the_cards_own_division():
+    how, entries = capitals.overture_item_join(("Q763069",), UNITS, "unnamed-county")
+    assert how == "division-unit"
+    assert capitals.overture_columns(entries) == (("Seat",), ("unnamed-county",), ("seat",))
+    assert capitals.overture_item_join((), UNITS, "unnamed-county")[0] == "division-unit"
+
+
+def test_the_item_join_comes_first_and_an_unknown_unit_joins_nothing():
+    assert capitals.overture_item_join(("Q1116",), UNITS, "unnamed-county")[0] == "wikidata-item"
+    assert capitals.overture_item_join(("Q1118",), UNITS, "no-such-county") == ("", ())
+    assert capitals.overture_item_join(("Q1118",), UNITS) == ("", ())
+    assert capitals.overture_item_join(("Q1118",), COUNTIES, "unnamed-county") == ("", ())   # a table read without units

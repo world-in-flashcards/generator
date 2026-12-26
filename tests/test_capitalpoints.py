@@ -476,3 +476,15 @@ def test_an_answer_cached_before_revisions_were_kept_is_decided_as_it_was():
     old["content_revid"] = 1250          # the wikitext was read a revision later, and the cite names lastrevid
     row = cp.decide(_plan("Gamprin"), {"title:Gamprin": old})
     assert (row["revid"], row["note"]) == (1234, "wikitext read at revid 1250")
+
+
+# ------------------------------------------------------------- a city whose capital is the city itself
+
+def test_a_city_whose_capital_is_itself_asks_no_p36_page():
+    # Ruled 2026-12-24 by Jens Nordmark (@nordmarj): a prefecture-level city's P36 names a district within it,
+    # never its capital.
+    found = {"X": [{"scope": "X", "pageid": "7"}]}
+    assert cp.city_itself({"category": "prefecture-level city"})
+    assert not cp.city_itself({"category": "prefecture"}) and not cp.city_itself({})
+    assert cp.followups_of("X", {"category": "prefecture-level city"}, found) == []
+    assert cp.followups_of("X", {"category": "prefecture"}, found) == found["X"]

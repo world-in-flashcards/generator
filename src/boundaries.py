@@ -372,6 +372,160 @@ def cut_county(county: BaseGeometry, clip: BaseGeometry, point: tuple[float, flo
     return left
 
 
+# Ground an Overture county holds that the law gives another county, moved to it as a second level is read
+# (`BoundaryStore.admin2_ovt`), and with it from the one's region to the other's (`BoundaryStore.admin1_ovt`): the
+# Tanggula exclave of Golmud, which the law places in Qinghai's Haixi and Overture draws inside Tibet's Nagqu. The
+# ground moved is the giving county's land inside another polygon, named by its own key: an Overture division's land
+# area (``("ovt", None, division id)``), a COD-AB unit (``("cod", level, P-code)``) or a GADM unit (``("gadm",
+# level, GID)``). A guard point inside the ground must lie in the giver and the clip and not in the receiver before
+# the move, and in the receiver after it, so a release that redraws either county refuses the row. A fragment the
+# clip's line cuts off the giver goes to the receiver where it touches the receiver and every other county it
+# touches lies in the receiver's region (`move_county_ground`), so the counties stay nested in their regions. A
+# county whose whole ground is moved (its own land area the clip) is folded into the receiver and leaves the frame:
+# Pingtan into Fuzhou and Xiong'an into Baoding, areas Overture draws as counties that the law keeps inside those
+# prefecture-level cities. **Ids and keys only, never names**; a county the release does not hold, or a move that adds no ground, refuses
+# the country. giving county division id -> ((country, receiving county division id, clip, guard point), ...).
+# The rows: assets/notes/geometry_repairs.tsv, rows `ovt ground-moved`.
+OVERTURE_GROUND_MOVED: dict[str, tuple[tuple[str, str, tuple[str, int | None, str], tuple[float, float]], ...]] = \
+    _JUDGEMENTS['OVERTURE_GROUND_MOVED']
+
+
+def move_county_ground(frame: gpd.GeoDataFrame, iso3: str, clip_of, moves: dict | None = None
+                       ) -> tuple[gpd.GeoDataFrame, dict[str, tuple[BaseGeometry, BaseGeometry]]]:
+    """``(frame with every move :data:`OVERTURE_GROUND_MOVED` (or ``moves``) gives the country made, {region code:
+    (ground its counties gained, ground they lost)})``, each region's net change, the union of its counties after
+    against before, so a move inside one region changes none; a county left with no ground, or folded into one that
+    already holds all of it, is not in the frame returned. ``frame`` is a country's Overture
+    counties by division id, with each county's `region`; ``clip_of(clip)`` reads a clip's polygon.
+
+    Each move is `move_pieces`'s: the giver's land inside the clip goes to the receiver and leaves every other
+    county, and a fragment cut off a giver that touches the receiver and no other county goes with it. **A fragment
+    that also touches other counties goes too where all of them lie in the receiver's region**: a clip's line never
+    follows Overture's, and what lies between them along the receiver's region's other counties would otherwise
+    stay an enclave of the giver's region (measured 2026-12-23 on Tanggula: 51 fragments of Nagqu, 65 km2 in all,
+    each touching Haixi and Yushu). Raises LookupError for a county the frame does not hold and where the guard
+    point does not lie where the row says, before or after."""
+    from shapely.geometry import Point
+
+    moves = OVERTURE_GROUND_MOVED if moves is None else moves
+    mine = [(giver, receiver, clip, point) for giver, entries in sorted(moves.items())
+            for country, receiver, clip, point in entries if country == iso3]
+    if not mine:
+        return frame, {}
+    lost = sorted({c for giver, receiver, _, _ in mine for c in (giver, receiver)} - set(frame.index))
+    if lost:
+        raise LookupError(f"boundaries.OVERTURE_GROUND_MOVED: Overture's counties of {iso3} hold no {', '.join(lost)}")
+    first = {c: g for c, g in zip(frame.index, frame.geometry)}
+    regions = {c: frame.loc[c, "region"] for c in frame.index}
+    for giver, receiver, clip, point in mine:
+        if giver not in frame.index or receiver not in frame.index:
+            raise LookupError(f"boundaries.OVERTURE_GROUND_MOVED: {giver} or {receiver} was folded by an earlier row")
+        label = f"boundaries.OVERTURE_GROUND_MOVED {giver} to {receiver} by {' '.join(map(str, clip))}"
+        guard = Point(*point)
+        piece = make_valid(frame.loc[giver, "geometry"].intersection(make_valid(clip_of(clip))))
+        if not frame.loc[giver, "geometry"].covers(guard) or not piece.covers(guard):
+            raise LookupError(f"{label}: the giver's ground in the clip no longer holds the guard point {point}")
+        if clip == ("ovt", None, giver) and piece.difference(frame.loc[receiver, "geometry"]).area <= 0:
+            # A county folded whole into one that already holds all its ground (Overture's Fuzhou holds Pingtan's)
+            # only leaves the frame.
+            frame = frame.drop(index=giver)
+            continue
+        if frame.loc[receiver, "geometry"].covers(guard):
+            raise LookupError(f"{label}: the receiver already holds the guard point {point}: Overture redrew it")
+        before = frame.loc[giver, "geometry"]
+        frame = _readers.move_pieces(frame, receiver, [piece], label=label)
+        region = frame.loc[receiver, "region"]
+        old_parts = list(getattr(before, "geoms", [before]))
+        now = frame.loc[giver, "geometry"]
+        if now.is_empty or now.area <= 0:
+            frame = frame.drop(index=giver)
+            if not frame.loc[receiver, "geometry"].covers(guard):
+                raise LookupError(f"{label}: the receiver does not hold the guard point {point} after the move")
+            continue
+        parts = sorted(getattr(now, "geoms", [now]), key=lambda p: p.area)
+        kept, taken = [parts[-1]], []
+        for part in parts[:-1]:
+            existed = any(abs(part.area - q.area) <= 1e-9 * q.area and part.intersects(q) for q in old_parts)
+            near = [c for c, g in zip(frame.index, frame.geometry)
+                    if c != giver and part.distance(g) <= PIECE_TOUCH_DEG]
+            if (not existed and receiver in near
+                    and all(frame.loc[c, "region"] == region for c in near)):
+                taken.append(part)
+            else:
+                kept.append(part)
+        if taken:
+            frame.loc[giver, "geometry"] = union_all(kept)
+            frame.loc[receiver, "geometry"] = union_all([frame.loc[receiver, "geometry"], *taken])
+        if not frame.loc[receiver, "geometry"].covers(guard):
+            raise LookupError(f"{label}: the receiver does not hold the guard point {point} after the move")
+    changed = sorted({regions[c] for c, g in first.items()
+                      if c not in frame.index or not g.equals(frame.loc[c, "geometry"])})
+    changes = {}
+    for region in changed:
+        before = union_all([g for c, g in first.items() if regions[c] == region])
+        after = union_all([g for c, g in zip(frame.index, frame.geometry) if regions[c] == region])
+        gained, lost = make_valid(after.difference(before)), make_valid(before.difference(after))
+        if gained.area > 0 or lost.area > 0:
+            changes[region] = (gained, lost)
+    return frame, changes
+
+
+# Overture counties clipped to their region's ground as a second level is read (`BoundaryStore.admin2_ovt`): a
+# release's county land may hold ground its region's land leaves out, harbour and estuary water most of it (Xiamen's
+# county 317 of its 1,914 km2 outside CN-FJ's land, Haikou's 301 of 2,549 outside CN-HI's), so a city's coast would not
+# be its province's, and a county would fail `secondlevel.PARENT_SHARE`. A row names the county by its division id, the
+# region it is clipped to by its code (the county's own `region`), and a guard point in the county's ground outside the
+# region, which must lie there before the clip, so a release that redraws either refuses the row. The region's ground
+# is `admin1_ovt`'s, every repair of the region made, so city and province agree on every card. **Ids and codes only,
+# never names**; a county the frame does not hold, one Overture files under another region, or a clip that leaves
+# nothing refuses the country. county division id -> (country, region code, guard point). The rows:
+# assets/notes/geometry_repairs.tsv, rows `ovt clipped-to-region`.
+OVERTURE_CLIPPED_TO_REGION: dict[str, tuple[str, str, tuple[float, float]]] = \
+    _JUDGEMENTS['OVERTURE_CLIPPED_TO_REGION']
+
+
+def _polygonal(geometry: BaseGeometry) -> BaseGeometry:
+    """``geometry``'s polygons only: an intersection's lines and points where two outlines share an edge dropped."""
+    import shapely
+
+    parts = [p for p in shapely.get_parts(geometry) if p.geom_type in ("Polygon", "MultiPolygon")]
+    return union_all(parts) if parts else shapely.Polygon()
+
+
+def clip_counties_to_regions(frame: gpd.GeoDataFrame, iso3: str, region_of, clips: dict | None = None
+                             ) -> gpd.GeoDataFrame:
+    """``frame`` (a country's Overture counties by division id, each with its `region`) with every county
+    :data:`OVERTURE_CLIPPED_TO_REGION` (or ``clips``) names for the country clipped to its region's ground,
+    ``region_of(code)``. Raises LookupError for a county the frame does not hold, one whose `region` is not the row's,
+    a guard point no longer in the county's ground outside the region (Overture redrew one of them: remove the row),
+    and a clip that leaves the county no ground."""
+    from shapely.geometry import Point
+
+    clips = OVERTURE_CLIPPED_TO_REGION if clips is None else clips
+    mine = sorted((county, region, point) for county, (country, region, point) in clips.items() if country == iso3)
+    if not mine:
+        return frame
+    lost = sorted(county for county, _, _ in mine if county not in frame.index)
+    if lost:
+        raise LookupError(f"boundaries.OVERTURE_CLIPPED_TO_REGION: Overture's counties of {iso3} hold no "
+                          f"{', '.join(lost)}")
+    frame = frame.copy()
+    for county, region, point in mine:
+        label = f"boundaries.OVERTURE_CLIPPED_TO_REGION {county} to {region}"
+        if frame.loc[county, "region"] != region:
+            raise LookupError(f"{label}: Overture files the county under {frame.loc[county, 'region']}")
+        ground, guard = make_valid(region_of(region)), Point(*point)
+        before = frame.loc[county, "geometry"]
+        if not before.covers(guard) or ground.covers(guard):
+            raise LookupError(f"{label}: the guard point {point} no longer lies in the county's ground outside the "
+                              f"region: Overture redrew one of them; remove the row")
+        after = _polygonal(make_valid(before.intersection(ground)))
+        if after.is_empty or after.area <= 0:
+            raise LookupError(f"{label}: the clip leaves the county no ground")
+        frame.loc[county, "geometry"] = after
+    return frame
+
+
 # World Bank Official Boundaries (`src/worldbank.py`, version 3 of 2026-09-10) draw a country's cards
 # where `subdivision_sources.toml` names `wb`. Its admin-1 units are keyed on SALB-style codes
 # (`ADM1CD_c`, `AGO019`) nothing else knows, so every unit of such a country is given its deck code
@@ -3359,6 +3513,23 @@ class BoundaryStore:
             gdf = cut_units(gdf, {code: (*entry[:4], self._unit_clip(code, entry[4], iso3))
                                   for code, entry in sorted(cut.items())})
             gdf["code"] = gdf.index
+        moved = self.county_ground_moved(iso3)
+        if moved:
+            # A county's ground moved to another (`OVERTURE_GROUND_MOVED`) moves between their regions with it: each
+            # region loses what its counties no longer hold and gains what they hold anew, so the counties stay nested.
+            from shapely import union_all
+
+            net = dict(moved)
+            missing = sorted(r for r in net if r not in gdf.index)
+            if missing:
+                raise LookupError(f"boundaries.OVERTURE_GROUND_MOVED: Overture {overture.RELEASE} draws no region "
+                                  f"{', '.join(missing)} of {iso3}")
+            for region, (_gained, lost) in sorted(net.items()):
+                if not lost.is_empty:
+                    gdf.loc[region, "geometry"] = make_valid(gdf.loc[region, "geometry"].difference(lost))
+            for region, (gained, _lost) in sorted(net.items()):
+                if not gained.is_empty:
+                    gdf.loc[region, "geometry"] = make_valid(union_all([gdf.loc[region, "geometry"], gained]))
         kept = {code: gid for gid, code in OVERTURE_KEPT_GADM.items() if code.split("-")[0] == alpha2}
         if kept:
             # A card kept on GADM's unit (`OVERTURE_KEPT_GADM`) takes that unit's geometry, as GADM's frame draws it.
@@ -3418,12 +3589,34 @@ class BoundaryStore:
         the county none of its own, so a county is reached on geometry and identified by its item
         (`secondlevel.measure`); the frame of a second level drawn from it is `second_level_frame`'s. A county
         :data:`OVERTURE_COUNTY_CUTS` names is read less the ground the law gives no part of it (the Philippines'
-        independent cities Overture draws inside their provinces), so the tier's gap holds that ground.
+        independent cities Overture draws inside their provinces), so the tier's gap holds that ground; ground
+        :data:`OVERTURE_GROUND_MOVED` names is moved to the county the law gives it; and a county
+        :data:`OVERTURE_CLIPPED_TO_REGION` names is clipped to its region's ground as `admin1_ovt` draws it.
         Raises FileNotFoundError where the mirror is absent and LookupError where Overture
         has no county for the country, never an empty frame.
         """
         if iso3 in self._admin2_ovt:
             return self._admin2_ovt[iso3]
+        gdf = self._admin2_ovt_moved(iso3)
+        if any(country == iso3 for country, _, _ in OVERTURE_CLIPPED_TO_REGION.values()):
+            # Read after the moves, which `admin1_ovt` reads the regions' changes from (`county_ground_moved`).
+            regions = self.admin1_ovt(iso3)
+            missing = sorted({region for country, region, _ in OVERTURE_CLIPPED_TO_REGION.values()
+                              if country == iso3 and region not in regions.index})
+            if missing:
+                raise LookupError(f"boundaries.OVERTURE_CLIPPED_TO_REGION: {iso3}'s regions hold no "
+                                  f"{', '.join(missing)}")
+            gdf = clip_counties_to_regions(gdf, iso3, lambda code: regions.loc[code, "geometry"])
+        self._admin2_ovt[iso3] = gdf
+        return gdf
+
+    def _admin2_ovt_moved(self, iso3: str) -> gpd.GeoDataFrame:
+        """`admin2_ovt`'s frame before any county is clipped to its region: read, cut and moved. `admin1_ovt` reads
+        the regions' changes from it (`county_ground_moved`), so the regions are drawn before the counties are clipped
+        to them."""
+        cache = self.__dict__.setdefault("_admin2_ovt_moved_cache", {})
+        if iso3 in cache:
+            return cache[iso3]
         import duckdb
         from shapely import wkb
 
@@ -3443,7 +3636,7 @@ class BoundaryStore:
         # The geometry as the WKB it is stored as, as `admin1_ovt` reads it.
         con.execute("SET enable_geoparquet_conversion = false")
         rows = con.execute(f"""
-            SELECT a.division_id, a.geometry, d.wikidata, d.names.common['en'], d.names."primary"
+            SELECT a.division_id, a.geometry, d.wikidata, d.names.common['en'], d.names."primary", d.region
             FROM read_parquet('{area}') a JOIN read_parquet('{division}') d ON d.id = a.division_id
             WHERE a.country = ? AND a.subtype = 'county' AND a.is_land""", [alpha2]).fetchall()
         con.close()
@@ -3451,14 +3644,26 @@ class BoundaryStore:
             raise LookupError(f"Overture has no counties for {iso3}")
         gdf = gpd.GeoDataFrame(
             {"division": [r[0] for r in rows], "wikidata": [_text(r[2]) for r in rows],
-             "name_en": [_text(r[3]) or _text(r[4]) for r in rows], "name_local": [_text(r[4]) for r in rows]},
+             "name_en": [_text(r[3]) or _text(r[4]) for r in rows], "name_local": [_text(r[4]) for r in rows],
+             "region": [_text(r[5]) for r in rows]},
             geometry=[wkb.loads(bytes(r[1])) for r in rows], crs="EPSG:4326")
         if not gdf["division"].is_unique:
             gdf = gdf.dissolve(by="division", as_index=False, sort=True, aggfunc="first")
         gdf = gdf.set_index("division", drop=False).sort_index()
         gdf = cut_counties(gdf, iso3, lambda clip: self._county_clip(iso3, clip))
-        self._admin2_ovt[iso3] = gdf
+        gdf, moved = move_county_ground(gdf, iso3, lambda clip: self._county_clip(iso3, clip))
+        self.__dict__.setdefault("_county_ground_moved", {})[iso3] = moved
+        cache[iso3] = gdf
         return gdf
+
+    def county_ground_moved(self, iso3: str) -> dict[str, tuple[BaseGeometry, BaseGeometry]]:
+        """``{region code: (ground its counties gained, ground they lost)}`` for each of the country's regions whose
+        counties :data:`OVERTURE_GROUND_MOVED` changes (`move_county_ground`); empty where no row names the country,
+        without reading the counties."""
+        if not any(country == iso3 for entries in OVERTURE_GROUND_MOVED.values() for country, *_ in entries):
+            return {}
+        self._admin2_ovt_moved(iso3)
+        return self.__dict__["_county_ground_moved"][iso3]
 
     def admin2_cod(self, iso3: str) -> gpd.GeoDataFrame:
         """OCHA COD-AB's second-level units of one country (its `admin2` layer), by P-code, from the pinned edition
@@ -3476,7 +3681,8 @@ class BoundaryStore:
         return self._admin2_cod[iso3]
 
     def _county_clip(self, iso3: str, clip: tuple[str, int | None, str]) -> BaseGeometry:
-        """An :data:`OVERTURE_COUNTY_CUTS` clip: an Overture division's land area, or a COD-AB unit, by its own key."""
+        """A clip of :data:`OVERTURE_COUNTY_CUTS` or :data:`OVERTURE_GROUND_MOVED`, by
+        its own key: an Overture division's land area, a COD-AB unit, or a GADM unit of level 3."""
         dataset, level, key = clip
         if dataset == "ovt":
             return self.ovt_division_land([key])[key]
@@ -3484,7 +3690,12 @@ class BoundaryStore:
             from . import codab
 
             return codab.read_unit(iso3, level, key, self.data_dir.parent / "codab")
-        raise ValueError(f"boundaries.OVERTURE_COUNTY_CUTS: no reader for clip dataset {dataset!r}")
+        if dataset == "gadm" and level == 3:
+            units = self.adm3(iso3)
+            if key not in units.index:
+                raise LookupError(f"GADM's third level of {iso3} holds no {key}")
+            return make_valid(units.loc[key].geometry)
+        raise ValueError(f"no reader for clip dataset {dataset!r} at level {level!r}")
 
     def ovt_division_land(self, ids) -> dict:
         """``{division id: its land area}`` for Overture divisions of any subtype, by id, from the pinned mirror:

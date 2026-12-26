@@ -344,3 +344,66 @@ def test_codes_narrow_the_pick_alone(tmp_path):
     with pytest.raises(SystemExit) as error:
         cp.main(["--questions", "--codes", "B"])
     assert error.value.code == 2
+
+
+# ------------------------------------------------------------- a city whose capital is the city itself
+
+# Ruled 2026-12-24 by Jens Nordmark (@nordmarj): a prefecture-level city's capital is the city itself, never a
+# district within it; its point is the city's own place.
+
+def _own(cand, item):
+    from dataclasses import replace
+    return replace(cand, item=item)
+
+
+def test_a_point_tied_to_the_cards_own_item_counts_whatever_its_name():
+    p = cp.pick("X", "City", [_own(gn(0, 0, "City Proper"), "Q1"), _own(ov(1 * KM, 0, "Chengguan"), "Q1")],
+                own_items=("Q1",))
+    assert p.outcome == cp.POINT and chosen_source(p) == cp.GEONAMES
+    assert p.how == {cp.GEONAMES: "own item", cp.OVERTURE: "own item"} and p.city_itself
+
+
+def test_a_point_tied_to_a_district_never_counts_even_where_it_names_the_city():
+    district = _own(ov(1 * KM, 0, "City"), "Q2")
+    p = cp.pick("X", "City", [_own(gn(0, 0), "Q1"), district], own_items=("Q1",))
+    assert set(p.counting) == {cp.GEONAMES} and district in p.another_place
+    assert "not the card's own item" in cp.why(p)
+
+
+def test_near_a_named_point_is_not_enough_for_a_city_itself():
+    # Without the rule, Overture's unnamed point 2 km away counts as the same place; under it, it does not.
+    cands = [gn(0, 0, "City"), ov(2 * KM, 0, "Gucheng")]
+    assert set(cp.pick("X", "City", cands).counting) == {cp.GEONAMES, cp.OVERTURE}
+    assert set(cp.pick("X", "City", cands, own_items=("Q1",)).counting) == {cp.GEONAMES}
+
+
+def test_a_point_tied_to_no_item_counts_where_it_names_the_city():
+    p = cp.pick("X", "City", [ne(0, 0, "City"), wp(1 * KM, 0, "City")], own_items=("Q1",))
+    assert set(p.counting) == {cp.NATURAL_EARTH, cp.WIKIPEDIA}
+
+
+def test_the_citys_own_place_and_a_point_far_from_it_make_a_question():
+    p = cp.pick("X", "City", [_own(gn(0, 0), "Q1"), _own(ov(80 * KM, 0, "City"), "Q1")], own_items=("Q1",))
+    assert p.outcome == cp.QUESTION and p.kind == cp.DISAGREE
+
+
+def test_the_rule_is_named_in_the_row_and_a_row_without_it_is_unchanged():
+    city = cp.pick("X", "City", [_own(gn(0, 0), "Q1")], own_items=("Q1",))
+    plain = cp.pick("X", "City", [gn(0, 0, "City")])
+    assert cp.CITY_ITSELF_RULE in cp.why(city) and cp.CITY_ITSELF_RULE not in cp.why(plain)
+    assert not cp.PERSON.search(cp.CITY_ITSELF_RULE)      # the row stays the tool's, never a person's
+
+
+def test_pick_all_hands_each_card_its_own_items():
+    cities = {"A": ["City"], "B": ["Town"]}
+    found = {"A": [_own(gn(0, 0, "City"), "Q1"), _own(ov(1 * KM, 0, "City"), "Q9")],
+             "B": [gn(0, 0, "Town"), ov(1 * KM, 0, "Elsewhere")]}
+    a, b = cp.pick_all(cities, found, cp.own_items_of({cp.CITY_ITSELF_NOTE: ["A: Q1"]}))
+    assert set(a.counting) == {cp.GEONAMES} and a.city_itself
+    assert set(b.counting) == {cp.GEONAMES, cp.OVERTURE} and not b.city_itself
+
+
+def test_own_items_of_reads_the_gather_note():
+    assert cp.own_items_of({cp.CITY_ITSELF_NOTE: ["CN-3501: Q1 Q2", "CN-3502:"]}) == {
+        "CN-3501": ("Q1", "Q2"), "CN-3502": ()}
+    assert cp.own_items_of({}) == {}

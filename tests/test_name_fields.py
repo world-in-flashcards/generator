@@ -187,6 +187,19 @@ def test_a_row_does_not_mix_unrelated_scripts_in_its_native_names():
         "IN-DH": {"DEVANAGARI", "GUJARATI"},  # Hindi and Gujarati
         "IN-SK": {"DEVANAGARI", "TIBETAN"},   # Nepali and Sikkimese
     }
+    # China's prefecture-level units, bilingual where a region-wide source makes the language official in them
+    # (ruled 2026-12-23): Mongolian, Korean, Yi, Tibetan and Uyghur beside Chinese.
+    for codes, script in (
+        ("CN-1501 CN-1502 CN-1503 CN-1504 CN-1505 CN-1506 CN-1507 CN-1508 CN-1509 CN-1522 CN-1525 CN-1529 "
+         "CN-6328", "MONGOLIAN"),
+        ("CN-2224", "HANGUL"),
+        ("CN-5134 CN-5325", "YI"),
+        ("CN-5401 CN-5402 CN-5403 CN-5404 CN-5405 CN-5406 CN-5425 CN-6322 CN-6323 CN-6325 CN-6326 CN-6327",
+         "TIBETAN"),
+        ("CN-6501 CN-6502 CN-6504 CN-6505 CN-6523 CN-6527 CN-6528 CN-6529 CN-6530 CN-6531 CN-6532 CN-6540 "
+         "CN-6542 CN-6543", "ARABIC"),
+    ):
+        BILINGUAL.update({code: {script, "CJK"} for code in codes.split()})
     from src.notedata import country_of
 
     mixed = []

@@ -312,6 +312,40 @@ class Card(_engine.Card):
         eng._rc[rc.value] = rc
         super().__init__(eng, rc.value, rc.country)
 
+    def _pieces_of(self, kind: str, row: int) -> list:
+        """`wif_map.engine.Card._pieces_of`, except where it refuses: a world, cut or gap row that holds a replaced
+        Natural Earth lake only in part, and stores no share of it. There each such lake is split by the row's own
+        outline at full detail, the geometry its stored lake areas were measured on (`store.build_layer`): the row
+        takes the lake within it. Ruled 2026-12-24 by Jens Nordmark (@nordmarj), "Split it, in the generator":
+        Shuifeng Reservoir replaces Supung Reservoir, 61% in China and 39% in North Korea, on 69 cards that drew one
+        of them as context. Every card the renderer draws is drawn as before."""
+        try:
+            return super()._pieces_of(kind, row)
+        except LookupError:
+            if kind not in ("world", "cut", "gap"):
+                raise
+        layer = {"world": self.eng.entries.world.countries, "cut": self.pc.world_cut,
+                 "gap": self.sc.gap_parts}[kind]
+        if kind == "gap":
+            geom = self.sc.gap_full[int(row)]
+        else:
+            geom = self.eng.today().countries().geometry[layer.labels[int(row)]]
+        ground = shapely.make_valid(P.heal(geom)[0])
+        replaced, full, out = self.replaced(), self.eng.entries.world.lakes.full, []
+        for li, a, ai in layer.lakes[int(row)]:
+            if li not in replaced:
+                continue
+            g = full[li]
+            if layer.healed[int(row)] and shapely.bounds(g)[2] < 0:
+                g = shapely.affinity.translate(g, xoff=360.0)
+            if ai < (1.0 - _engine.LAKE_WHOLE_SLACK) * a:
+                g = P.areal(shapely.intersection(ground, shapely.make_valid(g)))
+                if g.is_empty:
+                    continue
+            out.append(g)
+        self._pieces[(kind, int(row))] = out
+        return out
+
     def draw(self, plan: dict, out: Path, *args, **kwargs) -> dict:
         """`wif_map.engine.Card.draw`, except on a card `sea_tint_cards.tsv` lists, whose main map draws no sea tint
         (ruled 2026-12-19 by Jens Nordmark (@nordmarj); `src/seatint.py`). The plan is decided as before, so the waters
@@ -467,19 +501,34 @@ class Card(_engine.Card):
     def _gap_units_projected(self, view) -> dict:
         """The listed gaps' ground (`Engine.gap_units`) projected as the canvas is, by key. Ground that is no card is
         first cut to the tier's gap as it is drawn (`gap_full`): its dataset may draw it out into the sea (an Overture
-        locality), and only the gap's ground is grey on the map."""
+        locality), and only the gap's ground is grey on the map. The ground in longitude and latitude is cut once per
+        country and engine, and projected once per canvas: `gap_divides` and `no_card_divides` both read it."""
+        for seen, projected in getattr(self, "_gap_units_by_view", []):
+            if seen is view:
+                return projected
+        keys, lonlat = self._gap_units_lonlat()
+        projected = P.project_geoms(lonlat, view.crs)
+        projected = {key: shapely.make_valid(geom) for key, geom in zip(keys, projected)}
+        self._gap_units_by_view = [*getattr(self, "_gap_units_by_view", []), (view, projected)]
+        return projected
+
+    def _gap_units_lonlat(self) -> tuple:
+        """The listed gaps' keys, sorted, and their ground in longitude and latitude, healed, as `_gap_units_projected`
+        projects it; kept on the engine by country, since it is the same for every card of the country."""
         from . import secondlevel
 
-        units = self.eng.gap_units(self.iso3)
-        keys = sorted(units)
-        no_card = {gap.key for gap in secondlevel.gaps_of(self.iso3) if not gap.is_card}
-        ground = None
-        if no_card:
-            ground = shapely.make_valid(shapely.union_all(list(self.sc.gap_full)))
-        lonlat = [shapely.make_valid(units[key]).intersection(ground) if key in no_card else units[key]
-                  for key in keys]
-        projected = P.project_geoms([P.heal(geom)[0] for geom in lonlat], view.crs)
-        return {key: shapely.make_valid(geom) for key, geom in zip(keys, projected)}
+        cache = self.eng.__dict__.setdefault("_gap_units_lonlat", {})
+        if self.iso3 not in cache:
+            units = self.eng.gap_units(self.iso3)
+            keys = sorted(units)
+            no_card = {gap.key for gap in secondlevel.gaps_of(self.iso3) if not gap.is_card}
+            ground = None
+            if no_card:
+                ground = shapely.make_valid(shapely.union_all(list(self.sc.gap_full)))
+            lonlat = [shapely.make_valid(units[key]).intersection(ground) if key in no_card else units[key]
+                      for key in keys]
+            cache[self.iso3] = (keys, [P.heal(geom)[0] for geom in lonlat])
+        return cache[self.iso3]
 
     def listed_gap_rows(self) -> frozenset:
         """The rows of the tier's gap that are listed - first-level cards, and ground that is no card

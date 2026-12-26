@@ -46,6 +46,65 @@ def test_a_type_word_the_card_keeps_gives_a_second_key(half, short, word):
     assert wk.less_type_word(half) == (short, word)
 
 
+# --- type words scoped by country ("Scope by country", ruled 2026-12-24) ------------------------------------------------
+
+def _type_words(tmp_path, rows):
+    path = tmp_path / "type_words.tsv"
+    path.write_text("country\tword\t#note\n" + "".join(f"{c}\t{w}\tseen in a test\n" for c, w in rows),
+                    encoding="utf-8")
+    return path
+
+
+def test_a_type_word_of_type_words_tsv_is_stripped_only_from_its_own_countrys_cards(tmp_path, monkeypatch):
+    path = _type_words(tmp_path, [("CHN", "市"), ("CHN", "自治州"), ("CHN", "地区"), ("CHN", "盟"),
+                                  ("HKG", "區"), ("LVA", "novads")])
+    monkeypatch.setattr(wk, "_COUNTRY_TYPE_WORDS", {})
+    real = wk.country_type_words
+    monkeypatch.setattr(wk, "country_type_words", lambda country, p=None: real(country, path))
+    assert wk.less_type_word("泸州市", "CHN") == ("泸州", "市")
+    assert wk.less_type_word("湘西土家族苗族自治州", "CHN") == ("湘西土家族苗族", "自治州")
+    assert wk.less_type_word("阿里地区", "CHN") == ("阿里", "地区")
+    assert wk.less_type_word("锡林郭勒盟", "CHN") == ("锡林郭勒", "盟")
+    # Taiwan's own cards keep `X市` whole; so does a call that names no country, as before.
+    assert wk.less_type_word("臺北市", "TWN") == ("", "")
+    assert wk.less_type_word("泸州市") == ("", "")
+    assert wk.less_type_word("市", "CHN") == ("", "")              # the word alone is the name
+    # A country not yet ruled reads none of its rows, however they stand (Hong Kong's `區`).
+    assert wk.less_type_word("灣仔區", "HKG") == ("", "")
+    # A word `TYPE_WORDS` holds keeps its own form and order: no second form is added for it.
+    assert wk.less_type_word("Aizkraukles novads", "LVA") == ("Aizkraukles", " novads")
+
+
+def test_the_scoped_forms_and_the_card_country_reach_the_keys_recordings_and_ipa_joins(tmp_path, monkeypatch):
+    from src import audio, wikipron
+
+    path = _type_words(tmp_path, [("CHN", "市"), ("CHN", "自治州")])
+    monkeypatch.setattr(wk, "_COUNTRY_TYPE_WORDS", {})
+    real = wk.country_type_words
+    monkeypatch.setattr(wk, "country_type_words", lambda country, p=None: real(country, path))
+    assert wk.scoped_forms("市") == (("suffix", "市"),)
+    assert wk.scoped_forms("kanton") == (("suffix", " kanton"), ("prefix", "kanton "))
+    assert wk.country_type_words("CHN", path) == (("suffix", "自治州"), ("suffix", "市"))
+    row = {"placeOri": "泸州市", "capitalOri": "台北市", "language": "Mandarin Chinese", "placeIPA": "",
+           "capitalIPA": ""}
+    assert [(k.title, k.less) for k in wk.keys_for("CN-5105", row)] == [
+        ("泸州市", ""), ("泸州", "市"), ("台北市", ""), ("台北", "市")]
+    assert [(k.title, k.less) for k in wk.keys_for("TW-TPE", {**row, "placeOri": "臺北市"})] == [
+        ("臺北市", ""), ("台北市", "")]
+    assert audio.spoken_forms("泸州市", "Mandarin Chinese", "CHN") == [("泸州市", "泸州")]
+    assert audio.spoken_forms("臺北市", "Mandarin Chinese", "TWN") == [("臺北市", "")]
+    assert wikipron.spoken("泸州市", "Mandarin Chinese", "CHN") == ("泸州", "市", False)
+    assert wikipron.spoken("臺北市", "Mandarin Chinese", "TWN") == ("臺北市", "", False)
+
+
+def test_the_live_table_gives_chinas_four_words_and_no_other_countrys_until_ruled():
+    assert set(wk.country_type_words("CHN")) == {("suffix", "市"), ("suffix", "自治州"), ("suffix", "地区"),
+                                                 ("suffix", "盟")}
+    # Measured 2026-12-24: these countries' rows would reach names they do not reach today; they wait for a ruling.
+    assert all(wk.country_type_words(c) == () for c in ("TWN", "HKG", "BIH", "ZAF", "LVA", "BGD", ""))
+    assert wk.less_type_word("台北市", "CHN") == ("台北", "市")         # CN-TW's capital, a card of CHN
+
+
 def test_a_type_word_is_never_inflected_away():
     # Latvian `Aizkraukles novads` less `novads` is the genitive, not the town's nominative.
     assert wk.less_type_word("Aizkraukles novads") == ("Aizkraukles", " novads")
@@ -571,3 +630,98 @@ def test_status_and_plan_write_nothing(malta, capsys):
     out = capsys.readouterr().out
     assert "3 titles ask 6 lookups" in out and "lookups_waiting: 0 for the empty IPA cells, and at most 6" in out
     assert not malta["dest"].exists()
+
+
+# --- English Wiktionary's soft redirect -----------------------------------------------------
+
+ZH_IPA = ('<h2 id="Chinese">Chinese</h2><h3>Pronunciation</h3><ul><li>Sinological IPA: '
+          '<span class="IPA">/lu³⁵ ʈ͡ʂoʊ̯⁵⁵/</span></li></ul>')
+LUZHOU = {"泸州": (1, 2, "<h2>Chinese</h2><p>For pronunciation and definitions of 泸州, see 瀘州.</p>",
+                  "==Chinese==\n{{zh-see|瀘州}}"),
+          "瀘州": (3, 4, ZH_IPA, "==Chinese==\n{{zh-pron|m=Lúzhōu}}")}
+
+
+class _Luzhou(_Api):
+    """English Wiktionary with Luzhou's two entries: the simplified one a soft redirect, the traditional one
+    with the pronunciation."""
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        edition = url.split("//", 1)[1].split(".", 1)[0]
+        action = (params or {}).get("action", "")
+        if action == "query":
+            self.asked.append((edition, action, params["titles"]))
+            pages = [{"title": t, "ns": 0, "pageid": LUZHOU[t][0], "revisions": [{"revid": LUZHOU[t][1], "timestamp": "T"}]}
+                     if t in LUZHOU else {"title": t, "ns": 0, "missing": True} for t in params["titles"].split("|")]
+            return _Json({"query": {"pages": pages}})
+        if action == "parse":
+            self.asked.append((edition, action, params["oldid"]))
+            title, (_, revid, markup, wikitext) = next((t, e) for t, e in LUZHOU.items() if str(e[1]) == params["oldid"])
+            return _Json({"parse": {"title": title, "revid": revid, "wikitext": wikitext, "text": markup}})
+        return super().get(url, params, headers, timeout)
+
+
+@pytest.fixture
+def luzhou(malta):
+    _notes(malta["notes"], {"CN-5105": {"placeOri": "泸州", "capitalOri": "-", "language": "Chinese"}})
+    return malta
+
+
+def test_a_soft_redirect_names_the_entry_it_sends_to_and_its_keys_say_so():
+    assert wk.soft_redirects("==Chinese==\n{{zh-see|瀘州}}") == ["瀘州"]
+    assert wk.soft_redirects("{{zh-see| 瀘州 |s}}\n{{zh-see|瀘州}}") == ["瀘州"]           # a kind, a repeat
+    assert wk.soft_redirects("{{zh-see|泸州}}", title="泸州") == []                       # never itself
+    assert wk.soft_redirects("{{zh-pron|m=Lúzhōu}} {{zh-l|瀘州}}") == []
+    key = wk.Key("泸州", "CN-5105", "placeIPA", "placeOri", 1, ("Chinese",))
+    sent = wk.redirect_keys([key], "泸州", "瀘州")
+    assert [k.title for k in sent] == ["瀘州"]
+    assert sent[0].why() == "CN-5105 placeOri half 1 `泸州`, whose entry sends its Chinese to `瀘州` ({{zh-see}}) (Chinese)"
+    assert wk.redirect_keys(sent, "瀘州", "泸州") == []                                     # one hop
+    assert wk.index_row("enwiktionary", "瀘州", sent, "stored")["why"].startswith("soft redirect: CN-5105 placeOri")
+
+
+def test_a_recheck_finds_a_soft_redirect_and_stores_the_entry_it_names(luzhou):
+    luzhou["dest"].mkdir()
+    wikipedia.write_tsv(luzhou["dest"] / wk.INDEX_FILE, wk.INDEX_COLUMNS, [wk.index_row(
+        "enwiktionary", "泸州", [wk.Key("泸州", "CN-5105", "placeIPA", "placeOri", 1, ("Chinese",))],
+        "no-transcription", 1, 2)])
+    plain = _Luzhou(open_editions=("en",))
+    wk.backfill(luzhou["dest"], luzhou["notes"], http=_paced(plain), today="2026-12-23", say=lambda s: None)
+    assert plain.asked == [("meta", "sitematrix", "")]          # answered, and not stored: nothing to follow
+    api = _Luzhou(open_editions=("en",))
+    got = wk.backfill(luzhou["dest"], luzhou["notes"], http=_paced(api), today="2026-12-23", say=lambda s: None,
+                      recheck=True)
+    assert api.asked == [("meta", "sitematrix", ""), ("en", "query", "泸州"), ("en", "parse", "2"),
+                         ("en", "query", "瀘州"), ("en", "parse", "4")]
+    assert got["counts"]["stored"] == 1 and got["counts"]["soft redirects followed"] == 1
+    index = _index(luzhou)
+    assert index[("enwiktionary", "泸州")]["status"] == "no-transcription"
+    row = index[("enwiktionary", "瀘州")]
+    assert (row["status"], row["file"], row["scope"]) == ("stored", "enwiktionary/3.json", "CN-5105")
+    assert row["why"] == ("soft redirect: CN-5105 placeOri half 1 `泸州`, whose entry sends its Chinese to `瀘州` "
+                          "({{zh-see}}) (Chinese)")
+    record = json.loads((luzhou["dest"] / "enwiktionary" / "3.json").read_text(encoding="utf-8"))
+    assert record["title"] == "瀘州" and "/lu³⁵ ʈ͡ʂoʊ̯⁵⁵/" in record["rendered"]
+    again = _Luzhou(open_editions=("en",))                      # both answered: a rerun asks nothing
+    wk.backfill(luzhou["dest"], luzhou["notes"], http=_paced(again), today="2026-12-24", say=lambda s: None)
+    assert again.asked == [("meta", "sitematrix", "")]
+
+
+def test_a_stored_entrys_soft_redirect_is_read_offline_and_a_pull_follows_one_too(luzhou, monkeypatch):
+    dest = luzhou["dest"]
+    key = wk.Key("泸州", "CN-5105", "placeIPA", "placeOri", 1, ("Chinese",))
+    wk.store(dest, {"wiki": "enwiktionary", "title": "泸州", "pageid": 1, "revid": 2, "wikitext": "{{zh-see|瀘州}}",
+                    "rendered": "x"})
+    wikipedia.write_tsv(dest / wk.INDEX_FILE, wk.INDEX_COLUMNS,
+                        [wk.index_row("enwiktionary", "泸州", [key], "stored", 1, 2, "enwiktionary/1.json")])
+    api = _Luzhou(open_editions=("en",))
+    wk.backfill(dest, luzhou["notes"], http=_paced(api), today="2026-12-23", say=lambda s: None)
+    assert api.asked == [("meta", "sitematrix", ""), ("en", "query", "瀘州"), ("en", "parse", "4")]
+    assert _index(luzhou)[("enwiktionary", "瀘州")]["status"] == "stored"
+    # a pull: the simplified entry parsed, the traditional one it names looked up and stored in the same run
+    for name in (wk.INDEX_FILE, wk.MISSES_FILE):
+        (dest / name).unlink(missing_ok=True)
+    pulled = _Luzhou(open_editions=("en",))
+    monkeypatch.setattr(wk, "open_wiktionaries", lambda http: {"en"})
+    got = wk.pull(dest, luzhou["notes"], refresh=True, http=pulled, today="2026-12-23", say=lambda s: None)
+    assert got["counts"]["soft redirects followed"] == 1
+    assert {k[1]: r["status"] for k, r in _index(luzhou).items()} == {"泸州": "no-transcription", "瀘州": "stored"}
