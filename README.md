@@ -110,6 +110,9 @@ Marine Regions' EEZ file sits
 behind a form, so download it yourself (marineregions.org: Maritime Boundaries, World EEZ v12, low resolution) and pass
 `--eez`; a map run refuses to start without it.
 
+**The website's data.** `uv run python -m src.publish out/<deck folder>` turns a finished world deck into the files the
+[website](https://github.com/world-in-flashcards/website) reads. It writes a local folder and uploads nothing.
+
 ## Input
 
 | form | meaning |
