@@ -283,7 +283,9 @@ def test_the_committed_table_names_the_ruled_lakes_and_cards():
         pytest.skip("the boundary data is not on disk")
     store = boundaries.BoundaryStore.from_config(cfg, allow_download=False)
     alpha2 = store.alpha2_to_alpha3()
-    for code in sorted(cards):
+    from src import mapparts
+
+    for code in sorted(cards - set(mapparts.country_stems())):       # beside the whole countries' tap maps
         region = parse_one(code, alpha2)
         assert region.value == code
         store.record(region)                         # raises for a code no dataset draws

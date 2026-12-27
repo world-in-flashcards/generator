@@ -330,6 +330,15 @@ def test_a_subdivisions_question_names_its_bases_locator():
                    question_locator=loc)
     assert n.fields["questionMap"] == ('<img src="FIN-q4-5-8.svg" data-code="FIN.1_1">'
                                        f'<img class="qlocsrc" src="FIN-b1.svg" data-loc="{loc}">')
+    # A country drawn in parts: the answer map draws its part's base, the question the whole country's locator.
+    n = build_note(rec, map_layers=("FIN-b3.svg", "FIN.1_1-o.svg"), question_map="FIN-q4-5-8.svg",
+                   question_locator=loc, question_locator_map="FIN-b1.svg")
+    assert f'<img class="qlocsrc" src="FIN-b1.svg" data-loc="{loc}">' in n.fields["questionMap"]
+    assert {"FIN-b1.svg", "FIN-b3.svg"} <= set(n.media_basenames)
+    # Its locator stays where the card's own map is drawn whole.
+    n = build_note(rec, map_layers=("FIN.1_1-m.svg",), question_map="FIN-q4-5-8.svg",
+                   question_locator=loc, question_locator_map="FIN-b1.svg")
+    assert f'<img class="qlocsrc" src="FIN-b1.svg" data-loc="{loc}">' in n.fields["questionMap"]
     n = build_note(rec, map_layers=("FIN.1_1-m.svg",), question_map="FIN-q4-5-8.svg", question_locator=loc)
     assert "data-loc" not in n.fields["questionMap"]
 

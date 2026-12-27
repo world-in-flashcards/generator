@@ -636,7 +636,7 @@ def _canvas_floor(monkeypatch, geometry, frame, min_canvas_km=None):
               "min_canvas_km": min_canvas_km, "may_detach": False})
     card._bounds = lambda geom, crs: engine.Card._bounds(card, geom, crs)
     with pytest.raises(Floored):
-        engine.Card.decide(card)
+        wif_engine.Card.decide(card)
     return seen[0]
 
 

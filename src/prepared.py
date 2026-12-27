@@ -384,6 +384,8 @@ def build_supply(store, cfg, lakes: Lakes, pc: Country, codes: list, key: dict) 
     # by the engine (`engine.Lists`); only what a rule needs from the data is stored here, for the cards a list
     # names: the outlying zones and reefs, the added lakes' polygons.
     t = time.perf_counter()
+    from . import mapparts
+
     spec = cfg.spec
     outlying = getattr(store, "outlying_cards", None) or {}
     cards = {}
@@ -408,6 +410,12 @@ def build_supply(store, cfg, lakes: Lakes, pc: Country, codes: list, key: dict) 
             "held_elsewhere": held,
             "own_row": pc.own_of[code.value],
         }
+        part = mapparts.ground(store, code)
+        if part is not None:
+            # A second-level card of a country drawn in parts: framed on its part (`engine.Card.decide`).
+            cards[code.value]["part_frame"] = part
+            # The lakes only its country's tap map draws (`mapparts.country_stem`), read live where an entry lacks them.
+            added_names.update(store.added_lakes_for(mapparts.country_stem(code.country)))
         if code.value in outlying:
             cards[code.value]["outlying_zones"] = store.outlying_zones(code)
             cards[code.value]["reefs"] = store.reefs_for(code)
@@ -538,12 +546,14 @@ MAP_PARTS = frozenset({"frame_span", "framing", "disputed", "panel_zoom", "panel
                        "weak_panel",                                        # weak panels declined, 2026-11-21
                        "sea_tint",                                          # the tint left off, 2026-12-19
                        "panel_lake_edge",                                   # lake-edge points, 2026-11-22
-                       "part_rings", "frame_growth", "lake_open"})          # the map rules, 2026-11-29
+                       "part_rings", "frame_growth", "lake_open",           # the map rules, 2026-11-29
+                       "map_part"})                                         # a country in parts (`src/mapparts.py`)
 # The parts only a card's own drawing reads - its overlay, its detail frame, its detail panel - never a frame's
 # shared base (`Card.draw(part="base")` draws none of them): left out of `map_key(..., base=True)`, the key a base and
-# a question map are keyed on, so listing a frame's first card moves no base (ruled 2026-11-20).
+# a question map are keyed on, so listing a frame's first card moves no base (ruled 2026-11-20). A card's part of its
+# country (``map_part``) is among them: a base's key names its canvas, and the question maps stay on the country.
 OVERLAY_ONLY_PARTS = frozenset({"frame_ring", "overlay_above", "panel_own_water", "weak_panel",
-                                "panel_lake_edge", "part_rings"})
+                                "panel_lake_edge", "part_rings", "map_part"})
 
 
 def _digest(payload) -> str:
@@ -614,12 +624,15 @@ def supply_key(cfg, country_digest: str, world_component: str, card_parts: dict)
     """A supply entry's key. ``frames`` beside the digest holds each card's framing component: the entry stores the
     ground a card is framed on (`workers.frame_geometry_for`), so a claim that moves must rebuild it
     (`supply_is_current`). Not in the digest, which every map of the country carries: the one card whose frame moved
-    has the component in its own map key (`MAP_PARTS`), and no other card's picture reads it."""
+    has the component in its own map key (`MAP_PARTS`), and no other card's picture reads it. So with the part of its
+    country a second-level card is framed on (`mapparts.component`), under the part's own name."""
     key = _keyed({"supply": SUPPLY_ALGORITHM_VERSION, "country_entry": country_digest, "world": world_component,
                   "fingerprint": cfg.fingerprint(),
                   "cards": {code: {n: v for n, v in parts if n in SUPPLY_PARTS}
                             for code, parts in sorted(card_parts.items())}})
     frames = {code: dict(parts)["framing"] for code, parts in sorted(card_parts.items()) if "framing" in dict(parts)}
+    frames |= {f"{code} map_part": dict(parts)["map_part"] for code, parts in sorted(card_parts.items())
+               if "map_part" in dict(parts)}
     return {**key, "frames": frames} if frames else key
 
 
@@ -1057,8 +1070,9 @@ def own_card_parts(store, cfg, code) -> list:
     lives here and in `src/workers.py`: ``locator_floor`` on a card `locator_floor_cards.tsv` lists (`MAP_PARTS`),
     ``sea_land`` on a subdivision card the sea-at-least-land guard leaves untinted (`workers.sea_test_turns_off`,
     `SUPPLY_PARTS`: the stored card's ``eez`` flag moves), ``sea_tint`` on a card `sea_tint_cards.tsv` lists
-    (`MAP_PARTS`). Empty on every other card, whose key is unchanged."""
-    from . import seatint, workers
+    (`MAP_PARTS`), ``map_part`` on a second-level card framed on its part of the country (`mapparts.component`,
+    `MAP_PARTS`). Empty on every other card, whose key is unchanged."""
+    from . import mapparts, seatint, workers
 
     out = []
     if code.value in locator_floor_cards(cfg):
@@ -1076,6 +1090,9 @@ def own_card_parts(store, cfg, code) -> list:
         # A card whose main map leaves its sea tint off (ruled 2026-12-19): the drawing alone moves, the store's flags
         # and the canvas stay. In its frame's base too, which draws the tint.
         out.append(("sea_tint", {"algorithm": seatint.ALGORITHM_VERSION}))
+    part = mapparts.component(store, code)
+    if part is not None:
+        out.append(("map_part", part))
     return out
 
 

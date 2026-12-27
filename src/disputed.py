@@ -644,11 +644,22 @@ def lines_report(store, t0: float) -> BorderLines:
 def measure_cards(store, cfg, record: dict, t0: float) -> dict[str, dict[str, str]]:
     """Which cards draw anything, from each card's recorded canvases: ``code -> row``."""
     from wif_map import render
+    from . import mapparts
     from .codes import Level, RegionCode
 
     lines = store.disputed_lines()
     out: dict[str, dict[str, str]] = {}
+    whole = mapparts.country_stems()
     for code_value, canvases in sorted(record.items()):
+        if code_value in whole:
+            # A whole country's second-level tap map draws the lines, and no card's own areas.
+            main = canvases["main"]
+            shown = [f"{name} {length:.0f} px (main)" for name, length, _g in render.lines_on_canvas(
+                lines.by_class(), main["crs"], tuple(main["extent"]), main["mpp"], cfg.spec)]
+            if shown:
+                out[code_value] = {"code": code_value, "overlays": "", "lines": "; ".join(shown),
+                                   "measured": time.strftime("%Y-%m-%d")}
+            continue
         level = 0 if re.fullmatch(r"[A-Z]{3}", code_value) else 1
         country = code_value if level == 0 else store_country(store, code_value)
         code = RegionCode(value=code_value, level=Level(level), country=country)
@@ -860,7 +871,10 @@ def main(argv: list[str] | None = None) -> int:
                 for code, problem in sorted(problems.items()):
                     print(f"  {code}: {problem}")
                 return 1
-        rows = measure_cards(store, cfg, record, t0)
+        from . import mapparts
+
+        # A country drawn in parts has its tap card's map too, the whole country, listed under its own name.
+        rows = measure_cards(store, cfg, {**record, **mapparts.country_canvases(cfg)}, t0)
         path = table_path(cfg, CARDS_FILE)
         old = load_cards(path)
         added = sorted(set(rows) - set(old))

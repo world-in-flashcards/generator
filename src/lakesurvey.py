@@ -754,7 +754,10 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     if args.survey:
         record = json.loads((REPORTS / CANVASES_FILE).read_text(encoding="utf-8"))
-        canvases = canvas_list(record, cfg.spec)
+        from . import mapparts
+
+        # A country drawn in parts has its tap card's map too, the whole country, listed under its own name.
+        canvases = canvas_list({**record, **mapparts.country_canvases(cfg)}, cfg.spec)
         _log(t0, f"{len(canvases)} canvases of {len(record)} cards")
         polys, drawn = survey(store, canvases, t0)
         hand_ids: set[str] = set()

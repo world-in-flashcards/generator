@@ -311,6 +311,35 @@ class Card(_engine.Card):
         self.rc = rc
         eng._rc[rc.value] = rc
         super().__init__(eng, rc.value, rc.country)
+        # Frame a card of a country drawn in parts on its whole country (`decide`): set by `mapparts` to measure it.
+        self.on_country = False
+
+    def decide(self, *args, **kwargs) -> dict:
+        """`wif_map.engine.Card.decide`, except on a second-level card of a country `second_level_parts.tsv` lists, whose
+        map is framed on its part of the country (ruled 2026-12-26 by Jens Nordmark (@nordmarj); `src/mapparts.py`).
+        **A question map keeps the whole country** (``tag_regions``, its base and every tile), with the lakes and the
+        disputed border lines listed for the country's own map (`mapparts.country_stem`), never those of the card it is
+        drawn from, whose own map is closer: the tap card stays as it was."""
+        part = self.card.get("part_frame")
+        if part is None:
+            return super().decide(*args, **kwargs)
+        if self.tag_regions:
+            from . import mapparts
+
+            stem, lists = mapparts.country_stem(self.iso3), self.eng.lists
+            self.card = {**self.card, "added_lakes": list(lists.added_lakes_for(stem)),
+                         "disputed": stem in lists.disputed_cards}
+            self.overlays = self.border_lines = None
+            if self.card["disputed"]:
+                stored = (self.disputed_entry or {}).get("lines")
+                self.overlays = []
+                self.border_lines = stored if stored is not None else self.eng.disputed_lines().by_class()
+        country = self.card["frame"]
+        self.card["frame"] = country if self.tag_regions or self.on_country else part
+        try:
+            return super().decide(*args, **kwargs)
+        finally:
+            self.card["frame"] = country
 
     def _pieces_of(self, kind: str, row: int) -> list:
         """`wif_map.engine.Card._pieces_of`, except where it refuses: a world, cut or gap row that holds a replaced

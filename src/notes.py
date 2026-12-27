@@ -691,6 +691,7 @@ def build_note(
     map_layers: Sequence[str] = (),
     question_map: str | None = None,
     question_locator: str | None = None,
+    question_locator_map: str | None = None,
     region: str = "",
 ) -> NoteData:
     """One region record -> one note. Empty fields are left empty *on purpose*:
@@ -743,12 +744,17 @@ def build_note(
         # script finds the answer by it (no other field holds the card code itself).
         # A subdivision's question shows its country's globe locator, borrowed from the shared base its answer map
         # draws (``question_locator``, `sharedmaps.base_locator`; ruled 2026-11-21 by Jens Nordmark (@nordmarj)).
+        # On a country drawn in parts it is the whole country's base, not the one the answer map draws
+        # (``question_locator_map``, `mapparts.country_base`).
         # The base is named by an `<img src>` of its own, hidden, never in an attribute Anki does not read: an update
         # import that meets a changed file of the same name stores it under a new name and rewrites only the media
         # references it knows (`src`, `[sound:]`), so a name in `data-loc` would keep pointing at the old file.
         loc = ""
-        if question_locator and map_layers and len(map_layers) == 2:
-            loc = f'<img class="qlocsrc" src="{map_layers[0]}" data-loc="{question_locator}">'
+        if question_locator and (question_locator_map or len(map_layers) == 2):
+            locator_map = question_locator_map or map_layers[0]
+            loc = f'<img class="qlocsrc" src="{locator_map}" data-loc="{question_locator}">'
+            if locator_map not in media:
+                media.append(locator_map)
         fields["questionMap"] = f'<img src="{question_map}" data-code="{record.code.value}">{loc}'
         media.append(question_map)
 

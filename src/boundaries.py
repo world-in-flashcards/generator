@@ -4749,10 +4749,13 @@ class BoundaryStore:
             record = self._adm2_record(code)
         else:
             record = self._adm1_record(code)
-        if ((self.uses_panel_water(code) or self.added_lakes_for(code))
+        from . import mapparts
+
+        tap_map = mapparts.tap_map_of(code)
+        if ((self.uses_panel_water(code) or self.added_lakes_for(code) or tap_map and self.added_lakes_for(tap_map))
                 and OVERTURE_WATER_ATTRIBUTION not in record.sources):
-            # Its detail panel, or its lakes, draw Overture's water, and a rendered map needs the
-            # attribution.
+            # Its detail panel, its lakes or those of the map its tap card asks on draw Overture's water, and a
+            # rendered map needs the attribution.
             record.sources.append(OVERTURE_WATER_ATTRIBUTION)
         return record
 

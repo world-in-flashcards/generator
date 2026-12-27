@@ -1035,13 +1035,13 @@ def _run(argv: list[str] | None) -> int:
     wb_line_cards = {c for c, row in disputed_mod.load_cards(disputed_mod.table_path(cfg, disputed_mod.CARDS_FILE))
                      .items() if row["lines"]}
 
-    from . import sharedmaps
+    from . import mapparts, sharedmaps
     base_locators: dict = {}                              # a base's path -> its globe locator, read once
     for code in parsed:
         record: RegionRecord = records[code.value]
         if _tinted_waters(store, cfg, code) is not None:
             record.sources.append(EEZ_ATTRIBUTION)
-        if code.value in wb_line_cards and worldbank.ATTRIBUTION not in record.sources:
+        if mapparts.shows(code, wb_line_cards) and worldbank.ATTRIBUTION not in record.sources:
             record.sources.append(worldbank.ATTRIBUTION)
         map_sources = list(record.sources)
         basename = basenames[code.value]
@@ -1058,13 +1058,18 @@ def _run(argv: list[str] | None) -> int:
             map_layers = ()
         media_paths.extend(cache_of(code).path(b) for b in (map_layers or (basename,)))
         question_map = question_maps.get(code.value)
-        question_locator = None
+        question_locator = question_locator_map = None
         if question_map:
             media_paths.append(cache.path(question_map))
             # The country's globe locator beside a subdivision's question, read from its shared base (ruled 2026-11-21
             # by Jens Nordmark (@nordmarj): a tile alone gives no hint of where in the world it lies).
-            if code.value in shared and not code.is_country:
-                base_path = cache_of(code).path(shared[code.value])
+            question_locator_map = mapparts.country_base(code)
+            if (code.value in shared or question_locator_map) and not code.is_country:
+                # On a country drawn in parts the question keeps the whole country, and its locator (`mapparts`), even
+                # where the card's own map is drawn whole.
+                base_path = cache_of(code).path(question_locator_map or shared[code.value])
+                if question_locator_map:
+                    media_paths.append(base_path)
                 if base_path not in base_locators:
                     base_locators[base_path] = sharedmaps.base_locator(base_path.read_text(encoding="utf-8"))
                 question_locator = base_locators[base_path]
@@ -1130,6 +1135,7 @@ def _run(argv: list[str] | None) -> int:
                 map_layers=map_layers,
                 question_map=question_map,
                 question_locator=question_locator,
+                question_locator_map=question_locator_map,
                 region=label_region(record.code),
             )
         )
@@ -1521,21 +1527,34 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
     ``names``; how each card shows on it is kept in the state's ``questions``."""
     import json
 
-    from . import sharedmaps
+    from . import mapparts, sharedmaps
 
     base_render_key_of = base_render_key_of or render_key_of   # a base's key: `prepared.OVERLAY_ONLY_PARTS` left out
     by_code = {c.value: c for c in codes}
     subs = [c for c in codes if not c.is_country]
     frames = sharedmaps.frames({c.value: stats_of[c.value] for c in subs}, {c.value: c.country for c in subs},
                                sharedmaps.own_layer_cards(Path(cfg.notes_file).parent))
+    state_path = cache.dir / SHARED_MAPS_STATE
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    # A country whose second-level maps are drawn in parts (`src/mapparts.py`): its tap cards ask on a base of the whole
+    # country, whose frame is decided once and kept under the key of the card it is drawn from.
+    wholes = state.setdefault("country_frames", {})
+
+    def country_signatures(host: str) -> dict:
+        of = base_render_key_of(by_code[host])
+        if (wholes.get(host) or {}).get("of") != of:
+            build_store([by_code[host]])
+            wholes[host] = {"of": of, **mapparts.country_signatures(cfg, by_code[host])}
+        return wholes[host]
+
+    frames, on_country = mapparts.with_country_bases(
+        frames, sharedmaps.own_layer_cards(Path(cfg.notes_file).parent), country_signatures)
     # A tiny country's cards ask on a map of their own (`sharedmaps.COUNTRY_MAP_COUNTRIES`), so its base asks nothing.
-    asked = {f.name: f for f in sharedmaps.question_frames(frames).values()
+    asked = {f.name: f for f in {**sharedmaps.question_frames(frames), **on_country}.values()
              if not (f.group == "" and f.iso3 in sharedmaps.COUNTRY_MAP_COUNTRIES)}
     question_of = {name: {c.value: names.get(c.value, c.value) for c in subs
                           if c.country == f.iso3 and sharedmaps.group_of(c.value) == f.group}
                    for name, f in asked.items()}
-    state_path = cache.dir / SHARED_MAPS_STATE
-    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     bases, checks = state.setdefault("bases", {}), state.setdefault("checks", {})
     questions = state.setdefault("questions", {})
     # The specks each question base asks (`odd_tile_maps.tsv`), drawn with no ring (`sharedmaps.SPECK_RING_CARDS`).
@@ -1552,8 +1571,15 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
     # `questionmaps.PAINTED_OVER_MAPS` names.
     painted_of = {name: _question_stem(f.iso3, f.group) in questionmaps.PAINTED_OVER_MAPS for name, f in asked.items()}
     jobs, base_keys, check_keys = [], {}, {}
+    of_country = {f.name for f in on_country.values()}
     for frame in frames:
-        key = base_keys[frame.name] = sharedmaps.base_key(frame, base_render_key_of(by_code[frame.base_code]),
+        card_key = base_render_key_of(by_code[frame.base_code])
+        if frame.name in of_country:
+            # It draws the lakes and border lines listed for the whole country's map, not its card's.
+            lines = mapparts.country_lines(cfg, frame.iso3)
+            card_key = json.dumps([card_key, mapparts.country_lakes(cfg, frame.iso3), *([lines] if lines else [])],
+                                  sort_keys=True)
+        key = base_keys[frame.name] = sharedmaps.base_key(frame, card_key,
                                                           question_of.get(frame.name), no_ring_of.get(frame.name, ()),
                                                           answered_of.get(frame.name, False),
                                                           dash_of.get(frame.name, False), edge_of.get(frame.name, False),
