@@ -545,6 +545,7 @@ MAP_PARTS = frozenset({"frame_span", "framing", "disputed", "panel_zoom", "panel
                        "frame_ring", "overlay_above", "panel_own_water",    # the overlay rules, 2026-11-20
                        "weak_panel",                                        # weak panels declined, 2026-11-21
                        "sea_tint",                                          # the tint left off, 2026-12-19
+                       "zone_borders",                                      # the unheld zones' borders, 2026-12-27
                        "panel_lake_edge",                                   # lake-edge points, 2026-11-22
                        "part_rings", "frame_growth", "lake_open",           # the map rules, 2026-11-29
                        "map_part"})                                         # a country in parts (`src/mapparts.py`)
@@ -1070,9 +1071,10 @@ def own_card_parts(store, cfg, code) -> list:
     lives here and in `src/workers.py`: ``locator_floor`` on a card `locator_floor_cards.tsv` lists (`MAP_PARTS`),
     ``sea_land`` on a subdivision card the sea-at-least-land guard leaves untinted (`workers.sea_test_turns_off`,
     `SUPPLY_PARTS`: the stored card's ``eez`` flag moves), ``sea_tint`` on a card `sea_tint_cards.tsv` lists
-    (`MAP_PARTS`), ``map_part`` on a second-level card framed on its part of the country (`mapparts.component`,
+    (`MAP_PARTS`), ``zone_borders`` on a card `zone_border_maps.tsv` lists (`MAP_PARTS`; its frame's base draws them,
+    so the base's key holds it too), ``map_part`` on a second-level card framed on its part of the country (`mapparts.component`,
     `MAP_PARTS`). Empty on every other card, whose key is unchanged."""
-    from . import mapparts, seatint, workers
+    from . import mapparts, seatint, workers, zoneborders
 
     out = []
     if code.value in locator_floor_cards(cfg):
@@ -1090,6 +1092,8 @@ def own_card_parts(store, cfg, code) -> list:
         # A card whose main map leaves its sea tint off (ruled 2026-12-19): the drawing alone moves, the store's flags
         # and the canvas stay. In its frame's base too, which draws the tint.
         out.append(("sea_tint", {"algorithm": seatint.ALGORITHM_VERSION}))
+    if code.value in zoneborders.cards(cfg):
+        out.append(("zone_borders", zoneborders.component()))
     part = mapparts.component(store, code)
     if part is not None:
         out.append(("map_part", part))

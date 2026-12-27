@@ -4379,6 +4379,14 @@ class BoundaryStore:
         self._own_waters[iso3] = result
         return result
 
+    def unheld_zones(self) -> gpd.GeoDataFrame:
+        """The rows of the EEZ table no card holds (`card_for_zone`), which `eez` leaves out: a sovereign's outlying
+        zones. Tinted where `outlying_zones` says; their borders drawn by `src/zoneborders.py`."""
+        held = self.eez()
+        zones = self._eez_all
+        return zones[(zones["POL_TYPE"] == EEZ_POLICY_TYPE) & zones[EEZ_TERRITORY_COLUMN].isna()
+                     & ~zones.index.isin(held.index)]
+
     def outlying_zone_join(self) -> list[tuple[BaseGeometry, str, BaseGeometry]]:
         """``[(zone, card, islands)]``, lon/lat: every zone no card holds (`card_for_zone`), the country
         card it is tinted on where the card shows its islands, and those islands (`zone_islands`).
@@ -4389,10 +4397,7 @@ class BoundaryStore:
         if self.eez_path is None:
             self._outlying_join = []
             return self._outlying_join
-        held = self.eez()
-        zones = self._eez_all
-        zones = zones[(zones["POL_TYPE"] == EEZ_POLICY_TYPE) & zones[EEZ_TERRITORY_COLUMN].isna()
-                      & ~zones.index.isin(held.index)]
+        zones = self.unheld_zones()
         joined: list[tuple[BaseGeometry, str, BaseGeometry]] = []
         if zones.empty:
             self._outlying_join = joined

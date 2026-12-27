@@ -39,8 +39,8 @@ card, and `PANEL_RING_OBSERVER` on a panel drawn from the store's levels (`Engin
 entry lags a list it reads live (a disputed card's overlays, an added lake's polygons).
 
 **The lists are read live**, never stored: `panel_water.tsv`, `panel_zoom.tsv`, `added_lakes.tsv`,
-`panel_ring_cards.tsv`, `outlying_cards.tsv`, `disputed_cards.tsv`, `frame_clip_cards.tsv`, `sea_tint_cards.tsv`
-(`Lists`), each as `BoundaryStore.from_config`
+`panel_ring_cards.tsv`, `outlying_cards.tsv`, `disputed_cards.tsv`, `frame_clip_cards.tsv`, `sea_tint_cards.tsv`,
+`zone_border_maps.tsv` (`Lists`), each as `BoundaryStore.from_config`
 loads it. What a listed rule needs from the data is in the store (`prepared.SUPPLY_PARTS`) and the rest keys the
 map (`prepared.MAP_PARTS`).
 """
@@ -98,6 +98,9 @@ class Lists:
         from . import seatint
 
         self.sea_tint_cards = seatint.load(seatint.table_path(cfg))
+        from . import zoneborders
+
+        self.zone_border_cards = zoneborders.cards(cfg)
         from . import maprules
 
         # The map rules of the whole-deck inspection of 2026-11-29, each on the cards its list names.
@@ -141,6 +144,8 @@ class Lists:
                 "weak_panel": code in self.weak_panel_cards and render.WEAK_PANELS_DECLINED,
                 # the main map drawn without its sea tint (ruled 2026-12-19; `src/seatint.py`)
                 "sea_untinted": code in self.sea_tint_cards,
+                # the borders of the zones no card holds (ruled 2026-12-27; `src/zoneborders.py`)
+                "unheld_borders": code in self.zone_border_cards,
                 # the parts the main map's frame or ring leaves out, ringed (2026-11-29; `src/maprules.py`)
                 "part_rings": code in self.part_ring_cards,
                 # growth on the frame measures the card's own region too (2026-11-29)
@@ -160,6 +165,7 @@ class Engine(_engine.Engine):
         super().__init__(cfg.spec, P.Entries(root if root is not None else P.store_dir(cfg)), Lists(cfg))
         self._today = None
         self._today_inputs: dict = {}
+        self._unheld: dict | None = None
         # The `RegionCode` of each card made here (`Card`), by code: the hooks ask today's store by it.
         self._rc: dict = {}
 
@@ -179,6 +185,31 @@ class Engine(_engine.Engine):
         if secondlevel.is_unit(code):
             return prepared.second_level_entry(country)
         return code if code in self.lists.defunct or code in TIER_UNITS else country
+
+    def unheld_zones(self) -> dict:
+        """The zones no card holds (`zoneborders.build`), from their store entry, built where it is absent or stale:
+        read on a listed map alone, so a run that draws none never needs it."""
+        if self._unheld is None:
+            import os
+
+            from . import zoneborders
+
+            root = Path(self.entries.root)
+            path = root / f"{zoneborders.ENTRY}.pkl"
+            key = zoneborders.entry_key(P.built_digest(P.entry_path(root, "sea")))
+            if P.built_digest(path) == key["digest"]:
+                self._unheld = P.load(path)
+            else:
+                self._unheld = zoneborders.build(self.today())
+                # Each process writes under its own name, then the names are swapped in: several may build it at once.
+                mine = path.with_name(f"{path.stem}.{os.getpid()}{path.suffix}")
+                P.save(self._unheld, mine, {"key": key})
+                for suffix in (path.suffix, ".json"):
+                    try:
+                        os.replace(mine.with_suffix(suffix), path.with_suffix(suffix))
+                    except PermissionError:      # another process has it open: the same entry, already there
+                        mine.with_suffix(suffix).unlink(missing_ok=True)
+        return self._unheld
 
     # --- the hooks, from today's store and the run's tables -------------------------------------------------
 
@@ -378,12 +409,40 @@ class Card(_engine.Card):
     def draw(self, plan: dict, out: Path, *args, **kwargs) -> dict:
         """`wif_map.engine.Card.draw`, except on a card `sea_tint_cards.tsv` lists, whose main map draws no sea tint
         (ruled 2026-12-19 by Jens Nordmark (@nordmarj); `src/seatint.py`). The plan is decided as before, so the waters
-        still frame the card, and the detail panel and the locator, which tint no sea, are drawn as before."""
+        still frame the card, and the detail panel and the locator, which tint no sea, are drawn as before. While it draws,
+        a map `zone_border_maps.tsv` lists has the borders of the zones no card holds (`zone_polys`), less those this
+        plan tints, whose outline the tint draws."""
+        if self.card.get("unheld_borders"):
+            from . import zoneborders
+
+            tints = not self.region_question and not self.card.get("sea_untinted")
+            self._unheld_drop = zoneborders.tinted_rows(self.eng.unheld_zones(), plan["tinted_zones"]) if tints else []
         if self.card.get("sea_untinted"):
             plan = {**plan, "eez": False, "tinted_zones": []}
         return super().draw(plan, out, *args, **kwargs)
 
+    def sea(self, view):
+        """`wif_map.engine.Card.sea`, which decides the gaps, on the zones a card holds alone: a border is a line drawn,
+        and moves no land (`src/zoneborders.py`)."""
+        self._sea_read = True
+        try:
+            return super().sea(view)
+        finally:
+            self._sea_read = False
+
     def zone_polys(self, view):
+        """The maritime borders: the zones a card holds (`held_zone_polys`) and, on a map `zone_border_maps.tsv` lists,
+        those no card holds (ruled 2026-12-27 by Jens Nordmark (@nordmarj): "Draw all 14"; `src/zoneborders.py`)."""
+        import numpy as np
+
+        polys, rows = self.held_zone_polys(view)
+        if not self.card.get("unheld_borders") or getattr(self, "_sea_read", False):
+            return polys, rows
+        drop = np.asarray(getattr(self, "_unheld_drop", []), dtype=np.int64)
+        more, _ = self._layer_polys(self.eng.unheld_zones()["layer"], view, drop)
+        return np.concatenate([polys, more]), np.concatenate([rows, np.full(len(more), -1, dtype=np.int64)])
+
+    def held_zone_polys(self, view):
         """`wif_map.engine.Card.zone_polys`: the maritime borders, less the card's own country's zones, whose outline
         its tint draws. On a card `sea_tint_cards.tsv` lists, which has no tint, **that same outline stays, as a
         maritime border like the others**: its country's waters as the tint took them, internal waters and held seas

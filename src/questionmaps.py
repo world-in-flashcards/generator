@@ -804,6 +804,13 @@ def _engine_card(job: QuestionJob):
     eng = engine.engine_for(job.config)
     card = engine.Card(eng, RegionCode(value=job.host, level=Level(job.host_level), country=job.host_country))
     card.tag_regions = True
+    from . import zoneborders
+
+    # The borders of the zones no card holds (ruled 2026-12-27; `src/zoneborders.py`): on a listed question map, and on
+    # the tiles of a country's base whose own card is listed; a map of its own frame never takes its host's row.
+    listed = job.stem in zoneborders.questions(job.config)
+    if job.members is not None or listed:
+        card.card = {**card.card, "unheld_borders": listed}
     if job.members is not None:
         card.region_question = Level(job.level) == Level.COUNTRY
         card.overlays = card.border_lines = None
@@ -1614,6 +1621,11 @@ def job_key(job: QuestionJob, keys: dict) -> str:
         # Only the maps that carry a host's ground under a moved card (ruled 2026-11-20).
         parts += [sharedmaps.HOST_UNDER_VERSION, sorted(sharedmaps.HOST_GROUND_UNDER.items()),
                   sharedmaps.HOST_UNDER_STYLE]
+    from . import zoneborders
+
+    if job.stem in zoneborders.questions(job.config):
+        # Only the maps the borders of the zones no card holds add a line to (ruled 2026-12-27).
+        parts += [zoneborders.LIST_FILE, zoneborders.ALGORITHM_VERSION]
     if zoom_out_applies(job):
         # Only the M49 region maps, whose country cards zoom out (ruled 2026-11-20), and the island countries' maps
         # listed to (`ISLAND_ZOOM_OUT_MAPS`, 2026-11-28): no other subdivision map's key moves.
