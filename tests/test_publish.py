@@ -351,12 +351,12 @@ def test_a_release_holds_every_page_and_file_and_is_pointed_at(world):
         assert path.split("/")[1].split(".")[0] == hashlib.sha256((world.out / path).read_bytes()).hexdigest()
         assert (world.out / path).read_bytes() == world.files[name]
     assert media["BE-VLG-m.svg"] == media["BE-VAN-m.svg"], "equal files are stored once"
-    assert {p.stem for p in (world.release / "entities").iterdir()} == {"T1", "T2", "T3", "C1"}
+    assert {p.stem for p in (world.release / "entities").iterdir()} == {"T1", "T2", "T3", "C1", "sources"}
 
 
 def test_a_release_lists_every_site_its_pages_link_to(world):
     world.publish()
-    listed = {name for name, _, _ in world.read("sources.json")}
+    listed = {name for name, _, _ in world.read("entities/sources.json")}
     linked = {publish.site(url) for page in (world.release / "entities").glob("*.json")
               for url in re.findall(r'https?://[^\s"<>\\]+', page.read_text(encoding="utf-8"))}
     assert linked and listed == linked

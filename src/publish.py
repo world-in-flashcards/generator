@@ -10,7 +10,7 @@ It writes a folder on this disk and uploads nothing. The layout:
     ``releases/<id>/index.json``        one small row per region, currency and water: the side menu, search, lists
     ``releases/<id>/entities/<key>.json``  everything about one region, currency or water, its `#why` included
     ``releases/<id>/maps.json``         the maps to browse by: per country and level, per M49 region
-    ``releases/<id>/sources.json``      every site the pages link to, for the credits page: ``[site, uses, cites]``
+    ``releases/<id>/entities/sources.json``  every site the pages link to, for the credits page: ``[site, uses, cites]``
     ``releases/<id>/thumbs/<key>.webp``  the first flag, else the first emblem, small, for lists
     ``releases/<id>/media.json``        a file's name in the deck -> ``media/<sha256>.<ext>``
     ``media/<sha256>.<ext>``            every file the deck ships, stored once under its hash
@@ -816,7 +816,7 @@ def publish(deck: Path, out: Path, repo: Path) -> str:
 
     files = {f"entities/{key}.json": packed(page) for key, page in pages.items()}
     files |= {"maps.json": packed(maps), "index.json": packed(index), "media.json": packed(media),
-              "sources.json": packed(sources_of(pages))}
+              "entities/sources.json": packed(sources_of(pages))}
     files |= {f"thumbs/{key}.webp": (out / "thumbs" / f"{key}.webp").read_bytes() for key in thumb_files(release.notes).values()}
     name = f"{date.fromtimestamp((deck / PACKAGE).stat().st_mtime).isoformat()}-{fingerprint(files)}"
     folder = out / "releases" / name
