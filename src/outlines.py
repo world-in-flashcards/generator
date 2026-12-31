@@ -476,6 +476,7 @@ def _init_measure(config_path: str, pixels_from: str | None, geom_dir: str) -> N
     # Natural Earth as the card draws it from Natural Earth: the table this report decides is set
     # aside, or `record` would hand back the replacement it chose (see the module docstring).
     store.level0 = level0.EMPTY
+    store.neighbour_outlines = {}
     _M.clear()
     _M["store"] = store
     _M["a3a2"] = store.alpha3_to_alpha2()

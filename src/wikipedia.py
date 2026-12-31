@@ -102,8 +102,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote
-from . import datasets, inputs
+from urllib.parse import quote, urlsplit
+from . import datasets, inputs, pace
 
 DEST = datasets.path("wikipedia")
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
@@ -576,8 +576,8 @@ def api(http, url: str, params: dict, sleep=time.sleep, raise_errors: bool = Tru
         payload = response.json()
         error = payload.get("error") or {}
         if error.get("code") == "maxlag":
-            header = str(response.headers.get("Retry-After", "")).strip()
-            wait = min(max(float(header) if header.isdigit() else 5.0, 5.0 * (attempt + 1)), MAXLAG_WAIT_CAP)
+            asked = pace.pause_or_stop(urlsplit(url).netloc, response)
+            wait = max(asked or 0.0, min(5.0 * (attempt + 1), MAXLAG_WAIT_CAP))
             if attempt in (0, 5, 10, 15):
                 _say(f"  lagged ({error.get('info', '')[:60]}); waiting {wait:.0f}s")
             sleep(wait)

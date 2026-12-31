@@ -247,7 +247,7 @@ def test_a_provinces_gap_is_drawn_grey_and_every_other_cards_as_before(monkeypat
     layers = [(render.WORLD, "w", 1, 2), (render.PARENT, "g", 3, 4), (render.SIBLINGS, "s", 5, 6)]
     monkeypatch.setattr(engine._engine.Card, "land_layers", lambda self, view, detached=False: list(layers))
     card = engine.Card.__new__(engine.Card)
-    card.code = "BE-VAN"
+    card.code, card.card = "BE-VAN", {}
     assert card.land_layers(None) == [(render.WORLD, "w", 1, 2), (render.ANON_PARENT, "g", 3, 4),
                                       (render.SIBLINGS, "s", 5, 6)]
     assert render._context_style(render.ANON_PARENT, render.DEFAULT_SPEC)["facecolor"] == \
@@ -309,6 +309,7 @@ def test_a_cached_world_list_written_before_a_tier_is_rebuilt(tmp_path, monkeypa
     whole = [_code("BE-VLG"), *(_code(code) for code in sorted(PROVINCES))]
     # The table as it stood with Belgium's tier alone: the cards this world list declares.
     monkeypatch.setattr(secondlevel, "units", lambda: dict.fromkeys(PROVINCES))
+    monkeypatch.setattr(boundaries, "TIER_UNITS", {})
     monkeypatch.setattr(boundaries.BoundaryStore, "from_config", classmethod(lambda cls, cfg: object()))
     monkeypatch.setattr(lakesurvey, "world_codes", lambda store, cfg: whole)
     cache = tmp_path / "world_codes.json"

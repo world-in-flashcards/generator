@@ -9,6 +9,19 @@ have land that frame leaves off the map (measured by `--check`: Lampedusa, Mapun
 unit has a row, and one holding none (Beijing) may have one, whose ground then widens its part. **A row is what
 switches the rule on**: a card of an unlisted country is framed on its country, drawn and keyed exactly as before.
 
+**The other-area tier has parts of its own**, `other_area_parts.tsv`: England for its ceremonial counties (ruled
+2026-12-29 by Jens Nordmark (@nordmarj): one map of England). The same columns and one more, ``map``, the letters the
+part's tap map is named after the country's code (``a``: ``GBR-a``), ``-`` for a part that holds one card and so has
+none. These rows and the second level's never meet, so neither tier's parts move a map of the other's or of the first
+level's. **They need not cover the country**: a part is whichever first-level cards its rows name.
+
+- **Which part a card is in is read from the ground** (`tier_homes`): the one its land lies in (`INSIDE_SHARE`). A card
+  in no part is framed as any other-area card is; one that lies across a part's edge is refused, as is a part with no
+  card.
+- **A row may name an other-area card itself**: the card alone is then its part, framed on its own largest landmass
+  (``main``) or on all of its land (``whole``) whatever the renderer would choose, its outline unchanged.
+- **Its tap card asks on its part**, among the part's cards alone (`tier_stems`), never on the whole country's.
+
 - **The card's map**: `ground` - the part's first-level cards joined - takes the country's place as the card's frame
   (`engine.Card.decide`), stored with the card (`prepared.build_supply`) and in its key (`component`). Everything else
   is as on any card: the units outside the part keep the sibling style, the detail panel and the locator are decided on
@@ -33,6 +46,12 @@ from . import datasets
 
 TABLE = "second_level_parts.tsv"
 COLUMNS = ("region", "country", "part", "frame")
+TIER_TABLE = "other_area_parts.tsv"
+TIER_COLUMNS = (*COLUMNS, "map")
+NO_MAP = "-"
+# A card is in a part that holds this share of its land, and in none that holds less than the rest of it: two datasets
+# may draw one coast apart, but a card between the two lies across a part's edge and is refused.
+INSIDE_SHARE = 0.9
 MAIN, WHOLE = FRAMES = ("main", "whole")
 # `--check`: a unit with this much land off its part's map is one the part's ``main`` frame does not serve.
 OFF_MAP_MIN_KM2 = 1.0
@@ -42,31 +61,37 @@ ALGORITHM_VERSION = 1
 # before they are joined, a pixel or less on any part's canvas.
 SIMPLIFY_DEG = 0.02
 _PART_RE = re.compile(r"^[a-z]+(?:[ -][a-z]+)*$")
+_MAP_RE = re.compile(r"^(?:a(?:[2-9]|[1-9][0-9]+)?|-)$")
 
 
 class PartsTableError(ValueError):
-    """The parts table is malformed or does not fit the second-level table: every problem at once."""
+    """A parts table is malformed or does not fit the cards of its tier: every problem at once."""
 
 
 def table_path(notes_dir: Path | None = None) -> Path:
     return Path(notes_dir if notes_dir is not None else datasets.tables()) / TABLE
 
 
-def parse(text: str, where: str = TABLE) -> dict[str, tuple[str, str, str]]:
-    """``first-level card -> (country, part, frame)``, strictly: the columns exactly, no empty cell, a region listed once,
-    one frame per part."""
+def tier_table_path(notes_dir: Path | None = None) -> Path:
+    return Path(notes_dir if notes_dir is not None else datasets.tables()) / TIER_TABLE
+
+
+def parse(text: str, where: str = TABLE, columns: tuple = COLUMNS) -> dict[str, tuple]:
+    """``region -> (country, part, frame)``, strictly: the columns exactly, no empty cell, a region listed once,
+    one frame per part. With `TIER_COLUMNS` the part's ``map`` too: one per part, and no two parts of a country one."""
     reader = csv.DictReader(text.lstrip("\ufeff").splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE)
-    if tuple(reader.fieldnames or ()) != COLUMNS:
-        raise PartsTableError(f"{where}: columns {reader.fieldnames} are not {list(COLUMNS)}")
-    out: dict[str, tuple[str, str, str]] = {}
+    if tuple(reader.fieldnames or ()) != columns:
+        raise PartsTableError(f"{where}: columns {reader.fieldnames} are not {list(columns)}")
+    out: dict[str, tuple] = {}
     frame_of: dict[tuple[str, str], str] = {}
+    map_of: dict[tuple[str, str], str] = {}
     problems = []
     for line, row in enumerate(reader, start=2):
         at = f"{where} line {line}"
         if None in row or any(not (v or "").strip() for v in row.values()):
-            problems.append(f"{at}: not {len(COLUMNS)} filled cells")
+            problems.append(f"{at}: not {len(columns)} filled cells")
             continue
-        region, country, part, frame = (row[c].strip() for c in COLUMNS)
+        region, country, part, frame, *rest = (row[c].strip() for c in columns)
         if not re.fullmatch(r"[A-Z]{3}", country):
             problems.append(f"{at}: {country!r} is not an alpha-3 code")
         if not _PART_RE.match(part):
@@ -75,9 +100,16 @@ def parse(text: str, where: str = TABLE) -> dict[str, tuple[str, str, str]]:
             problems.append(f"{at}: frame {frame!r} is not one of {list(FRAMES)}")
         elif frame_of.setdefault((country, part), frame) != frame:
             problems.append(f"{at}: {country}'s part {part!r} has two frames")
+        for letters in rest:
+            if not _MAP_RE.match(letters):
+                problems.append(f"{at}: map {letters!r} is not 'a', 'a2' and so on, nor {NO_MAP!r}")
+            elif map_of.setdefault((country, part), letters) != letters:
+                problems.append(f"{at}: {country}'s part {part!r} has two maps")
+            elif letters != NO_MAP and any(m == letters for (c, p), m in map_of.items() if c == country and p != part):
+                problems.append(f"{at}: {country} has two parts whose map is {letters!r}")
         if region in out:
             problems.append(f"{at}: {region} is listed twice")
-        out[region] = (country, part, frame)
+        out[region] = (country, part, frame, *rest)
     if problems:
         raise PartsTableError("\n".join(problems))
     return out
@@ -85,7 +117,7 @@ def parse(text: str, where: str = TABLE) -> dict[str, tuple[str, str, str]]:
 
 def check(rows: dict[str, tuple[str, str, str]], units: dict) -> None:
     """The table against the second-level table (``units``: `secondlevel.units`): every listed country has a second
-    level, each first-level card holding a unit of it has a row under it, and every part holds a unit. Raises
+    level, each first-level card holding a unit of it has a row under it, and every part holds one. Raises
     `PartsTableError` with every problem."""
     parents: dict[str, set] = {}
     for u in units.values():
@@ -122,37 +154,143 @@ def rows() -> dict[str, tuple[str, str, str]]:
     return out
 
 
-def part_of(code) -> tuple[str, str] | None:
-    """``(country, part)`` of a second-level card whose country is drawn in parts; None for every other card."""
+@functools.cache
+def tier_rows() -> dict[str, tuple[str, str, str, str]]:
+    """``region -> (country, part, frame, map)`` of `other_area_parts.tsv`, read strictly once per process; empty where
+    there is none. Whether the parts fit the tier's cards is read from the ground (`tier_homes`)."""
+    path = tier_table_path()
+    return parse(path.read_text(encoding="utf-8-sig"), str(path), TIER_COLUMNS) if path.exists() else {}
+
+
+def tier_homes(store, country: str) -> dict[str, tuple[str, str]]:
+    """``other-area card -> (country, part)`` for the country's cards of that tier (`boundaries.TIER_UNITS`) that lie in
+    a part `other_area_parts.tsv` lists, read from the ground each card draws: the part a row names the card itself for,
+    else the one whose first-level cards hold `INSIDE_SHARE` of its land. A card in none is left out. Read once per
+    store. Raises `PartsTableError` with every card that lies across a part's edge and every part that holds no card."""
+    import shapely
+
+    from .boundaries import TIER_UNITS
+
+    listed = {region: row for region, row in sorted(tier_rows().items()) if row[0] == country}
+    if not listed:
+        return {}
+    cache = store.__dict__.setdefault("_tier_homes", {})
+    if country not in cache:
+        cards = [c for c in sorted(TIER_UNITS) if store._country_of(c) == country]
+        out = {c: listed[c][:2] for c in cards if c in listed}
+        grounds: dict[tuple[str, str], list] = {}
+        for region, row in listed.items():
+            if region not in TIER_UNITS:
+                grounds.setdefault(row[:2], []).append(shapely.make_valid(_drawn(store, region, country)))
+        problems = []
+        for card in cards:
+            if card in out:
+                continue
+            land = shapely.make_valid(_drawn(store, card, country))
+            for part, pieces in grounds.items():
+                near = [shapely.make_valid(shapely.clip_by_rect(g, *land.bounds)) for g in pieces]
+                share = shapely.union_all([shapely.intersection(land, g) for g in near]).area / land.area
+                if share >= INSIDE_SHARE:
+                    out[card] = part
+                elif share > 1 - INSIDE_SHARE:
+                    problems.append(f"{TIER_TABLE}: {card} lies across the edge of {country}'s part {part[1]!r}, which "
+                                    f"holds {share:.0%} of its land")
+        for part in sorted({row[:2] for row in listed.values()} - set(out.values())):
+            problems.append(f"{TIER_TABLE}: {country}: no other-area card lies in {part[1]!r}")
+        if problems:
+            raise PartsTableError("\n".join(problems))
+        cache[country] = dict(sorted(out.items()))
+    return cache[country]
+
+
+def _drawn(store, value: str, country: str):
+    """A subdivision card's land as it is drawn, in lon/lat."""
+    from .codes import Level, RegionCode
+
+    rc = RegionCode(value=value, level=Level.ADM1, country=country)
+    return store.drawn_geometry(rc, store.record(rc).geometry)
+
+
+def tier_stems(store, codes) -> dict[str, str]:
+    """``other-area card -> the stem of the tap map it asks on`` (`media.tier_stem`), for those of ``codes`` in a part
+    (`tier_homes`) whose map is not the tier's own: ``ESP-a2``, or ``ESP--`` for a part that has none. Every other
+    card of the tier asks on ``ESP-a``. Raises `PartsTableError` for a part with several cards and no map."""
+    from . import media
+    from .boundaries import TIER_UNITS
+
+    out, problems = {}, set()
+    # Where every part of a country asks on the tier's own map, no card's ground need be read.
+    named = {row[0] for row in tier_rows().values() if f"{row[0]}-{row[3]}" != media.tier_stem(row[0], "other-area")}
+    for code in codes:
+        if code.is_country or code.value not in TIER_UNITS or code.country not in named:
+            continue
+        homes = tier_homes(store, code.country)
+        if code.value not in homes:
+            continue
+        part = homes[code.value]
+        letters = next(row[3] for row in tier_rows().values() if row[:2] == part)
+        if letters == NO_MAP and sum(home == part for home in homes.values()) > 1:
+            problems.add(f"{TIER_TABLE}: {part[0]}'s part {part[1]!r} holds several cards, so it needs a map")
+        stem = f"{code.country}-{letters}"
+        if stem != media.tier_stem(code.country, "other-area"):
+            out[code.value] = stem
+    if problems:
+        raise PartsTableError("\n".join(sorted(problems)))
+    return out
+
+
+def part_of(code, store=None) -> tuple[str, str] | None:
+    """``(country, part)`` of a second-level card whose country is drawn in parts, or of an other-area card in a part of
+    its tier's (`tier_homes`, which needs the ``store``); None for every other card."""
+    from . import secondlevel
+    from .boundaries import TIER_UNITS
+
+    value = str(getattr(code, "value", code))
+    unit = secondlevel.units().get(value)
+    if unit is not None:
+        row = rows().get(unit.parent)
+        return None if row is None else row[:2]
+    if value not in TIER_UNITS or not tier_rows():
+        return None
+    if store is None:
+        raise ValueError(f"{value} is an other-area card: its part is read from the ground, so it needs the store")
+    return tier_homes(store, store._country_of(value)).get(value)
+
+
+def _tier_of(code) -> tuple[str, dict]:
+    """The parts table a card's part is a row of, by name, and its rows."""
     from . import secondlevel
 
-    unit = secondlevel.units().get(str(getattr(code, "value", code)))
-    row = None if unit is None else rows().get(unit.parent)
-    return None if row is None else row[:2]
+    return (TABLE, rows()) if secondlevel.is_unit(str(getattr(code, "value", code))) else (TIER_TABLE, tier_rows())
+
+
+def asks_on_country(code) -> bool:
+    """Whether a card's tap card asks on a base of the whole country beside its part's: a second-level card's does; an
+    other-area card asks on its part's own."""
+    from . import secondlevel
+
+    return secondlevel.is_unit(code) and part_of(code) is not None
 
 
 def ground(store, code):
-    """What a second-level card of a listed country is framed on: its part's first-level cards as they are drawn,
+    """What a card in a part (`part_of`) is framed on: the cards its part's rows name as they are drawn,
     simplified (`SIMPLIFY_DEG`) and joined, in lon/lat; None for every other card. One geometry per part and store. A
     ``whole`` part's is the hull of it: one piece, which the renderer frames on entire."""
     import shapely
 
-    from .codes import Level, RegionCode
-
-    part = part_of(code)
+    part = part_of(code, store)
     if part is None:
         return None
+    table, listed = _tier_of(code)
     cache = store.__dict__.setdefault("_map_part_grounds", {})
-    if part not in cache:
+    if (table, *part) not in cache:
         pieces, frame = [], MAIN
-        for region in sorted(r for r, row in rows().items() if row[:2] == part):
-            frame = rows()[region][2]
-            rc = RegionCode(value=region, level=Level.ADM1, country=part[0])
-            drawn = store.drawn_geometry(rc, store.record(rc).geometry)
-            pieces.append(shapely.make_valid(drawn.simplify(SIMPLIFY_DEG)))
+        for region in sorted(r for r, row in listed.items() if row[:2] == part):
+            frame = listed[region][2]
+            pieces.append(shapely.make_valid(_drawn(store, region, part[0]).simplify(SIMPLIFY_DEG)))
         joined = shapely.make_valid(shapely.union_all(pieces))
-        cache[part] = shapely.convex_hull(joined) if frame == WHOLE else joined
-    return cache[part]
+        cache[(table, *part)] = shapely.convex_hull(joined) if frame == WHOLE else joined
+    return cache[(table, *part)]
 
 
 def component(store, code) -> dict | None:
@@ -164,7 +302,7 @@ def component(store, code) -> dict | None:
     if framed_on is None:
         return None
     cache = store.__dict__.setdefault("_map_part_keys", {})
-    part = part_of(code)
+    part = (_tier_of(code)[0], *part_of(code, store))
     if part not in cache:
         cache[part] = {"algorithm": ALGORITHM_VERSION, "ground": media.geometry_key(framed_on)}
     return cache[part]
@@ -176,8 +314,7 @@ def country_base(code) -> str | None:
     """The base of the whole country a card in a part asks its tap card on, and takes the locator beside it from."""
     from . import media, secondlevel
 
-    part = part_of(code)
-    return None if part is None else media.base_basename(part[0], 1, secondlevel.LEVEL_NAME)
+    return media.base_basename(part_of(code)[0], 1, secondlevel.LEVEL_NAME) if asks_on_country(code) else None
 
 
 def country_stem(country: str) -> str:
@@ -198,8 +335,7 @@ def country_stems() -> dict[str, str]:
 def tap_map_of(code) -> str | None:
     """The name the lists give the whole country's map a card in a part asks its tap card on (`country_stem`); None for
     every other card, which asks on the map its own is drawn on."""
-    part = part_of(code)
-    return None if part is None else country_stem(part[0])
+    return country_stem(part_of(code)[0]) if asks_on_country(code) else None
 
 
 def shows(code, listed) -> bool:
@@ -268,8 +404,7 @@ def with_country_bases(frames: list, own_layer: frozenset, signatures_of) -> tup
 
     out, whole = [], {}
     for f in frames:
-        part = part_of(f.base_code)
-        if part is None:
+        if not asks_on_country(f.base_code):
             out.append(f)
             continue
         key = (f.iso3, f.group)
@@ -287,19 +422,23 @@ def with_country_bases(frames: list, own_layer: frozenset, signatures_of) -> tup
 
 def off_the_map(cfg, countries=()) -> list[tuple[str, str, str, float, dict[str, float]]]:
     """``[(country, part, frame, the main map's width in km, {unit: its land off the map in km2})]`` of every listed
-    part, from the engine's own plan on the prepared store; land under `OFF_MAP_MIN_KM2` left out. Draws nothing."""
+    part of either tier, from the engine's own plan on the prepared store; land under `OFF_MAP_MIN_KM2` left out. Draws
+    nothing."""
     import shapely
     from wif_map import store as P
 
-    from . import engine, secondlevel
+    from . import engine, secondlevel, workers
     from .codes import Level, RegionCode
 
     eng = engine.engine_for(cfg)
     out = []
-    for country, part, frame in sorted(set(rows().values())):
+    listed = [(TABLE, *row) for row in set(rows().values())] + [(TIER_TABLE, *row[:3]) for row in set(tier_rows().values())]
+    for table, country, part, frame in sorted(listed, key=lambda row: (row[1], row[0] != TABLE, row[2])):
         if countries and country not in countries:
             continue
-        members = [u.code for u in secondlevel.of_country(country) if part_of(u.code) == (country, part)]
+        homes = {u.code: part_of(u.code) for u in secondlevel.of_country(country)} if table == TABLE \
+            else tier_homes(workers.store_for(cfg), country)
+        members = [c for c, home in homes.items() if home == (country, part)]
         cards = [engine.Card(eng, RegionCode(value=c, level=Level.ADM1, country=country)) for c in members]
         with engine._centroid_memo():
             main = cards[0].decide()["canvases"]["main"]

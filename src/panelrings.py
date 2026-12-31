@@ -11,6 +11,9 @@ read (`render.contour_shapes`), and three rules decide which rings it draws (`re
   of the region** - Sombrero's tip rocks, Monaco's Fontvieille breakwater.
 - ``merge``: **rings whose lines would overlap are merged into one** - Ujae's islets.
 
+A fourth, ``edge``, is applied only where a row names it: **a ring reaching past the panel is cut and closed at its
+edge** (`render.rings_in_panel`), as a panel frame is, where a part lies nearer the edge than its ring's width.
+
 **The list decides**: only a card `panel_ring_cards.tsv` lists applies the rules, and only its cache key
 carries them (`datastamp.panel_ring_component`), so every other card is drawn, and keyed, exactly as
 before. The list is every card on which the rules change the rings, measured by rendering each card of a
@@ -39,7 +42,7 @@ CARDS_COLUMNS = ("code", "changes", "rings_before", "rings_after", "measured")
 REPORT = Path("reports/panel_ring_cards.json")
 # The rules a row may name, as `render.PANEL_RING_RULES` names them (kept here so reading the table
 # needs no renderer).
-RULES = ("lake", "near", "merge")
+RULES = ("lake", "near", "merge", "edge")
 
 
 class PanelRingTableError(ValueError):
@@ -200,7 +203,7 @@ def main(argv: list[str] | None = None) -> int:
             print("not written: --apply measures every card, never a subset")
             return 1
         today = time.strftime("%Y-%m-%d")
-        write_cards(table_path(cfg), {c: {"code": c, "changes": ",".join(d["rules"] or RULES),
+        write_cards(table_path(cfg), {c: {"code": c, "changes": ",".join(d["rules"] or RULES[:3]),
                                           "rings_before": d["rings_before"],
                                           "rings_after": d["rings_after"], "measured": today}
                                       for c, d in changed.items()})

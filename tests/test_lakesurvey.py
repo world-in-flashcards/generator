@@ -8,6 +8,7 @@ writer's promise to leave hand rows alone, and the committed rule rows to the ru
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -108,6 +109,63 @@ def test_d_a_polygon_under_half_on_land_is_sea_and_one_over_half_a_lake():
     assert [lake["key"] for lake in lakes] == ["lake"]
 
 
+# --- a lake Overture holds twice ------------------------------------------------------------------
+
+
+def _polys(*rows):
+    """The survey's polygons from ``(id, geometry, km2)`` or ``(id, geometry, km2, {column: value})``."""
+    import geopandas as gpd
+
+    plain = {"kind": "lake", "name": None, "name_en": None, "wikidata": None, "is_salt": False,
+             "is_intermittent": False, "ne_share": 0.0, "land_share": 1.0, "country": "AAA"}
+    return gpd.GeoDataFrame([{**plain, "id": r[0], "geometry": r[1], "km2": r[2], **(r[3] if len(r) > 3 else {})}
+                             for r in rows], crs="EPSG:4326")
+
+
+SHORE, AGAIN, POOL = box(0, 0, 1, 1), box(0.01, 0, 1, 1), box(0.7, 0.7, 0.9, 0.9)
+
+
+def _water(polys):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(overture_water=lambda bbox: polys)
+
+
+def test_a_lake_held_twice_is_measured_once_by_its_lower_id():
+    """Ruled 2026-12-30 by Jens Nordmark (@nordmarj). The larger outline has the higher id here: size does not choose."""
+    polys = _polys(("a", AGAIN, 9.9, {"name": "Rutland"}), ("b", SHORE, 10.0, {"name": "Reservoir"}))
+    drawn = {"a": [["AAA", "main", 20.0]], "b": [["AAA", "main", 20.1], ["BBB", "main", 4.0]]}
+    (lake,), _ = lakesurvey.group(polys, drawn, set())
+    assert (lake["key"], lake["ids"], lake["twins"], lake["km2"], lake["cards"]) == ("a", ["a"], ["b"], 9.9, ["AAA"])
+    assert (lake["label"], lake["names"]) == ("Rutland", ["Reservoir", "Rutland"])
+    assert not lake["intermittent"]
+    polys["name"] = [None, "Reservoir"]                    # the counted outline has no name: its second outline's
+    assert lakesurvey.group(polys, drawn, set())[0][0]["label"] == "Reservoir"
+
+
+def test_the_second_outline_still_lends_its_marks_and_its_exclusion(monkeypatch):
+    polys = _polys(("a", AGAIN, 9.9), ("b", SHORE, 10.0, {"is_intermittent": True}))
+    (lake,), _ = lakesurvey.group(polys, {"a": [["AAA", "main", 20.0]], "b": [["AAA", "main", 20.1]]}, set())
+    assert lake["intermittent"] and verdict(lake).startswith("(b)")
+    monkeypatch.setitem(lakesurvey.EXCLUDED, "b", ("Lake", "a river bed"))
+    assert verdict(lake) == "excluded: a river bed"
+
+
+def test_the_second_outline_of_a_hand_rows_lake_is_not_a_new_lake():
+    polys = _polys(("a", AGAIN, 9.9), ("b", SHORE, 10.0), ("c", box(5, 5, 6, 6), 10.0))
+    drawn = {i: [["AAA", "main", 20.0]] for i in "abc"}
+    lakes, _ = lakesurvey.group(polys, drawn, {"b"})
+    assert [lake["key"] for lake in lakes] == ["c"]
+
+
+def test_a_point_is_found_in_a_lake_held_twice_and_none_in_a_pool_of_a_larger_lake():
+    polys = _polys(("a", AGAIN, 9.9), ("b", SHORE, 10.0), ("c", POOL, 0.4))
+    for oid, shore in (("a", AGAIN), ("b", SHORE)):
+        point, drawn = lakesurvey._point_in_one(_water(polys), shore, oid)
+        assert drawn == "a" and AGAIN.covers(point) and not POOL.covers(point)
+    assert lakesurvey._point_in_one(_water(polys), POOL, "c") is None
+
+
 def test_every_exclusion_names_its_lake_and_says_why():
     for key, (label, reason) in lakesurvey.EXCLUDED.items():
         assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", key), key
@@ -149,6 +207,64 @@ def test_a_table_saved_with_a_bom_keeps_it_and_its_rule_rows_their_names(tmp_pat
     text = path.read_bytes().decode("utf-8")
     assert text.startswith("﻿" + header + "\n") and text.count("﻿") == 1
     assert set(boundaries.load_added_lakes(path)) == {"Lake Chilwa", "New"}
+
+
+# --- a hand row's cards are measured, as a rule row's are -----------------------------------------
+
+
+def _hand_table(tmp_path, evidence="Overture `lake/lake` `Como` (id-como); drawn by the lake rule on 1 cards: 1 main maps, "
+                                   "0 detail panels"):
+    path = tmp_path / boundaries.ADDED_LAKES_FILE
+    path.write_text("lake\tpoints\tcards\treason\tevidence\t#note\n"
+                    f"Lake Como\t9.2 46.0\tIT-25\truled by hand\t{evidence}\tn\n", encoding="utf-8", newline="\n")
+    return path
+
+
+def test_a_hand_rows_lake_reaches_every_card_the_rule_draws_it_on(tmp_path):
+    """A tier added after the row was written: the survey draws the lake on its cards, so the row names them."""
+    drawn = {"id-como": [["IT-25", "main", 20.0], ["IT-CO", "main", 60.0], ["IT-CO", "detail", 90.0], ["ITA-l2", "main", 9.0]],
+             "id-other": [["FRA", "main", 5.0]]}
+    hand, problems = lakesurvey.hand_cards({"Lake Como": ["id-como"]}, drawn)
+    assert problems == [] and hand == {"Lake Como": {"cards": ["IT-25", "IT-CO", "ITA-l2"], "main": 3, "detail": 1}}
+    path = _hand_table(tmp_path)
+    assert lakesurvey.write_table(path, [], hand) == (1, 0)
+    row = boundaries.load_added_lakes(path)["Lake Como"]
+    assert set(row["_cards"]) == {"IT-25", "IT-CO", "ITA-l2"}
+    assert (row["points"], row["reason"]) == ("9.2 46.0", "ruled by hand")        # what a person chose stands
+    assert row["evidence"].endswith("drawn by the lake rule on 3 cards: 3 main maps, 1 detail panels")
+    again = path.read_bytes()
+    lakesurvey.write_table(path, [], hand)
+    assert path.read_bytes() == again                                             # measured twice, written once
+
+
+def test_a_hand_row_the_survey_does_not_record_keeps_its_cards(tmp_path):
+    hand, problems = lakesurvey.hand_cards({"Lake Como": ["id-como"]}, {})
+    assert hand == {} and len(problems) == 1 and "Lake Como" in problems[0]
+    path = _hand_table(tmp_path)
+    before = path.read_bytes()
+    lakesurvey.write_table(path, [], hand)
+    assert path.read_bytes() == before
+
+
+def test_the_hand_rows_name_the_cards_the_survey_gives():
+    """Where the survey's record is on disk, every hand row's cards are exactly the ones it draws the lake on."""
+    path = lakesurvey.REPORTS / lakesurvey.DRAWN_FILE
+    if not path.exists():
+        pytest.skip("reports/lake_survey_drawn.json is not on disk; run `python -m src.lakesurvey --survey`")
+    drawn = json.loads(path.read_text(encoding="utf-8"))
+    rows = {lake: row for lake, row in boundaries.load_added_lakes(TABLE).items() if RULE_MARK not in row["reason"]}
+    ids = {lake: re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", row["evidence"])[:1]
+           for lake, row in rows.items()}
+    hand, problems = lakesurvey.hand_cards(ids, drawn)
+    assert problems == []
+    assert {lake: set(got["cards"]) for lake, got in hand.items()} == {lake: set(row["_cards"]) for lake, row in rows.items()}
+
+
+def test_the_whole_countrys_tap_map_draws_the_lakes_its_second_level_cards_do():
+    """Lake Como on Como's card and on the map its tap card asks on (`ITA-l2`)."""
+    rows = boundaries.load_added_lakes(TABLE)
+    assert {"IT-CO", "ITA-l2"} <= set(rows["Lake Como"]["_cards"])
+    assert "CI-R15" in rows["Ébrié Lagoon"]["_cards"]
 
 
 # --- the committed rule rows --------------------------------------------------------------------
@@ -203,6 +319,17 @@ def test_the_rule_rows_are_what_the_survey_gives():
         ids = re.findall(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", row["evidence"])
         committed.add(key_of.get(ids[0], ids[0]))
     assert committed <= chosen
-    # A lake the rule chooses may be missing only where no point lies in its polygons alone: six lakes, each inside
-    # another water polygon (Obersee, Lake Cohoha, Seno Moyano, the Golfe de Coudrée, Mohamed V Dam and one unnamed).
-    assert len(chosen - committed) <= 6
+    # A lake the rule chooses may be missing only where no point lies in its polygons alone: three pools and bays inside
+    # a larger lake (Obersee, Seno Moyano, the Golfe de Coudrée). None of them is a lake held twice.
+    missing = chosen - committed
+    assert len(missing) <= 3
+    assert not [lake["label"] for lake in lakes if lake["key"] in missing and lake["twins"]]
+
+
+def test_the_lakes_overture_holds_twice_have_their_rows():
+    """Ruled 2026-12-30 by Jens Nordmark (@nordmarj): each was drawn as land, as its two outlines ruled each other out."""
+    rows = _rule_rows()
+    for lake, card in (("Lake Cohoha", "RW-24"), ("Barrage de Ziga", "BF-03"), ("Rutland Water", "GB-RUT"),
+                       ("Nanak sagar", "NP-772"), ("Mohamed V Dam", "MA-BER")):
+        assert card in rows[lake]["_cards"], lake
+        assert "second outline" in rows[lake]["evidence"], lake

@@ -181,9 +181,12 @@ def thumbnails(filenames, directory: Path, session, hosts=None, log=print) -> di
 
     Asks the API for a thumbnail URL rather than the original: an SVG coat of arms can be a
     megabyte, and a 120px PNG is all the comparison uses. A file Commons does not hold (a local
-    upload to one Wikipedia) is asked for on the wiki its URL named.
+    upload to one Wikipedia) is asked for on the wiki its URL named. The renders come from Wikimedia's
+    file server, at its pace (`commons.FileServer`).
     """
-    from .commons import _get
+    from .commons import FileServer, _get
+
+    files = FileServer(session)
 
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -231,7 +234,9 @@ def thumbnails(filenames, directory: Path, session, hosts=None, log=print) -> di
             if not url:
                 continue
             try:
-                r = _get(session, url)
+                if not files.allowed(url):
+                    raise PermissionError(f"robots.txt disallows {url}")
+                r = _get(files, url)
             except Exception as exc:          # noqa: BLE001 - one bad file never stops the run
                 log(f"  could not fetch {name}: {exc}")
                 continue
@@ -240,7 +245,6 @@ def thumbnails(filenames, directory: Path, session, hosts=None, log=print) -> di
             have[name] = path
             if n % 50 == 0:
                 log(f"  {api_host}: {n}/{len(names)}")
-            time.sleep(PAUSE_SECONDS)
         pending = [n for n in pending if n not in have]
     return have
 

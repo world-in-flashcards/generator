@@ -34,7 +34,7 @@ def test_the_part_rings_reach_no_base_and_the_others_do():
 
 
 def test_the_rules_are_versioned():
-    assert render.PART_RINGS_ALGORITHM_VERSION == 1
+    assert render.PART_RINGS_ALGORITHM_VERSION == 2
     assert render.FRAME_GROWTH_ALGORITHM_VERSION == 1
     assert render.LAKE_OPEN_ALGORITHM_VERSION == 1
 

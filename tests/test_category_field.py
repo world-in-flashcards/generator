@@ -131,7 +131,48 @@ def test_a_status_composed_from_the_typed_category_names_that_category():
     assert status.composed(term, "Kenya").status == "county of Kenya"
 
 
+@pytest.mark.parametrize("kept, statuses", [
+    (("SD-ABY",), ["area claimed by two", "county of Kenya"]), ((), ["area of Sudan", "county of Kenya"])])
+def test_the_recompose_leaves_a_status_kept_as_typed(monkeypatch, tmp_path, capsys, kept, statuses):
+    """`--fill-status --rederive` overwrites every level-1 status from its category, but not one `card_rulings.tsv`
+    keeps as typed (`status.KEPT`: Abyei's names both claimants); the unit beside it is recomposed either way."""
+    from types import SimpleNamespace
+
+    from src import cli
+
+    path = tmp_path / "regions.tsv"
+    path.write_text("code\tcategory\tstatus\t#why\n"
+                    "SD-ABY\tarea\tarea claimed by two\tstatus: read\n"
+                    "KEN.1_1\tcounty\tregion of Kenya\tstatus: read\n", encoding="utf-8")
+    names = {"SDN": "Sudan", "KEN": "Kenya"}
+    store = SimpleNamespace(
+        alpha2_to_alpha3=lambda: {"SD": "SDN", "KE": "KEN"},
+        record=lambda code: SimpleNamespace(category="", admin=names[code.country]))
+    monkeypatch.setattr(cli.BoundaryStore, "from_config", classmethod(lambda cls, cfg: store))
+    monkeypatch.setattr(cli, "country_labeller", lambda _store, _notes: names.get)
+    monkeypatch.setattr(status, "KEPT", {code: "both claim it" for code in kept})
+    cfg = SimpleNamespace(types_file=datasets.resolve("assets/notes/types.tsv"), notes_file=path)
+    assert cli._rederive_status(cfg, apply=True) == 0
+    written = list(csv.DictReader(io.open(path, encoding="utf-8-sig"), delimiter="\t"))
+    assert [row["status"] for row in written] == statuses
+    assert (written[0]["#why"] == "status: read") == bool(kept)
+    assert ("kept as typed" in capsys.readouterr().out) == bool(kept)
+
+
 # --- the committed file ----------------------------------------------------------------------------
+
+
+def test_the_ceremonial_counties_name_england():
+    """Ruled 2026-12-29 by Jens Nordmark (@nordmarj), an exception to the rule that a status names the country: the 48
+    are kept as typed (`card_rulings.tsv`, `status-kept`), and each still says its own category."""
+    kept = {code for code in status.KEPT if code.startswith("GB-")}
+    if not kept:
+        pytest.skip("the ceremonial counties are not in the tables")
+    assert len(kept) == 48
+    path = datasets.resolve("assets/notes/regions.tsv")
+    for row in csv.DictReader(io.open(path, encoding="utf-8-sig"), delimiter="\t"):
+        if row["code"] in kept:
+            assert row["status"] == f"{row['category']} of England", row["code"]
 
 
 def test_no_committed_level_one_status_contradicts_its_own_category_cell():
@@ -153,6 +194,8 @@ def test_no_committed_level_one_status_contradicts_its_own_category_cell():
             continue
         if "." not in code and "-" not in code:
             continue                                   # level 0
+        if code in status.KEPT:
+            continue                                   # typed: it names both claimants, or England
         if not (state.startswith(f"{category} of ") or state.startswith(f"{category} in ")):
             bad.append((code, category, state))
     assert not bad, f"{len(bad)} status cells ignore their row's category: {bad[:5]}"

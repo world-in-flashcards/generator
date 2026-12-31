@@ -22,7 +22,8 @@ ends with the list of what is missing, in ``reports/fetch_missing.tsv``. A file 
 named there too, and replaced only with ``--replace``. Running the command again fetches what is still missing.
 
 **It asks politely** (`src.government.Hosts`): robots.txt is read for every host and obeyed with no override, one request
-at a time, spaced out per host. A host that refuses is not asked again in the run. Flags of the World's pictures are
+at a time, spaced out per host. A host that says "not now" is asked once more, after the pause it asks for; one that
+asks for more than two minutes, or refuses otherwise, is not asked again in the run. Flags of the World's pictures are
 used under its terms (non-commercial, credited): see each row's ``licence`` and ``credit``.
 
 ``--from`` takes any listed file found in a folder by its size and hash, whatever its name: the files a person has to
@@ -50,7 +51,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator
 from urllib.parse import urlsplit
 
-from . import datasets, government, picturelist, safewrite
+from . import datasets, government, pace, picturelist, safewrite
 from .fetchlist import BUILD, CITED, HAND, LIST, MEMBER, NEEDED, read_table, render
 
 PICTURES, RECORDINGS, MAPS = "pictures", "recordings", "maps"
@@ -67,9 +68,9 @@ HOTW = "hotw/"
 #: What the stores keep a page's own bytes as; the text read off it lies beside it as `.txt` or in a record.
 PAGE_SUFFIXES = frozenset({".raw", ".html", ".json", ".pdf"})
 
-#: Seconds between two requests to a host that asks for no other delay.
+#: Seconds between two picture or recording files from Wikimedia (ruled 2026-12-31 by Jens Nordmark (@nordmarj)).
 WIKIMEDIA = "https://upload.wikimedia.org"
-WIKIMEDIA_DELAY = 1.0
+WIKIMEDIA_DELAY = 4.0
 TRIES = 3                           # a body cut off on the way is asked for again
 CHUNK = 1 << 20
 #: For the cited pages, of some hundreds of small sites: how many are asked at once, and the waits before one that does
@@ -220,7 +221,9 @@ class Net:
     def __init__(self, hosts: government.Hosts | None = None, versions: Callable | None = None) -> None:
         self.hosts = hosts or government.Hosts(log=say)
         self.hosts.delays.setdefault(WIKIMEDIA, WIKIMEDIA_DELAY)
+        self.hosts.max_refusals = pace.MAX_REFUSALS
         self.versions = versions or picturelist.wiki_versions
+        self.no_versions = ""                          # why the files' histories are not asked for
         self.refused: dict[str, str] = {}
 
     def _open(self, url: str):
@@ -230,6 +233,10 @@ class Net:
         try:
             response = self.hosts.get(url, headers={"Accept-Encoding": "identity"}, stream=True)
         except government.RobotsRefused as exc:
+            rules = self.hosts.robots.get(origin)
+            if rules and rules.unread in {f"HTTP {status}" for status in pace.REFUSALS}:
+                self.refused[origin] = f"{origin}/robots.txt was not read ({rules.unread}): not asked again in this run"
+                raise HostRefuses(self.refused[origin]) from exc
             raise NotFetched(str(exc)) from exc
         except government.GovernmentProblem as exc:
             if origin in self.hosts.unreachable:
@@ -240,7 +247,7 @@ class Net:
             raise NotFetched(f"{type(exc).__name__}: {str(exc)[:160]}") from exc
         if response.status_code in REFUSALS:
             response.close()
-            self.refused[origin] = f"{origin} answered {response.status_code}: not asked again in this run"
+            self.refused[origin] = f"{pace.answered(origin, response)}: not asked again in this run"
             raise HostRefuses(self.refused[origin])
         if response.status_code != 200:
             response.close()
@@ -288,8 +295,15 @@ class Net:
         page = picturelist.wiki_file(item.row.get("source", ""))
         if not page or not item.row.get("version"):
             return None
-        # A hash no version has makes the lookup read the whole history.
-        for info in self.versions({page: {"-"}}).get(page, {}).values():
+        if self.no_versions:
+            raise HostRefuses(self.no_versions)
+        try:
+            # A hash no version has makes the lookup read the whole history.
+            found = self.versions({page: {"-"}})
+        except pace.ServerStop as stop:                # the wiki alone is left: other hosts are still asked
+            self.no_versions = str(stop)
+            raise HostRefuses(self.no_versions) from stop
+        for info in found.get(page, {}).values():
             if info["version"] == item.row["version"] and info["address"] != item.address:
                 return info["address"]
         return None
@@ -507,7 +521,10 @@ def get_wiki(limit: int | None) -> list[dict]:
     """Every cited revision not stored, by its id; the missing rows of those the wiki would not give."""
     from . import wikipedia
 
-    got = wikipedia.fetch_revisions(datasets.path("wikipedia"), limit=limit)
+    try:
+        got = wikipedia.fetch_revisions(datasets.path("wikipedia"), limit=limit)
+    except pace.ServerStop as stop:                    # what is missing is still listed
+        return [_missing_row(CITED, "wiki:", str(stop), "wiki")]
     say(f"cited revisions: {len(got['stored']):,} stored, {len(got['refused']):,} refused, {got['waiting']:,} waiting")
     return [_missing_row(CITED, cite, reason, "wiki") for cite, reason in got["refused"]]
 

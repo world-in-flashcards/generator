@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from shapely.geometry import Point
 
-from src import audio, defunct, media, notedata
+from src import audio, defunct, media, notedata, wiktionary
 from src.boundaries import RegionRecord
 from src.codes import parse_one
 from src.deck import write_manifest, write_package
@@ -61,10 +61,11 @@ def test_duration_transcode_and_the_language_anomalies_refuse():
     # half: a non-native speaker's tied file, so the half takes a native speaker's (both ruled 2026-12-24)
     # US-FL's, US-GA's and CA-BC's halves: a second file where the English field plays a better one; VE-G's capital: a
     # Spanish Valencia that may be said the Castilian way (ruled 2026-12-24)
+    # DE-WEL's English capital: a file titled `Munster`, which is also the Irish province (ruled 2026-12-31)
     assert {k[0] for k in audio.REFUSED} == {"NG-AD", "NG-AK", "NG-NI", "HUN", "ES-EX", "MA-SAL",
                                              "PH-GUI", "PH-KAL", "PH-DIN", "PH-CAS", "TZ-ZN", "CI-MG", "CI-R32",
                                              "CD-BU", "NE-2", "DZ-01", "MAC", "ZA-DC2", "HKG.11_1", "CN-6230",
-                                             "CN-3702", "US-FL", "US-GA", "CA-BC", "VE-G"}
+                                             "CN-3702", "US-FL", "US-GA", "CA-BC", "VE-G", "DE-WEL"}
     assert ("CN-6230", "capitalOri", "Zh-hézuò.ogg") in audio.REFUSED
     assert ("CN-3702", "placeOri", "Zh-Qingdao.ogg") in audio.REFUSED
     # MAC's Portuguese half `Macau`: a file tied to its item says the full official name (ruled 2026-12-22)
@@ -131,7 +132,7 @@ def test_an_english_recording_of_a_half_less_a_type_word_not_english_does_not_co
                          "Nairobi") == ""
     assert audio.refusal(swa, "Mkoa wa Dar es Salaam") == ""
     from src import wiktionary
-    assert audio.ENGLISH_TYPE_WORDS <= {w for _where, w in wiktionary.TYPE_WORDS}
+    assert audio.ENGLISH_TYPE_WORDS <= {w for _where, w in wiktionary.TYPE_WORDS + wiktionary.country_type_words("GBR")}
 
 
 def test_a_half_in_another_language_too_plays_no_english_recording():
@@ -165,6 +166,9 @@ def test_a_split_capitals_cities_each_take_every_language(tmp_path):
     langs = audio.half_languages(halves, notes)
     assert langs[("PH-18", "capitalOri", 2)] == ("Filipino", "English")
     assert langs[("XX-1", "capitalOri", 2)] == ("Russian",)
+    # Two cities, each in two languages: city by city, in the order of the languages.
+    pairs = wiktionary.halves("කෝට්ටේ / கோட்டே / කොළඹ / கொழும்பு", "Sinhala / Tamil")
+    assert [spoken for _half, spoken in pairs] == [("Sinhala",), ("Tamil",), ("Sinhala",), ("Tamil",)]
 
 
 def test_the_order_is_tie_match_source_then_filename_never_the_licence():
@@ -636,6 +640,22 @@ def test_a_title_that_names_its_language_in_words_tags_it():
     assert audio.NAMED_PREFIX in audio.SERIES                     # listed whole by prefix, as every series is
 
 
+def test_the_peruvian_series_joins_perus_cards_and_no_other_countrys():
+    # Ruled 2026-12-29 by Jens Nordmark (@nordmarj), on `ES-pe - Moquegua.ogg` and its like.
+    spanish = dict(field="capitalOri", short="", languages=("Spanish",), wikis=(("es", "Spanish"),))
+    halves = [half(code="PE-MOQ", spelling="Moquegua", **spanish), half(code="PE-ANC", spelling="Trujillo", **spanish),
+              half(code="VE-T", spelling="Trujillo", **spanish), half(code="ES-CC", spelling="Trujillo", **spanish)]
+    assert "ES-pe - " in audio.SERIES                              # listed whole by prefix, as every series is
+    rows = audio.series_candidates(halves, {"ES-pe - ": ["ES-pe - Moquegua.ogg", "ES-pe - Trujillo.oga",
+                                                         "ES-pe - trujillo.ogg"]})
+    assert {(r["code"], r["file"], r["language"]) for r in rows} == {
+        ("PE-MOQ", "ES-pe - Moquegua.ogg", "Spanish"), ("PE-ANC", "ES-pe - Trujillo.oga", "Spanish")}
+    # Whatever finds the file: a Wiktionary entry that uses it gives it to no other country's card either.
+    counting, untagged = audio.wiktionary_candidates(halves, {("es", "Trujillo"): ["ES-pe - Trujillo.oga"]})
+    assert {r["code"] for r in counting} == {"PE-ANC"} and untagged == []
+    assert audio.series_may_join("ES-pe - Trujillo.oga", "PER") and not audio.series_may_join("ES-pe - Trujillo.oga", "HND")
+
+
 def test_a_named_language_series_joins_on_the_exact_spelling_in_the_language_it_names():
     spanish = dict(languages=("Spanish",), wikis=(("es", "Spanish"),))
     catalan = dict(languages=("Catalan",), wikis=(("ca", "Catalan"),))
@@ -757,6 +777,107 @@ def test_a_wiktionary_api_is_used_under_the_api_etiquette_not_robots():
     assert http.allowed("https://zh.wiktionary.org/w/api.php")
     assert http.allowed("https://www.wikidata.org/w/api.php")
     assert not audio.WIKIMEDIA_API.match("https://zh.wiktionary.org/wiki/安徽")
+
+
+class Host:
+    """A host answering its robots.txt with one status and body, and every other address with a file."""
+
+    def __init__(self, status=200, robots=b""):
+        self.status, self.robots, self.asked = status, robots, []
+
+    def get(self, url, **kwargs):
+        import requests
+
+        self.asked.append(url)
+        answer = requests.Response()
+        answer.status_code, answer._content = (self.status, self.robots) if url.endswith("/robots.txt") else (200, b"mp3")
+        return answer
+
+
+def test_robots_txt_is_read_once_with_its_wildcards_and_its_crawl_delay():
+    host, slept = Host(robots=b"User-agent: *\nCrawl-delay: 9\nDisallow: /*?sheet=\n"), []
+    http = audio.Http(session=host, sleep=slept.append)
+    assert http.get("https://a.example/a.mp3").content == b"mp3"
+    assert slept == [9, 9]                                    # after robots.txt, and after the file
+    with pytest.raises(PermissionError):
+        http.get("https://a.example/n?sheet=5")
+    assert host.asked == ["https://a.example/robots.txt", "https://a.example/a.mp3"]
+
+
+UPLOAD = "https://upload.wikimedia.org/wikipedia/commons/"
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The shared pace on a clock that only a sleep moves; the list of its sleeps."""
+    from types import SimpleNamespace
+
+    from src import commons, pace
+
+    slept = []
+    monkeypatch.setattr(pace, "time", SimpleNamespace(monotonic=lambda: 1000.0 + sum(slept), sleep=slept.append))
+    monkeypatch.setattr(commons, "FILE_PACE", pace.Pace(commons.FILE_SERVER))
+    return slept
+
+
+def test_recordings_and_pictures_ask_the_file_server_at_one_pace(clock):
+    from src import audio_eng, commons
+
+    host, own = Host(), []
+    audio.Http(session=host, sleep=own.append).get(UPLOAD + "a.mp3")
+    audio_eng.EngHttp(session=host, sleep=own.append).get(UPLOAD + "b.mp3")
+    commons.FileServer(host).read(UPLOAD + "1/12/c.svg")
+    assert [u.rsplit("/", 1)[1] for u in host.asked] == ["robots.txt", "a.mp3", "robots.txt", "b.mp3", "robots.txt", "c.svg"]
+    assert clock == [commons.FILE_PAUSE_SECONDS] * 5 and own == []
+
+
+def test_a_refused_recording_ends_the_run_and_those_before_it_keep_their_rows(tmp_path, clock):
+    from src import pace
+
+    class Refusing(Host):
+        def get(self, url, **kwargs):
+            answer = super().get(url, **kwargs)
+            if url.endswith("b.mp3"):
+                answer.status_code, answer.headers["Retry-After"] = 429, "600"
+            return answer
+
+    rows = {(c, "placeOri", 1): {**audio.row_for(cand(code=c, file=f"{n}.ogg"), 1)} for c, n in (("FIN", "a"), ("NOR", "b"))}
+    (tmp_path / audio.VIDEOINFO_FILE).write_text(json.dumps(
+        {f"{n}.ogg": {"mp3": f"{UPLOAD}{n}.mp3", "licence": "CC0", "author": "X"} for n in "ab"}), encoding="utf-8")
+    host = Refusing()
+    with pytest.raises(pace.ServerStop, match="Retry-After: 600"):
+        audio.fetch(rows, tmp_path, apply=True, http=audio.Http(session=host, sleep=lambda s: None), progress=lambda *_: None)
+    assert [r["commons_file"] for r in audio.load_sources(tmp_path).values()] == ["a.ogg"]
+    assert host.asked.count(UPLOAD + "b.mp3") == 1
+
+
+def test_a_lagged_api_is_waited_for_as_long_as_it_asks():
+    import requests
+
+    from src import pace
+
+    def http(*waits):
+        answers = [(b'{"error": {"code": "maxlag"}}', w) for w in waits] + [(b"{}", "")]
+
+        class Api:
+            def get(self, url, **kwargs):
+                answer = requests.Response()
+                answer.status_code, (answer._content, wait) = 200, answers.pop(0)
+                answer.headers = {"Retry-After": wait} if wait else {}
+                return answer
+
+        return audio.Http(session=Api(), sleep=slept.append)
+
+    slept = []
+    http("90", "").get(audio.API)
+    assert slept == [1.0, 90.0, 1.0, 10.0, 1.0]
+    with pytest.raises(pace.ServerStop):
+        http("600").get(audio.API)
+
+
+def test_a_robots_txt_that_is_not_there_allows_and_one_not_served_never_does():
+    for status, allows in ((404, True), (410, True), (400, False), (403, False), (500, False)):
+        assert audio.Http(session=Host(status), sleep=lambda s: None).allowed("https://a.example/a.mp3") is allows
 
 
 def test_the_further_candidates_are_read_beside_the_measurement(tmp_path):

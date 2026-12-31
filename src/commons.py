@@ -93,18 +93,18 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 import requests
 
 from .wikidata import ENDPOINT, USER_AGENT, current_code
-from . import safewrite
+from . import pace, safewrite, snapshot
 from . import datasets
 
-FILE_PATH = "https://commons.wikimedia.org/wiki/Special:FilePath/"
 FILE_PAGE = "https://commons.wikimedia.org/wiki/File:"
 API = "https://commons.wikimedia.org/w/api.php"
 REPORT_FILE = "commons.json"
+NO_SUCH_FILE = "neither Commons nor English Wikipedia holds a file of that name"
 
 # English Wikipedia keeps its own File namespace, and the emblem parameters `infobox.py` reads
 # name a file uploaded *there* often enough that it is the rule rather than the exception:
@@ -114,21 +114,29 @@ REPORT_FILE = "commons.json"
 # 404'd on it as well, because the bytes are not on Commons either. Both facts have one cause
 # and one fix: ask English Wikipedia for the file Commons does not have (:func:`local_metadata`).
 EN_API = "https://en.wikipedia.org/w/api.php"
-EN_FILE_PATH = "https://en.wikipedia.org/wiki/Special:FilePath/"
 EN_FILE_PAGE = "https://en.wikipedia.org/wiki/File:"
 LOCAL = "local"     # `imagerepository`: English Wikipedia's own file, not the Commons one
 
-# Polite rather than fast. At 0.5s Commons answered 22 of 110 files with
-# HTTP 429: `Special:FilePath` redirects to the upload server, so each file is two requests
-# and half a second between files is four a second. That is the service saying so, not a
-# transient error, and the answer is to slow down and to honour `Retry-After` when it comes.
+# A picture file's bytes come from Wikimedia's file server, at the address `api.php` gives for the file
+# (ruled 2026-12-29 by Jens Nordmark (@nordmarj)), one at a time and at least
+# :data:`FILE_PAUSE_SECONDS` apart (:class:`FileServer`). The wikis' pages under `/wiki/Special:` are never
+# asked: robots.txt of both commons.wikimedia.org and en.wikipedia.org bars them (read 2026-12-29), and the
+# file server's own bars `/wikipedia/commons/archive/`, the old versions of files. An old version is refused
+# on every wiki's path.
+FILE_SERVER = "upload.wikimedia.org"
+BARRED_PAGE = re.compile(r"/wiki/Special(?::|%3A)", re.IGNORECASE)
+OLD_VERSION = "/archive/"
+
+# Polite rather than fast. At 0.5s Commons answered 22 of 110 files with HTTP 429. That is the service
+# saying so, not a transient error, and the answer is to slow down and to honour `Retry-After` when it comes.
 PAUSE_SECONDS = 1.5
 TIMEOUT_SECONDS = 120
 METADATA_BATCH = 50           # the API's own ceiling for titles per request
 STATEMENT_BATCH = 150         # codes per SPARQL request
 RETRIES = 5
-BACKOFF_SECONDS = 10.0        # when a 429 arrives without Retry-After
-MAX_WAIT_SECONDS = 120.0
+BACKOFF_SECONDS = pace.BACKOFF_SECONDS        # when a 429 arrives without Retry-After
+MAX_WAIT_SECONDS = pace.MAX_PAUSE_SECONDS
+FILE_PAUSE_SECONDS = 4.0      # between two requests to the file server, whoever in the process asks
 
 ROLE_SUFFIX = {"flag": "f1", "arms": "e1", "seal": "e2"}
 ROLE_FIELD = {"flag": "flag1", "arms": "emblem1", "seal": "emblem2"}
@@ -1252,7 +1260,7 @@ def metadata(filenames, session: requests.Session | None = None,
     that is not on Commons has no Commons licence for the same reason it has no Commons bytes.
 
     A record that came from English Wikipedia carries ``repository`` = :data:`LOCAL`, its own
-    file page as ``source`` and ``nonfree``; :func:`download_url`, :func:`page_for` and
+    file page as ``source`` and ``nonfree``; :func:`addresses`, :func:`page_for` and
     :func:`apply_licences` are the places that then behave differently. ``fallback=False``
     asks Commons alone, which is what a test wants when it is measuring the refusal.
     """
@@ -1352,10 +1360,83 @@ def local_metadata(filenames, session: requests.Session | None = None) -> dict[s
     return out
 
 
-def download_url(filename: str, meta=None) -> str:
-    """Where a file's bytes are: Commons, or English Wikipedia for one only uploaded there."""
-    name = quote(filename.replace(" ", "_"))
-    return (EN_FILE_PATH if (meta or {}).get("repository") == LOCAL else FILE_PATH) + name
+def file_address(url: str) -> str:
+    """The address of a file's bytes as the file server is asked for it: `api.php`'s, less its query string.
+
+    Raises :class:`PermissionError` for anything else: another host, or an old version of a file."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.netloc != FILE_SERVER:
+        raise PermissionError(f"not an address on {FILE_SERVER}: {url}")
+    if OLD_VERSION in parts.path:
+        raise PermissionError(f"an old version of a file, never fetched: {url}")
+    return f"https://{FILE_SERVER}{parts.path}"
+
+
+def addresses(filenames, session: requests.Session | None = None, licences=None) -> dict[str, str]:
+    """``filename -> address of its bytes``, asked of `api.php`, a renamed file followed to its new name.
+
+    Commons is asked for every file, but one ``licences`` (:func:`metadata`) says is uploaded to English
+    Wikipedia only; English Wikipedia is asked for those, and for what Commons does not hold. A file neither
+    wiki holds is left out.
+    """
+    http = session or requests.Session()
+    names = list(dict.fromkeys(filenames))
+    local = [n for n in names if (licences or {}).get(n, {}).get("repository") == LOCAL]
+    out: dict[str, str] = {}
+    for api in (API, EN_API):
+        asked = [n for n in names if n not in out and (api == EN_API or n not in local)]
+        for start in range(0, len(asked), METADATA_BATCH):
+            batch = asked[start:start + METADATA_BATCH]
+            query = _get(http, api, params={
+                "action": "query", "format": "json", "prop": "imageinfo", "iiprop": "url", "redirects": "1",
+                "titles": "|".join("File:" + n for n in batch),
+            }).json().get("query", {})
+            urls = {}
+            for page in query.get("pages", {}).values():
+                url = ((page.get("imageinfo") or [{}])[0]).get("url", "")
+                if url:
+                    urls[page.get("title", "")] = url
+            hops = {h["from"]: h["to"] for step in ("normalized", "redirects") for h in query.get(step, [])}
+            for name in batch:
+                title = "File:" + name
+                for _ in range(3):                    # normalised, then renamed, then renamed again
+                    title = hops.get(title, title)
+                if title in urls:
+                    out[name] = file_address(urls[title])
+            time.sleep(PAUSE_SECONDS)
+    return out
+
+
+FILE_PACE = pace.Pace(FILE_SERVER)
+
+
+class FileServer:
+    """Wikimedia's file server, asked for one file at a time, its robots.txt read before the first and obeyed.
+
+    Every instance in the process keeps the one pace (:data:`FILE_PACE`): :data:`FILE_PAUSE_SECONDS` between two
+    requests, or the pause a refusal asked for."""
+
+    def __init__(self, session: requests.Session | None = None):
+        self.http = session or requests.Session()
+        self.robots: snapshot.Robots | None = None
+
+    def get(self, url: str, **kwargs):
+        """One answer, in a session's place for :func:`_get`."""
+        return FILE_PACE.ask(lambda: self.http.get(url, **kwargs),
+                             max(FILE_PAUSE_SECONDS, self.robots and self.robots.crawl_delay or 0))
+
+    def allowed(self, url: str) -> bool:
+        if self.robots is None:
+            answer = _get(self, f"https://{FILE_SERVER}/robots.txt")
+            self.robots = snapshot.robots_rules(answer.status_code, answer.content, USER_AGENT)
+        return self.robots.allowed(url)
+
+    def read(self, url: str) -> bytes:
+        """The bytes at ``url``, one of :func:`addresses`."""
+        url = file_address(url)
+        if not self.allowed(url):
+            raise PermissionError(f"robots.txt disallows {url}")
+        return _get(self, url).content
 
 
 def page_for(candidate: Candidate, licences=None) -> str:
@@ -1367,16 +1448,14 @@ def page_for(candidate: Candidate, licences=None) -> str:
     return (licences or {}).get(candidate.filename, {}).get("source") or candidate.page
 
 
-def wait_for(response, attempt: int) -> float:
-    """How long to wait after a 429: the server's `Retry-After` if it gave one, else backoff.
-
-    `Retry-After` may be seconds or an HTTP date; only the seconds form is honoured, and a
-    date falls back to the backoff rather than being parsed on a guess. Capped, so one bad
-    header cannot stall a run for an hour.
+def wait_for(response, attempt: int, url: str = "") -> float:
+    """How long to wait after a 429: the server's `Retry-After` if it gave one, in seconds or as a date, and no
+    less than the usual pause; else backoff, capped. A pause over :data:`MAX_WAIT_SECONDS` ends the run
+    (:class:`src.pace.ServerStop`): asking again sooner would be asking too early.
     """
-    header = str(response.headers.get("Retry-After", "")).strip()
-    if header.isdigit():
-        return min(float(header), MAX_WAIT_SECONDS)
+    asked = pace.pause_or_stop(urlsplit(url).netloc or "the server", response)
+    if asked is not None:
+        return max(asked, PAUSE_SECONDS)
     return min(BACKOFF_SECONDS * (2 ** attempt), MAX_WAIT_SECONDS)
 
 
@@ -1385,8 +1464,10 @@ def _get(http, url: str, params=None, sleep=time.sleep, accept: str | None = Non
 
     The Wikidata query service answers overload with 502 and 503 as well as 429 - measured,
     while probing this - so those are retried too. Anything else is not: a 404 will be a 404
-    again.
+    again. A wiki's page under `/wiki/Special:` is refused before it is asked: robots.txt bars it.
     """
+    if BARRED_PAGE.search(url):
+        raise PermissionError(f"robots.txt disallows {url}")
     headers = {"User-Agent": USER_AGENT}
     if accept:
         headers["Accept"] = accept
@@ -1403,7 +1484,7 @@ def _get(http, url: str, params=None, sleep=time.sleep, accept: str | None = Non
         if response.status_code not in (429, 502, 503, 504):
             response.raise_for_status()
             return response
-        sleep(wait_for(response, attempt))
+        sleep(wait_for(response, attempt, url))
     response.raise_for_status()
     return response
 
@@ -1425,23 +1506,29 @@ def fetch(chosen, directory: Path, session: requests.Session | None = None,
     directory.mkdir(parents=True, exist_ok=True)
     recorded = load_attribution(directory)
     result = Result()
-    for number, candidate in enumerate(chosen, start=1):
+
+    def present(candidate: Candidate) -> bool:
         target = directory / candidate.target
         was = source_name(recorded.get(target.name, {}).get("source", ""))
         same_file = not was or was == candidate.filename.replace("_", " ").lower()
-        if target.exists() and target.stat().st_size and same_file:
+        return target.exists() and bool(target.stat().st_size) and same_file
+
+    where = addresses([c.filename for c in chosen if not present(c)], http, licences)
+    server = FileServer(http)
+    for number, candidate in enumerate(chosen, start=1):
+        if present(candidate):
             result.fetched.append(candidate)
             continue
-        try:
-            response = _get(http, download_url(candidate.filename,
-                                               (licences or {}).get(candidate.filename)))
-            target.write_bytes(response.content)
-            result.fetched.append(candidate)
-        except requests.RequestException as exc:
-            result.failed.append((candidate, str(exc)[:120]))
+        if candidate.filename not in where:
+            result.failed.append((candidate, NO_SUCH_FILE))
+        else:
+            try:
+                (directory / candidate.target).write_bytes(server.read(where[candidate.filename]))
+                result.fetched.append(candidate)
+            except (requests.RequestException, PermissionError) as exc:
+                result.failed.append((candidate, str(exc)[:120]))
         if progress:
             progress(number, len(chosen))
-        time.sleep(PAUSE_SECONDS)
     return result
 
 
@@ -1703,17 +1790,24 @@ def store(found: list[Candidate], directory: Path = STORE_DIR, session: requests
     if missing_meta:
         meta.update(metadata(missing_meta, http))
     downloaded, present, failed = 0, 0, []
-    for number, name in enumerate(names, start=1):
+
+    def stored(name: str) -> bool:
         target = directory / store_name(name)
-        if target.exists() and target.stat().st_size:
+        return target.exists() and bool(target.stat().st_size)
+
+    where = addresses([n for n in names if not stored(n)], http, meta)
+    server = FileServer(http)
+    for number, name in enumerate(names, start=1):
+        if stored(name):
             present += 1
+        elif name not in where:
+            failed.append((name, NO_SUCH_FILE))
         else:
             try:
-                target.write_bytes(_get(http, download_url(name, meta.get(name))).content)
+                (directory / store_name(name)).write_bytes(server.read(where[name]))
                 downloaded += 1
-            except requests.RequestException as exc:
+            except (requests.RequestException, PermissionError) as exc:
                 failed.append((name, str(exc)[:120]))
-            time.sleep(PAUSE_SECONDS)
         if progress:
             progress(number, len(names))
     index = directory / STORE_INDEX

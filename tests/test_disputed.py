@@ -203,7 +203,7 @@ def _draw(path, overlays=None, border_lines=None):
         spec=SPEC, card={}, is_country=True, overlays=overlays, border_lines=border_lines,
         region_question=False, tag_regions=False, region_land=None,
         water=lambda view: {"band": None, "floor": 0.0, "added": None, "union": None},
-        zone_polys=lambda view: (nothing, None),
+        zone_polys=lambda view: (nothing, None), sea_border_lines=lambda view, polys, cover: [],
         land_layers=lambda view, detached: [(render.WORLD, np.asarray([neighbour], dtype=object),
                                              np.zeros(1, dtype=np.int64), ())],
         punch=lambda polys, rows, band: polys, layer_lines=lambda *args: [],

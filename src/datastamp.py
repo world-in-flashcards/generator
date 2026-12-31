@@ -62,7 +62,7 @@ import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import boundaries, iso3166_2
+from . import boundaries, gadmiso, iso3166_2
 from .codes import RegionCode
 from . import datasets
 
@@ -182,6 +182,11 @@ def library_versions() -> dict[str, str]:
     return out
 
 
+# The digest of the world layer each store last gave, with the frame it was made of: every country's entry key holds the
+# world component, so a plan asks for it once per country, seconds each. A store that gives another frame is hashed anew.
+_COUNTRIES_DIGESTS: "weakref.WeakKeyDictionary[object, tuple]" = weakref.WeakKeyDictionary()
+
+
 def countries_digest(store) -> str:
     """The assembled world layer as it is drawn: ``iso3`` plus normalised WKB, per row, sorted.
 
@@ -204,6 +209,12 @@ def countries_digest(store) -> str:
         frame = published() if published is not None else store.countries()
     except (FileNotFoundError, LookupError, RuntimeError, OSError):
         return ABSENT
+    try:
+        memo = _COUNTRIES_DIGESTS.get(store)
+    except TypeError:                       # a store that cannot be a weak key; memo skipped
+        memo = None
+    if memo is not None and memo[0] is frame:
+        return memo[1]
 
     import shapely
 
@@ -220,7 +231,12 @@ def countries_digest(store) -> str:
         digest.update(b"\0")
         digest.update(wkb)
         digest.update(b"\0")
-    return digest.hexdigest()[:16]
+    out = digest.hexdigest()[:16]
+    try:
+        _COUNTRIES_DIGESTS[store] = (frame, out)
+    except TypeError:
+        pass
+    return out
 
 
 # One alpha-2 table per store. `alpha3_to_alpha2` rebuilds it from the layer and consults
@@ -289,6 +305,9 @@ def world_component(store, cfg) -> str:
             # How a zone with no territory code finds its card: a change here moves
             # which card draws Chagos's or Clipperton's water, so it is part of the key.
             "unkeyed": [boundaries.EEZ_UNKEYED_REACH_KM, boundaries.EEZ_UNKEYED_MIN_SHARE],
+            # The cards such a zone is looked for beside are the countries above, and those joined from map units.
+            "multi_units": {code: list(row["units"]) for code, row in sorted(boundaries.ISO_MULTI_UNIT.items())},
+            "map_units": layer_digest(store.data_dir, "ne_10m_admin_0_map_units"),
         }
     return _digest(payload)
 
@@ -306,11 +325,23 @@ def _tree_stamp(path: Path) -> str:
     return _digest(entries)
 
 
+def island_land_digest(store, iso3: str, level: int) -> list:
+    """The rows of Overture's `base` land the islands of ``iso3``'s units of ``level`` are read from
+    (`boundaries.GADM_ISLANDS_LAND`), ``[id, sha256]`` per point's box: what the key holds in place of the release. A
+    mirror that cannot be read is held as the error; the card's worker raises the same one."""
+    boxes = boundaries.island_land_boxes(boundaries.gadm_island_entries(iso3, level))
+    try:
+        return [store.overture_base_digest("coast", bbox) for bbox in boxes]
+    except (FileNotFoundError, LookupError, OSError) as exc:
+        return ["unreadable", str(exc)]
+
+
 def gadm_part_repairs(iso3: str, level: int, store=None) -> dict:
-    """The rows of `boundaries.GADM_PARTS_DROPPED` and `boundaries.GADM_ISLANDS_FROM_OVERTURE` that redraw ``iso3``'s
-    GADM units of ``level``, sliced to that country and level: empty where none does, so every other country and tier
-    keeps its key. With ``store``, the country's Overture counties the islands are read from join it as they are read
-    (`ovt_counties_digest`), never the release (ruled 2026-10-22 by Jens Nordmark (@nordmarj))."""
+    """The rows of `boundaries.GADM_PARTS_DROPPED`, `boundaries.GADM_ISLANDS_FROM_OVERTURE` and
+    `boundaries.GADM_BORDER_FROM_OVERTURE` that redraw ``iso3``'s GADM units of ``level``, sliced to that country and
+    level: empty where none does, so every other country and tier keeps its key. With ``store``, the country's Overture
+    counties the islands and the border ground are read from join it as they are read (`ovt_counties_digest`), or the
+    rows of `base` land (`island_land_digest`), never the release (ruled 2026-10-22 by Jens Nordmark (@nordmarj))."""
     from wif_map.readers import gadm_gid_level
 
     out: dict[str, object] = {}
@@ -323,7 +354,17 @@ def gadm_part_repairs(iso3: str, level: int, store=None) -> dict:
                for gid, (source, points) in sorted(boundaries.gadm_island_entries(iso3, level).items())}
     if islands:
         out["islands_from_overture"] = {"units": islands, "algorithm": boundaries.GADM_ISLANDS_ALGORITHM_VERSION,
-                                        **({"counties": ovt_counties_digest(store, iso3)} if store is not None else {})}
+                                        **({"counties": ovt_counties_digest(store, iso3)}
+                                           if store is not None and any(source != boundaries.GADM_ISLANDS_LAND
+                                                                        for source, _points in islands.values()) else {}),
+                                        **({"land": island_land_digest(store, iso3, level)}
+                                           if store is not None and any(source == boundaries.GADM_ISLANDS_LAND
+                                                                        for source, _points in islands.values()) else {})}
+    border = {gid: [source, [list(p) for p in points]]
+              for gid, (source, points) in sorted(boundaries.gadm_border_entries(iso3, level).items())}
+    if border:
+        out["border_from_overture"] = {"units": border, "algorithm": boundaries.GADM_BORDER_ALGORITHM_VERSION,
+                                       **({"counties": ovt_counties_digest(store, iso3)} if store is not None else {})}
     return out
 
 
@@ -368,6 +409,25 @@ def gadm_repairs(iso3: str, overture_dir: Path | None = None, data_dir: Path | N
               if entry[0] == iso3}
     if carved:
         out["carved"] = {"units": carved, "algorithm": boundaries.GADM_CARVED_ALGORITHM_VERSION}
+    # A unit divided along an Overture division's line (`GADM_DIVIDED`) and one GADM lacks (`GADM_ADDED`): sliced the
+    # same way, the division's stored polygons joining the key, never the release - and for a unit added, Overture's
+    # base land in its box, which its ground is cut to.
+    divided = {code: list(entry[1:]) for code, entry in sorted(boundaries.GADM_DIVIDED.items()) if entry[0] == iso3}
+    lacked = {code: list(entry[1:]) for code, entry in sorted(boundaries.GADM_ADDED.items()) if entry[0] == iso3}
+    if divided or lacked:
+        from . import overture
+
+        mirror = Path(overture_dir) if overture_dir is not None else overture.DEST
+        if divided:
+            out["divided"] = {"units": divided, "algorithm": boundaries.GADM_DIVIDED_ALGORITHM_VERSION,
+                              "divisions": {code: boundaries.division_digest(entry[-1], mirror)
+                                            for code, entry in divided.items()}}
+        if lacked:
+            out["added_units"] = {"units": lacked, "algorithm": boundaries.GADM_ADDED_ALGORITHM_VERSION,
+                                  "divisions": {code: boundaries.division_digest(entry[-1], mirror)
+                                                for code, entry in lacked.items()},
+                                  "coast": {code: boundaries.division_coast_digest(entry[-1], mirror)
+                                            for code, entry in lacked.items()}}
     # Ground moved between two units (`GADM_GROUND_MOVED`), clipped by an Overture region of the pinned
     # release: sliced the same way, the clip's polygons joining the key (`boundaries.ground_clip_digest`), never
     # the release (ruled 2026-10-22 by Jens Nordmark (@nordmarj)). ``overture_dir`` is the mirror the caller
@@ -429,6 +489,14 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
         "no_subdivisions": iso3 in store.no_subdivisions,
         "gadm_adm1_stale": iso3 in store.gadm_adm1_stale,
     }
+    # The first-level cards keyed on an ISO code and read from GADM's frame (`gadm_iso.tsv`), whatever the country's
+    # source: a card listed there draws GADM's siblings, one that is not its source's. A country with no row keeps its key.
+    rekeyed = sorted((gid, code) for code, gid in gadmiso.tables()[0].items() if gid.split(".")[0] == iso3)
+    if rekeyed:
+        payload["gadm_iso"] = [list(row) for row in rekeyed]
+        if source != "gadm":
+            payload["gadm_iso_file"] = file_stamp(
+                Path(store.data_dir) / f"gadm41_{boundaries.gadm_file_code(iso3)}.gpkg")
     alpha2 = _alpha2(store, iso3)
     if source == "gadm":
         # The file that holds the country's first level: its own, its alias's, or the holder's (`GADM_FILED_IN`).
@@ -440,12 +508,24 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "file": file_stamp(Path(store.data_dir) / f"gadm41_{alias}.gpkg"),
             "non_admin_types": sorted(boundaries.GADM_NON_ADMIN_TYPES),
         }
+        # A type the file writes wrong that reads as one of those once repaired (`GADM_TRUNCATIONS`, `GADM_TYPE_SPELLING`)
+        # takes its units out of the frame too; every other repair of a type is text no map draws.
+        repaired = sorted(raw for raw in {*boundaries.GADM_TRUNCATIONS, *boundaries.GADM_TYPE_SPELLING}
+                          if boundaries.gadm_type(raw) in boundaries.GADM_NON_ADMIN_TYPES)
+        if repaired:
+            payload["gadm"]["non_admin_repaired"] = repaired
         # A country GADM files inside another's (`GADM_FILED_IN`): the unit whose children are its first level, and
         # how they are read. Sliced: a country with no row keeps its key exactly as before the table.
         if iso3 in boundaries.GADM_FILED_IN:
             payload["gadm"]["filed_in"] = {"unit": boundaries.GADM_FILED_IN[iso3],
                                            "algorithm": boundaries.GADM_FILED_IN_ALGORITHM_VERSION}
         payload["gadm"].update(gadm_repairs(iso3, getattr(store, "overture_dir", None), Path(store.data_dir), store))
+        # Cards that are several of GADM's units taken as one (`GADM_JOINED`): sliced the same way. Not a repair of
+        # GADM's units, which the agreement report reads as they are.
+        joined = {code: [entry[1], entry[2], list(entry[3])]
+                  for code, entry in sorted(boundaries.GADM_JOINED.items()) if entry[0] == iso3}
+        if joined:
+            payload["gadm"]["joined"] = {"units": joined, "algorithm": boundaries.GADM_JOINED_ALGORITHM_VERSION}
     elif source == "ne":
         payload["ne"] = {
             "file": layer_digest(store.data_dir, "ne_10m_admin_1_states_provinces"),
@@ -462,6 +542,9 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
         # so the whole country moves, sliced as GADM's - a country with no entry keeps its key as before the table.
         if iso3 in boundaries.GB_MISFILED_GROUND:
             payload["gb"]["misfiled"] = [list(move) for move in boundaries.GB_MISFILED_GROUND[iso3]]
+        # Codes the file writes wrong (`GB_CODE_REPAIRS`), as the second level's below.
+        if boundaries.GB_CODE_REPAIRS.get((iso3, 1)):
+            payload["gb"]["repairs"] = dict(sorted(boundaries.GB_CODE_REPAIRS[(iso3, 1)].items()))
         # Units coded by hand on their `shapeID` (`GB_ASSIGNED_CODES`), and their type (`GB_CATEGORY`): sliced the
         # same way.
         if iso3 in boundaries.GB_ASSIGNED_CODES:
@@ -504,6 +587,7 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "algorithm": secondlevel.ALGORITHM_VERSION,
             **drawn,
             "rows": secondlevel.stamp(iso3),
+            **secondlevel.stamp_joined(iso3),
             "borders": secondlevel.gap_stamp(iso3),
         }
         # Counties clipped to their region's ground (`OVERTURE_CLIPPED_TO_REGION`): the counties' digest above already
@@ -513,9 +597,19 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
                    if country == iso3]
         if clipped and tier_datasets == {"ovt"}:
             payload["level2"]["clipped_to_region"] = clipped
-        # The repairs of the tier's own GADM units (`gadm_part_repairs`), where a row names one: none, no key moved.
-        repairs = gadm_part_repairs(iso3, int(secondlevel.of_country(iso3)[0].level), store) \
-            if "file" in drawn and secondlevel.of_country(iso3) else {}
+        # Ground of no county given to one (`OVERTURE_GAPS_FILLED`): in the digest above too, and sliced the same way.
+        filled = {county: list(point) for county, (country, point) in sorted(boundaries.OVERTURE_GAPS_FILLED.items())
+                  if country == iso3}
+        if filled and tier_datasets == {"ovt"}:
+            payload["level2"]["gaps_filled"] = {"points": filled,
+                                                "algorithm": boundaries.OVERTURE_GAPS_FILLED_ALGORITHM_VERSION}
+        # The repairs of the tier's own GADM units (`gadm_part_repairs`, and on GADM's first level every repair of it,
+        # `gadm_repairs`), where a row names one: none, no key moved.
+        repairs = {}
+        if "file" in drawn and secondlevel.of_country(iso3):
+            level = int(secondlevel.of_country(iso3)[0].level)
+            repairs = (gadm_repairs(iso3, getattr(store, "overture_dir", None), Path(store.data_dir), store)
+                       if level == 1 else gadm_part_repairs(iso3, level, store))
         if repairs:
             payload["level2"]["gadm_repairs"] = repairs
     elif source == "gb2":
@@ -544,6 +638,41 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
                       for code, (name, category, members) in sorted(boundaries.TIER_UNIONS.items())
                       if store._country_of(code) == iso3},
             "members_drawn_by": country_component(store, cfg, iso3),
+        }
+    elif source == "ovt-division":
+        # Other-area cards drawn as Overture divisions (`TIER_DIVISIONS`): the country's rows and each division's stored
+        # polygons, never the release; the rest of the country is its outline, which the world's component holds.
+        from . import overture
+
+        mirror = getattr(store, "overture_dir", None) or overture.DEST
+        cards = {code: list(entry) for code, entry in sorted(boundaries.TIER_DIVISIONS.items())
+                 if store._country_of(code) == iso3}
+        payload["ovt-division"] = {
+            "frame": boundaries.UNION_FRAME_VERSION,
+            "cards": cards,
+            "divisions": {code: boundaries.division_digest(entry[2], mirror) for code, entry in cards.items()},
+        }
+    elif source == "ne-disputed":
+        # Other-area cards that are claims (`TIER_CLAIMS`): the country's rows and each disputed area's polygon.
+        cards = {code: list(entry) for code, entry in sorted(boundaries.TIER_CLAIMS.items())
+                 if store._country_of(code) == iso3}
+        payload["ne-disputed"] = {
+            "frame": boundaries.UNION_FRAME_VERSION,
+            "cards": cards,
+            "areas": {code: claim_area_digest(store, code) for code in cards},
+        }
+    elif source in boundaries.JOINED_SOURCES:
+        # Other-area cards that are a dataset's units taken as one (`TIER_JOINED`): the country's rows, and every row of
+        # their frame by its ground, the rest of the country's too, never the release or the file.
+        dataset = boundaries.JOINED_SOURCES[source]
+        payload["source"] = store.source_in_key(iso3, source)
+        payload[payload["source"]] = {
+            "frame": boundaries.UNION_FRAME_VERSION,
+            "rest": boundaries.JOINED_REST_VERSION,
+            **({"content": OVERTURE_CONTENT_VERSION} if dataset == "ovt" else {}),
+            "cards": {code: [*entry[:2], list(entry[2]), *entry[3:]]
+                      for code, entry in sorted(boundaries.TIER_JOINED.items()) if store._country_of(code) == iso3},
+            "ground": _ovt_frame_digest(store, "joined_frame", iso3, "GID_1"),
         }
     elif source == "ovt":
         payload["ovt"] = {
@@ -612,6 +741,26 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
                         for country, receiver, clip, point in entries if country == iso3]
         if ground_moved:
             payload["ovt"]["ground_moved"] = ground_moved
+        # Islands given to a county, and so to its region, from GADM (`OVERTURE_ISLANDS_FROM_GADM`), and a county that is
+        # a first-level card (`OVERTURE_COUNTY_UNITS`): sliced by country the same way.
+        islands = [[county, list(source), [list(p) for p in points]]
+                   for county, entries in sorted(boundaries.OVERTURE_ISLANDS_FROM_GADM.items())
+                   for country, source, points in entries if country == iso3]
+        if islands:
+            payload["ovt"]["islands_from_gadm"] = {"islands": islands,
+                                                   "algorithm": boundaries.OVERTURE_ISLANDS_ALGORITHM_VERSION}
+        # Parts dropped from a county and its region (`OVERTURE_PARTS_DROPPED`), sliced by country the same way.
+        dropped = {county: [[list(p) for p in points], water]
+                   for county, (country, points, _kept, water) in sorted(boundaries.OVERTURE_PARTS_DROPPED.items())
+                   if country == iso3}
+        if dropped:
+            payload["ovt"]["parts_dropped"] = {"parts": dropped,
+                                               "algorithm": boundaries.OVERTURE_PARTS_DROPPED_ALGORITHM_VERSION}
+        county_units = {code: list(entry[1:]) for code, entry in sorted(boundaries.OVERTURE_COUNTY_UNITS.items())
+                        if entry[0] == iso3}
+        if county_units:
+            payload["ovt"]["county_units"] = {"units": county_units,
+                                              "algorithm": boundaries.OVERTURE_COUNTY_UNITS_ALGORITHM_VERSION}
         # Ground nobody holds, cut out of its region (`OVERTURE_UNHELD_GROUND`, Perejil out of ES-CE): sliced the same way,
         # so only the country's subdivision cards move.
         unheld = {code: [list(point), reach_m, max_km2]
@@ -658,6 +807,7 @@ def country_component(store, cfg, iso3: str, source: str | None = None) -> str:
             "admin1": list(worldbank.FILES[worldbank.ADMIN1][1:]),
             "size": _size(worldbank.path(worldbank.ADMIN1, Path(store.data_dir) / "worldbank")),
             "codes": dict(sorted(boundaries.WORLDBANK_CODES.get(iso3, {}).items())),
+            "read_as": worldbank._iso3(iso3),
         }
     return _digest(payload)
 
@@ -757,6 +907,19 @@ def territorial_sea_component(code: str) -> str:
         "nautical_mile_m": boundaries.NAUTICAL_MILE_M,
         "algorithm": boundaries.TERRITORIAL_SEA_ALGORITHM_VERSION,
     })
+
+
+def outline_islands_component(store, cfg, iso3: str) -> str:
+    """The islands a country `outline_island_countries.tsv` lists gains from its own units (`src/outlineislands.py`):
+    the rule, the units they are read from, and Overture's rows of the country where its row names them. Its
+    country card and all its subdivision cards carry it, which are framed on its outline and tint its waters; no other
+    country's do. The table's measures are information, not in the key."""
+    from . import level0, outlineislands
+
+    overture = store.outline_island_countries[iso3]["islands_from"] == outlineislands.UNITS_AND_OVERTURE
+    return _digest({"algorithm": outlineislands.ALGORITHM_VERSION, "apart_km": outlineislands.APART_KM,
+                    "units": country_component(store, cfg, iso3),
+                    **({"ovt": level0.edition("ovt", Path(store.data_dir), _alpha2(store, iso3))} if overture else {})})
 
 
 def zone_holes_component() -> str:
@@ -879,7 +1042,18 @@ def added_lake_polygons(store, lake: str) -> list:
     return cache[lake]
 
 
-def subdivision_water_component(store, iso3: str) -> str:
+def subdivision_water_rows(store, iso3: str, second_level: bool) -> dict[str, dict]:
+    """A country's rows of `subdivision_water.tsv` that the subdivision maps of a tier draw. A first-level map draws no
+    second-level card, so a row for one is in no first-level key: the councils' rows leave Scotland's released map as it
+    is. A second-level map's key holds every row, as it did before a second-level card was listed."""
+    from . import secondlevel
+
+    listed = getattr(store, "subdivision_water", None) or {}
+    return {code: row for code, row in sorted(listed.items())
+            if row.get("country") == iso3 and (second_level or not secondlevel.is_unit(code))}
+
+
+def subdivision_water_component(store, iso3: str, second_level: bool = False) -> str:
     """What a country's subdivision maps cut out of the cards `subdivision_water.tsv` lists.
 
     **Only the listed countries' subdivision cards carry it** - the listed card and its siblings,
@@ -888,9 +1062,10 @@ def subdivision_water_component(store, iso3: str) -> str:
     country's), the minimum piece size and the cut's algorithm version. The water itself is the
     EEZ dataset and Natural Earth's countries, both already in the world component.
     """
-    # An empty `floor` is the default, and is left out so that adding the column moved no key.
-    rows = {code: {k: v for k, v in row.items() if not k.startswith("_") and not (k == "floor" and not v)}
-            for code, row in sorted(store.subdivision_water.items()) if row["country"] == iso3}
+    # An empty `floor`, `within` or `from` is the default, and is left out so that adding the column moved no key.
+    rows = {code: {k: v for k, v in row.items()
+                   if not k.startswith("_") and not (k in ("floor", "within", "from") and not v)}
+            for code, row in subdivision_water_rows(store, iso3, second_level).items()}
     return _digest({
         "algorithm": boundaries.SUBDIVISION_WATER_ALGORITHM_VERSION,
         "min_km2": boundaries.SUBDIVISION_WATER_MIN_KM2,
@@ -988,15 +1163,19 @@ def level0_component(store, iso3: str) -> str:
         neighbours[neighbour] = {
             "own": level0.edition(source, data_dir, own_key) if own_key else ABSENT,
             "gadm": level0.edition("gadm", data_dir, level0.neighbour_key("gadm", neighbour)),
+            # The World Bank's edition is one file for all, so the code a neighbour is read under is no part of it.
+            **({"read_as": worldbank._iso3(neighbour)} if source == "wb" else {}),
         }
     return _digest({
         "algorithm": level0.LEVEL0_ALGORITHM_VERSION,
         "seam": level0.SEAM_DEG,
         "source": source,
-        "key": key,
+        "key": key if source != "wb" else worldbank._iso3(key),
         "edition": level0.edition(source, data_dir, key),
         "row": table.row_digest(iso3),
         "neighbours": neighbours,
+        # The parts dropped from GADM's outline of the country (`boundaries.GADM_PARTS_DROPPED`): sliced the same way.
+        **(gadm_part_repairs(key, 0) if source == "gadm" else {}),
         # Ground given back to the outline (`boundaries.LEVEL0_HELD_GROUND`): only a listed country carries it, so every
         # other country keeps its key. The NDLSA layer is the World Bank's pinned edition; the areas it holds by key
         # (their polygons are Natural Earth's layer, in the world component).
@@ -1083,6 +1262,17 @@ def held_ground_component(store, code: RegionCode, held) -> str:
     })
 
 
+def claim_area_digest(store, code: str) -> str | list[str]:
+    """The polygon a `TIER_CLAIMS` card takes its shape from, as its key holds it; one that cannot be read is held as
+    the error, as `boundaries.division_digest` holds a division, and stops the run where the card is read."""
+    from . import media
+
+    try:
+        return media.geometry_key(store.claim_area(code))
+    except (LookupError, FileNotFoundError, RuntimeError) as exc:
+        return ["unreadable", type(exc).__name__]
+
+
 def disputed_component(store, code: RegionCode) -> str:
     """What a card `disputed_cards.tsv` lists draws of the disputed areas and the line changes.
 
@@ -1137,6 +1327,8 @@ def disputed_component(store, code: RegionCode) -> str:
     return _digest({
         **extra,
         "algorithm": disputed.DISPUTED_ALGORITHM_VERSION,
+        # Whose inner edge the line changes dash (`disputed.compute_lines`).
+        "de_facto": sorted(boundaries.NE_BREAKAWAY_UNITS),
         "drawing": render.OVERLAY_ALGORITHM_VERSION,
         "card": {k: v for k, v in sorted(listed.items()) if k != "measured" and not k.startswith("#")},
         "rows": [[key, style] for key, style in rows],
@@ -1307,7 +1499,9 @@ def part_rings_component() -> str:
     base (`prepared.OVERLAY_ONLY_PARTS`)."""
     from wif_map import render
 
-    return _digest({"algorithm": render.PART_RINGS_ALGORITHM_VERSION, "link_px": render.PART_RING_LINK_PX})
+    return _digest({"algorithm": render.PART_RINGS_ALGORITHM_VERSION, "link_px": render.PART_RING_LINK_PX,
+                    "room_px": [render.PART_RING_CLEAR_PX, render.PART_RING_GAP_PX, render.PART_RING_EDGE_PX],
+                    "max_px": render.PART_RING_MAX_PX, "split_max": render.PART_RING_SPLIT_MAX})
 
 
 def frame_growth_component() -> str:
@@ -1436,7 +1630,7 @@ def claimed_ground_component(store, iso3: str, second_level: bool | None = None)
     })
 
 
-def panel_ring_component() -> str:
+def panel_ring_component(changes: str = "") -> str:
     """The panel-ring rules (ruled 2026-10-17 by Jens Nordmark (@nordmarj)), on a card `panel_ring_cards.tsv` lists.
 
     **Only the listed cards carry it** - the cards on whose detail panel the rules change the rings,
@@ -1444,11 +1638,15 @@ def panel_ring_component() -> str:
     (`workers.render_one`), so the rules re-render those and no other card. It holds the rules' version
     and names; the contour and ring constants they read are `RenderSpec` fields, already in every key.
     The row's counts and date are not in it. Not a `RenderSpec` field or a `RENDER_ALGORITHM_VERSION`
-    bump, either of which reaches every map.
+    bump, either of which reaches every map. A row whose ``changes`` name ``edge`` holds that rule's version
+    too (`render.rings_in_panel`): no other row applies it.
     """
     from wif_map import render
 
-    return _digest({"algorithm": render.PANEL_RING_ALGORITHM_VERSION, "rules": list(render.PANEL_RING_RULES)})
+    held = {"algorithm": render.PANEL_RING_ALGORITHM_VERSION, "rules": list(render.PANEL_RING_RULES)}
+    if "edge" in changes.split(","):
+        held["edge"] = render.PANEL_RING_EDGE_ALGORITHM_VERSION
+    return _digest(held)
 
 
 def panel_zoom_component(store, code: RegionCode, cfg=None) -> str:
@@ -1568,13 +1766,19 @@ class DatasetStamp:
             if code.country not in self._level0:
                 self._level0[code.country] = level0_component(self._store, code.country)
             out.append(("level0", self._level0[code.country]))
+        # A country `outline_island_countries.tsv` lists: its country card draws the islands only its units draw, and its
+        # subdivision cards are framed on that outline; every other card's key is unchanged.
+        if code.country in (getattr(self._store, "outline_island_countries", None) or {}):
+            out.append(("outline_islands", outline_islands_component(self._store, self._cfg, code.country)))
         # A country with a card in `subdivision_water.tsv`: all its subdivision cards draw that card's
         # polygon cut, as their own or as a sibling. Only where an EEZ dataset defines the water cut,
         # which is when the store cuts anything (`BoundaryStore.drawn_geometry`).
-        cut = getattr(self._store, "subdivision_water", None) or {}
-        if (not code.is_country and getattr(self._store, "eez_path", None) is not None
-                and any(row["country"] == code.country for row in cut.values())):
-            out.append(("subdivision_water", subdivision_water_component(self._store, code.country)))
+        if not code.is_country and getattr(self._store, "eez_path", None) is not None:
+            from . import secondlevel
+
+            second = secondlevel.is_unit(code)
+            if subdivision_water_rows(self._store, code.country, second):
+                out.append(("subdivision_water", subdivision_water_component(self._store, code.country, second)))
         # A country `subdivision_trim.tsv` lists: all its subdivision cards draw their own polygon and
         # their siblings' clipped to the country card's outline; every other card's key is unchanged.
         trim = getattr(self._store, "subdivision_trim", None) or {}
@@ -1634,7 +1838,7 @@ class DatasetStamp:
             out.append(("panel_zoom", panel_zoom_component(self._store, code, self._cfg)))
         if code.value in (getattr(self._store, "panel_ring_cards", None) or {}):
             # A card `panel_ring_cards.tsv` lists applies the panel-ring rules (ruled 2026-10-17).
-            out.append(("panel_ring", panel_ring_component()))
+            out.append(("panel_ring", panel_ring_component(self._store.panel_ring_cards[code.value]["changes"])))
         listed =getattr(self._store, "panel_water", None) or {}
         if code.value in listed:
             out.append(("panel_water", panel_water_component(self._store, self._cfg, code)))

@@ -756,10 +756,29 @@ def _claimant_units(store, country: str, area) -> list[tuple[str, object]]:
             if str(code) not in CLAIMANT_UNITS]
 
 
+# What the note of a row `measure_units` writes says, and no other row's does.
+BY_GEOMETRY = "so the unit is a claiming unit by geometry"
+
+
+def measured_ground(store, row: dict, feature):
+    """The ground an area's claiming units are measured on: its polygon, except where the area **is** a subdivision card
+    (``whole-card``, held by one): then the card's own ground as it is drawn. The area is that card by its row, and the
+    dataset the areas are read from can draw it coarser than the card's: Natural Earth's Ceuta is 42.7 km2 against the
+    card's 19.6, and its surplus lies on the land and the sea of the Moroccan units beside it, which hold none of Ceuta."""
+    from .codes import Level, RegionCode
+
+    held_by = row["held_by"]
+    if row["case"] != "whole-card" or "-" not in held_by and "." not in held_by:
+        return feature
+    code = RegionCode(value=held_by, level=Level.ADM1, country=store_country(store, held_by))
+    ground = make_valid(store.drawn_geometry(code, store.record(code).geometry))
+    return feature if ground.is_empty else ground
+
+
 def measure_units(store) -> list[tuple[str, str, str]]:
     """``[(key, card, #note)]``: every claimant's subdivision that is a claiming unit of a drawn area by
     the rule beside `UNIT_MIN_AREA_SHARE` - its drawn ground overlapping the area its state claims and does
-    not hold. Joined on codes: the area's claimants are card codes, their subdivisions their own frames, the
+    not hold (`measured_ground`: an area that is a card is measured on the card's ground). Joined on codes: the area's claimants are card codes, their subdivisions their own frames, the
     second level's cards among them (`_claimant_units`): a second-level card is hatched as a claiming unit by the
     same rule as a first-level one. A claimant-subdivision card (`boundaries.CLAIMANT_UNITS`) is never one: it draws
     its own ground."""
@@ -777,7 +796,7 @@ def measure_units(store) -> list[tuple[str, str, str]]:
     for key, row in sorted(store.disputed_areas.items()):
         if row["case"] not in DRAWN_CASES or key not in features:
             continue
-        area = features[key]
+        area = measured_ground(store, row, features[key])
         area_km2 = km2(area)
         for country in codes(row["claimed_by"]):
             if country not in countries or country in store.no_subdivisions:
@@ -796,10 +815,27 @@ def measure_units(store) -> list[tuple[str, str, str]]:
                     drawer = f"{secondlevel.units()[str(code)].dataset} (the second level)"
                 note = (f"{row['name']}: {drawer} draws {o:,.1f} km2 of it inside the unit "
                         f"({o / area_km2:.0%} of the area, {o / u:.0%} of the unit); {country} claims it and "
-                        f"does not hold it, so the unit is a claiming unit by geometry (approved "
+                        f"does not hold it, {BY_GEOMETRY} (approved "
                         f"2026-10-08 by Jens Nordmark (@nordmarj)), measured {time.strftime('%Y-%m-%d')}")
                 out.append((key, str(code), note))
     return out
+
+
+def stale_units(text: str, found: set) -> list[tuple[str, str]]:
+    """The rows of `disputed_units.tsv` this measurement wrote (`BY_GEOMETRY` in the note) that it no longer finds,
+    ``(key, card)``. A row a person or a source put there is never among them."""
+    rows = csv.DictReader(text.splitlines(), delimiter="\t")
+    return [(r["key"], r["card"]) for r in rows
+            if BY_GEOMETRY in (r.get("#note") or "") and (r["key"], r["card"]) not in found]
+
+
+def drop_units(path: Path, gone: set) -> None:
+    """The table less the rows ``gone``, every other line as it stands."""
+    from . import safewrite
+
+    lines = Path(path).read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for i, line in enumerate(lines) if i == 0 or tuple(line.split("\t")[:2]) not in gone]
+    safewrite.write_text(path, "".join(kept))
 
 
 def write_cards(path: Path, rows: dict[str, dict[str, str]]) -> None:
@@ -815,6 +851,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--lines", action="store_true", help="measure the line changes")
     ap.add_argument("--cards", action="store_true", help="which cards draw anything (dry run unless --apply)")
     ap.add_argument("--units", action="store_true", help="the claimants' subdivisions that are claiming units by geometry, added to disputed_units.tsv (dry run unless --apply)")
+    ap.add_argument("--drop", nargs="+", metavar="KEY:CARD", default=[],
+                    help="with --units --apply: take these rows out, each measured by geometry and holding no more")
     ap.add_argument("--canvases", type=datasets.resolve, help="a recorded canvases file (code -> main/detail), "
                                                   "instead of recording every card's (~20 min)")
     ap.add_argument("--jobs", type=int, default=8)
@@ -837,6 +875,15 @@ def main(argv: list[str] | None = None) -> int:
         _log(t0, f"{len(found)} claiming units by geometry; {len(new)} not yet in {path}")
         for key, card, note in new:
             print(f"  + {key} {card}: {note}")
+        gone = stale_units(Path(path).read_text(encoding="utf-8-sig"), {(k, c) for k, c, _n in found})
+        for key, card in gone:
+            print(f"  - {key} {card}: no claiming unit by geometry any more; the row stays unless --drop names it")
+        named = {tuple(name.split(":", 1)) for name in args.drop}
+        if named - set(gone):
+            raise SystemExit(f"--drop: not measured by geometry, or it still holds: {sorted(named - set(gone))}")
+        if args.apply and named:
+            drop_units(path, named)
+            _log(t0, f"took {len(named)} rows out of {path}")
         if args.apply and new:
             text = Path(path).read_text(encoding="utf-8")
             header = text.lstrip("﻿").splitlines()[0].split("\t") if text else [*UNITS_COLUMNS, "#note"]

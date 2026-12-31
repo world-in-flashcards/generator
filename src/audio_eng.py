@@ -64,7 +64,7 @@ import sys
 from dataclasses import dataclass, field as dc_field
 from pathlib import Path
 
-from . import audio, safewrite
+from . import audio, pace, safewrite
 from . import datasets
 
 NOTES = datasets.resolve("assets/notes/regions.tsv")
@@ -410,8 +410,7 @@ class EngHttp(audio.Http):
             response = commons._get(self.http, url, params=params, sleep=self.sleep)
             self.sleep(audio.PAUSE_SECONDS)
             if (response.json().get("error") or {}).get("code") == "maxlag":
-                wait = response.headers.get("Retry-After", "")
-                self.sleep(min(float(wait) if wait.isdigit() else 5.0 * (attempt + 1), 120.0))
+                self.sleep(self._lag(response, attempt, url))
                 continue
             return response
         raise RuntimeError(f"{url}: still lagged after 8 tries")
@@ -1326,7 +1325,8 @@ def fetch(rows: dict, directory: Path = audio.AUDIO_DIR, apply: bool = False, ht
         else:
             try:
                 response = http.get(url)
-            except PermissionError:
+            except (PermissionError, pace.ServerStop):
+                audio.write_sources(directory, sources)   # the files fetched so far keep their rows
                 raise
             except Exception as exc:                  # noqa: BLE001 - one file's failure is reported, not fatal
                 tally[f"failed: {type(exc).__name__}"] += 1

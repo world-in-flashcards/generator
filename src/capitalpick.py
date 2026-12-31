@@ -862,7 +862,12 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--codes narrows --pick only: a narrowed --questions would read every other card's question "
                  "as answered")
 
-    picks, cities, notes_out = run(args.config, args.notes, args.capitals_report, codes=args.codes)
+    from .pcgn import KeysMissing
+
+    try:
+        picks, cities, notes_out = run(args.config, args.notes, args.capitals_report, codes=args.codes)
+    except KeysMissing as error:
+        ap.exit(2, f"{ap.prog}: {error}\n")
     path = table_path(args.notes)
     existing = load(path)
     placed = {p.code for p in picks if p.outcome != NONE and row_of(p)["source"] == GEONAMES}

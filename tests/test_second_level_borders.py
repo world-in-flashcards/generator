@@ -144,9 +144,9 @@ def test_only_a_country_listing_two_gaps_holds_the_divide_in_its_key(monkeypatch
     assert "between" not in secondlevel.gap_stamp("ESP")
 
 
-def test_the_tables_as_they_stand_give_spain_bosnia_the_philippines_cote_divoire_and_china_a_divide():
+def test_the_tables_as_they_stand_give_seven_nations_a_divide():
     listing = {iso3: len(secondlevel.gaps_of(iso3)) for iso3 in {g.country for g in secondlevel.gaps().values()}}
-    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"BIH", "CHN", "CIV", "ESP", "PHL"}
+    assert {iso3 for iso3, n in listing.items() if n >= 2} == {"BIH", "CHN", "CIV", "ESP", "PER", "PHL"}
     assert "between" in secondlevel.gap_stamp("ESP") and "between" not in secondlevel.gap_stamp("BEL")
 
 
@@ -239,10 +239,11 @@ def test_a_gap_of_several_units_is_drawn_as_one_ground(monkeypatch):
     assert ground["BA-SRP"].equals(box(0, 0, 2, 1)) and ground["BA-BRC"].equals(box(2, 0, 3, 1))
 
 
-def test_bosnias_two_gaps_are_the_entity_of_seven_units_and_the_district():
+def test_bosnias_two_gaps_are_overtures_regions_of_the_entity_and_the_district():
     gaps = {card: gap for card, gap in secondlevel.load_gaps(tier=secondlevel.load()).items() if gap.country == "BIH"}
-    assert {card: gap.units for card, gap in gaps.items()} == {
-        "BA-BRC": ("BIH.1.1_1",), "BA-SRP": tuple(f"BIH.3.{n}_1" for n in range(1, 8))}
+    assert {card: (gap.dataset, gap.level, gap.units) for card, gap in gaps.items()} == {
+        "BA-BRC": ("ovt", 2, ("ae9b0ec0-0104-4dc8-be74-5bb9f52f1b20",)),
+        "BA-SRP": ("ovt", 2, ("0002c3d2-4035-47fa-b167-73bdc6fba0c5",))}
 
 
 def test_wrong_columns_and_a_missing_gaps_table_are_refused(tmp_path):
@@ -429,6 +430,7 @@ def test_a_listed_gap_is_kept_where_the_renderer_drops_it_on_a_second_level_card
     monkeypatch.setattr(engine._engine.Card, "gap_keep", lambda self, view, rows: {0})
     rows = np.asarray([0, 1, 1, 2])
     card = engine.Card.__new__(engine.Card)
+    card.card = {}                                                # no row of gap_ground_cards.tsv
     card._listed_gap_rows = frozenset({1})
     # A second-level card: the listed gap's row comes back, the unlisted wide piece stays dropped.
     card.code = "BE-VAN"

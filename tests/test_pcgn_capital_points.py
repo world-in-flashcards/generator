@@ -67,6 +67,23 @@ def test_centre_points_join_on_codes_and_leave_bad_rows_out(tmp_path):
     assert "Atown" in got["XX.1_1"][0]["names"]
 
 
+def test_centre_points_stop_where_the_report_that_joins_them_is_missing(tmp_path, monkeypatch, capsys):
+    """Without `reports/keys.tsv` no row joins a card: every PCGN point would be left out, and the pick made without."""
+    from src import capitalpick
+
+    adm1 = tmp_path / "adm1.tsv"
+    _tsv(adm1, ["factfile", "cite", "iso3166_2", "centre", "centre_lat", "centre_lon", "page"],
+         [["F.pdf", "web:aaaa", "XX-A", "Atown", "1.0", "2.0", "3"]])
+    gone, bad = tmp_path / "keys.tsv", tmp_path / "bad.tsv"
+    with pytest.raises(pcgn.KeysMissing, match="src.keys --write"):
+        pcgn.centre_points(adm1, gone, bad)
+    assert pcgn.centre_points(tmp_path / "absent.tsv", gone, bad) == {}      # no rows: nothing to join
+    monkeypatch.setattr(capitalpick, "run", lambda *a, **kw: pcgn.centre_points(adm1, gone, bad))
+    with pytest.raises(SystemExit) as stop:
+        capitalpick.main(["--pick"])
+    assert stop.value.code == 2 and "keys.tsv is missing" in capsys.readouterr().err
+
+
 def test_a_bad_row_table_with_an_unknown_kind_is_refused(tmp_path):
     bad = tmp_path / "bad.tsv"
     _tsv(bad, pcgn.BAD_ROW_COLUMNS, [["F.pdf", "XX-B", "typo", "x", "wrong", "web:aaaa", ""]])

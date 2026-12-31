@@ -106,9 +106,8 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
-from urllib.robotparser import RobotFileParser
 
-from . import fotw
+from . import fotw, snapshot
 from . import datasets
 
 BASE = "https://www.vexilla-mundi.com/"
@@ -462,19 +461,14 @@ class Polite(fotw.Polite):
 
     def check_robots(self) -> None:
         response = self.get(ROBOTS)
-        parser = RobotFileParser()
-        if response.status_code == 200:
-            parser.parse(response.text.splitlines())
-        elif response.status_code in (401, 403) or response.status_code >= 500:
-            parser.disallow_all = True
-        else:
-            parser.allow_all = True
-        self.robots = parser
-        if not parser.can_fetch(self.agent, page_url(SITEMAP)):
+        self.robots = snapshot.robots_rules(response.status_code, response.content, self.agent)
+        if self.robots.unread:
+            raise PermissionError(f"{ROBOTS} was not read ({self.robots.unread}), so not taken as permission - stopping")
+        if not self.robots.allowed(page_url(SITEMAP)):
             raise PermissionError(f"{ROBOTS} disallows the sitemap for this User-Agent - stopping")
-        crawl = parser.crawl_delay(self.agent)
-        if crawl and float(crawl) > self.delay:
-            self.delay = float(crawl)
+        crawl = self.robots.crawl_delay
+        if crawl and crawl > self.delay:
+            self.delay = crawl
         self.log(f"robots.txt allows the site; Crawl-delay {crawl or 'none'}; requesting every {self.delay:g} s")
 
 

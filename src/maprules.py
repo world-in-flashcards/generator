@@ -7,7 +7,9 @@ applies its rule and carries it in its key (`datastamp.part_rings_component`, `d
 
 - `part_ring_cards.tsv` - **parts the main map's mark leaves out are ringed** (`render.PART_RINGS_ALGORITHM_VERSION`,
   `engine.Card.part_rings`): the cards whose main map has a group of their land too small to read that neither the
-  detail frame drawn on it nor the card's ring covers. ``rings`` is how many rings the rule adds. Overlay only.
+  detail frame drawn on it nor the card's ring covers, and that the rule finds room to ring whole and clear of its
+  land, the frame and the other rings; and those whose own ring is so wide that its parts' rings replace it. ``rings``
+  is how many rings the rule adds. Overlay only.
 - `frame_growth_cards.tsv` - **growth counts the card's own region** (`render.FRAME_GROWTH_ALGORITHM_VERSION`): the
   subdivision cards on their country's frame whose canvas the rule changes, in a country whose cards on that frame do
   not all share one canvas today. ``canvas_km`` and ``grown_km`` are the main map's width without and with it.
@@ -156,7 +158,11 @@ def measure_card(card, plan, day: str) -> dict:
     """``{table: row}`` for one decided card (the growth rule's canvas aside), and ``_canvas`` for the growth pass."""
     out = {}
     framed, ringed = main_marks(card, plan)
-    rings = card.part_rings(plan, framed, ringed)
+    # A card's own ring wider than a part ring may be gives way to its parts' (`engine.Card.ring_parted`), listed or not
+    # yet; the card keeps it where its parts have no ring.
+    from wif_map import render
+
+    rings = card.part_rings(plan, framed, ringed and plan["marker_radius"] <= render.PART_RING_MAX_PX)
     if rings:
         out[PART_RINGS] = {"code": card.code, "rings": str(len(rings)), "measured": day}
     lakes, worst = lake_change(card, plan)

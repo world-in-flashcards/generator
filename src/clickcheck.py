@@ -334,8 +334,7 @@ def map_kind(file: str, iso3: str | None = None) -> str:
         return "base"
     except ValueError:
         pass
-    tiers = "|".join(media.TIER_QUESTION_LETTERS.values())
-    if re.fullmatch(rf"[A-Z]{{3}}-(?:{tiers})-q\.svg", file):
+    if file.endswith("-q.svg") and media.TIER_STEM_RE.fullmatch(file.removesuffix("-q.svg")):
         return "tier-map"
     if file == "ATA-q.svg":
         return "polar"
@@ -832,7 +831,7 @@ def planned_state(scratch: Path, workers: int) -> tuple[dict, dict, set]:
         group = sharedmaps.group_of(host)
         if group == "" and iso3 in sharedmaps.COUNTRY_MAP_COUNTRIES:
             continue
-        stem = cli._question_stem(iso3, group)
+        stem = sharedmaps.question_stem(host, iso3, state.get("stems"))
         stem_of_base[base] = stem
         frame_jobs.append(sharedmaps.FrameJob(iso3, host, str(scratch / base), True, {}, cfg, members_of[base],
                                               questionmaps.listed_specks(odd, stem),

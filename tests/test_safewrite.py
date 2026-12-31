@@ -197,3 +197,33 @@ def test_a_mirror_indexs_reason_may_not_name_the_work_it_was_read_in(reason):
                                     "the flag act, § 4"])
 def test_a_reason_that_says_what_the_page_is_for_passes(reason):
     safewrite.refuse_reason(reason)
+
+
+@pytest.mark.parametrize("words", [
+    "`P31 instance of` (reports/wikidata.json, written 2026-09-26)", "as stored in data/wikidata/second_level/FRA/raw",
+    "src/qualify.py derives none", "from (file://D:\\site\\ustav.htm)", "as '--fill-capital-native' writes it",
+    "written by `geo-deck --reject` on 2026-09-27", "robots.txt bars ClaudeBot", "robots.txt allows Claude-User",
+    "the packet PNG", "ruled on the contact sheets", "written by the run-C applier", "the staged flag is blue"])
+@pytest.mark.parametrize("name, column", [(name, c) for name, cols in safewrite.REASONS.items() for c in sorted(cols)])
+def test_a_cards_reason_names_no_file_of_ours_and_no_step_of_the_work(name, column, words):
+    path = safewrite.NOTES_ROOT / name
+    with io.open(path, encoding="utf-8-sig", newline="") as handle:
+        header = handle.readline().rstrip("\r\n")
+    row = "\t".join(words if c == column else "" for c in header.split("\t"))
+    for text, whole in ((f"{header}\n{row}\n", True), (f"{row}\n", False)):      # a whole table, and an appended row
+        with pytest.raises(safewrite.ProcessText):
+            safewrite.refuse_process_text(path, text, whole=whole)
+
+
+@pytest.mark.parametrize("words", [
+    "historians led by Jean-Claude Duverget", "Grand Master Claude de la Sengle", "a coup was staged in 1969",
+    "https://example.org/assets/data/flag.svg and https://example.org/?p=src/a", "recorded in rejected.tsv",
+    "By hand, by an agent; nobody has checked it", "/ʁe.py.blik sɑ̃.tʁa.fʁi.kɛn/", "read from data:ede83834e27b4681"])
+def test_a_reason_that_states_its_source_passes(words):
+    safewrite.refuse_process_text(safewrite.NOTES_ROOT / "regions.tsv", f"code\t#why\nFI-18\tnote: {words}\n")
+
+
+def test_the_published_reasons_hold_no_such_words():
+    for name in safewrite.REASONS:
+        path = safewrite.NOTES_ROOT / name
+        assert safewrite.published_lines(path, path.read_text(encoding="utf-8-sig")) == []

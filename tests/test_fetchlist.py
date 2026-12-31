@@ -140,6 +140,10 @@ def test_every_listed_source_has_an_address():
     for label, how in ((GADM, "url"), ("data/boundaries/ne_10m_lakes/ne_10m_lakes.dbf", "url"),
                        ("data/boundaries/geoboundaries/geoBoundaries-BEL-ADM0.geojson", "url"),
                        ("data/boundaries/World_EEZ_v12_20231025_LR.zip", "hand"),
+                       ("data/marine/iho_sea_areas/World_Seas_IHO_v3.zip", "hand"),
+                       ("data/hydrolakes_inbox/HydroLAKES_polys_v10.gdb.zip", "hand"),
+                       ("data/marine/gazetteer/geometries/18005.jsonld", "url"),
+                       ("data/boundaries/ne_10m_geography_marine_polys/ne_10m_geography_marine_polys.shp", "url"),
                        ("data/boundaries/World_EEZ_v12_20231025_LR/eez_v12_lowres.gpkg", "member"),
                        ("data/codab/global_admin_boundaries_original_latest.gdb.zip", "hand"),
                        ("data/boundaries/worldbank/World Bank Official Boundaries - Admin 0.gpkg", "hand")):

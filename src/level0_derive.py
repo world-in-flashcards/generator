@@ -576,6 +576,7 @@ def measure_islands(report: dict, codes=None) -> dict:
 
     cfg = RunConfig.load(REPO / "config.toml")
     store = BoundaryStore.from_config(cfg)
+    store.neighbour_outlines = {}                          # Natural Earth's rows as published, a candidate like the others
     data = Path(cfg.data_dir)
     extent_rel = report["thresholds"]["extent_rel"]
     out = {"outline_report_sha256": hashlib.sha256(REPORT.read_bytes()).hexdigest(),

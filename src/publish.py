@@ -7,21 +7,27 @@ It writes a folder on this disk and uploads nothing. The layout:
 
     ==================================  ===============================================================================
     ``current.json``                    ``{"release": "<id>"}``, written last, so a reader never opens half a release
-    ``releases/<id>/index.json``        one small row per region and currency: the side menu, the search, the lists
-    ``releases/<id>/entities/<key>.json``  everything about one region or currency, its `#why` included
+    ``releases/<id>/index.json``        one small row per region, currency and water: the side menu, search, lists
+    ``releases/<id>/entities/<key>.json``  everything about one region, currency or water, its `#why` included
     ``releases/<id>/maps.json``         the maps to browse by: per country and level, per M49 region
-    ``releases/<id>/thumbs/<key>.webp``  the first flag, small, for lists
+    ``releases/<id>/thumbs/<key>.webp``  the first flag, else the first emblem, small, for lists
     ``releases/<id>/media.json``        a file's name in the deck -> ``media/<sha256>.<ext>``
     ``media/<sha256>.<ext>``            every file the deck ships, stored once under its hash
     ==================================  ===============================================================================
 
-``<id>`` is the data commit the deck was built from. **Everything is read from the deck's own ``manifest.json`` and
+``<id>`` is the day the deck was built and a fingerprint of the release's contents, ``2026-12-28-3f9a1c2b`` (ruled
+2026-12-29 by Jens Nordmark (@nordmarj)): two decks from one data commit are two releases, and equal contents have
+equal fingerprints. The data commit stands in ``index.json``. **Everything is read from the deck's own ``manifest.json`` and
 ``.apkg`` and from the data repository at that commit**, never from ``build/`` or a working tree, so what changes
 meanwhile cannot mix into a release. A deck built from anything but its pinned data commit is refused: its manifest
 names no commit its values can be read at.
 
 **A credit is never guessed or dropped.** A credit line this reader does not know, a picture or a recording without
 one, a file the package does not hold: each stops the run before a page is written.
+
+**The site draws a currency's sign and a map to browse by as part of its own page**, so a sign holds only the markup of a
+drawing (`checked_sign`), no drawing holds anything that runs or is fetched (`checked_svg`), and a link leads to a web page
+(`web_address`): anything else stops the run too.
 """
 
 from __future__ import annotations
@@ -41,13 +47,14 @@ import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import unquote
 
 from PIL import Image
 
-from . import attribution, citations, datasets, notedata
+from . import attribution, citations, datasets, languagetags, notedata, physical
 
 PACKAGE = "World_in_Flashcards.apkg"
 LOCAL = datasets.REPO.parent / "website" / "local-release"
@@ -59,6 +66,8 @@ LEVELS = {"country-or-territory": 0, "subdivision": 1, "second-level-subdivision
 GROUPS = {"Map", "Pictures", "Sign", "Audio", "Values"}
 
 THUMB_BOX = (160, 64)
+#: Which picture is made small, first to last. Kept with the last run's files: thumbnails of another rule are not reused.
+THUMB_ORDER = (*FLAGS, *EMBLEMS)
 #: Of the machine's threads, those that unpack the package: a deck build may be running beside this.
 UNPACKERS = 3
 #: 200 nautical miles, how far an exclusive economic zone reaches.
@@ -68,8 +77,22 @@ ZONE_KM = 370.4
 SCALE_AREAS = (20, 2)
 
 REGION_COLUMNS = ("code", "key", "level", "name", "native", "capital", "capitalNative", "country", "parent", "continent",
-                  "category", "flags", "emblems", "features", "formerCodes")
-CURRENCY_COLUMNS = ("key", "code", "name", "native", "symbol", "places", "subunits")
+                  "category", "flags", "emblems", "features", "formerCodes", "iso", "nativeLang", "capitalLang")
+#: The fields of a region's ISO 3166 codes; its row's ``iso`` holds those that are not its own code, as text.
+ISO_FIELDS = ("iso3166_1Alpha2", "iso3166_1Numeric", "iso3166_2")
+CURRENCY_COLUMNS = ("key", "code", "name", "native", "symbol", "places", "subunits", "signs", "nativeLang")
+#: The fields of a currency's signs; its row's ``signs`` holds them as text, a drawn one as the character its
+#: title gives.
+SIGN_FIELDS = ("symbol", *(f"subunit{n}Symbol" for n in range(1, 4)))
+
+#: ``group`` is the heading a water is listed under, ``category`` the word of its own name: a sound is a bay.
+WATER_COLUMNS = ("key", "name", "native", "group", "category", "countries", "partOf", "nativeLang")
+#: What opens a credit line of the map a water's card is tapped on; the lines without it are its own map's.
+TAP_CREDIT = "On the map to tap: "
+
+#: The fields that hold a native name; a page's ``lang`` gives each one's language tags, one for each part between
+#: " / ", empty where the language is not certain.
+NATIVE_FIELDS = ("placeOri", "capitalOri", "currencyOri", *(f"subunit{n}Ori" for n in range(1, 4)))
 
 _TAG = re.compile(r"<[^>]+>")
 _GROUP = re.compile(r"<b>([^<]+)</b><br>")
@@ -83,11 +106,45 @@ _STEP = re.compile(r"[a-zA-Z]|-?\d*\.?\d+")
 _FOTW_LINE = re.compile(r"^(\S+) \(image by (.*), (FOTW Flags Of The World website at \S+)\)(?: \[(.*)\])?$", re.S)
 _FREE_LINE = re.compile(r"^(\S.*?)(?: \(credit: (.*)\))?(?: \[([^\[\]]*)\])?$", re.S)
 _VOA_PAGE = re.compile(r"https://pronounce\.voanews\.com/modal\.phrasedetail\.php\?id=(\d+)$")
+_SVG_SIZE = re.compile(r'<svg [^>]*?width="(\d+)" height="(\d+)"')
 _ISO_4217 = re.compile(r"\(([A-Z]{3})\)$")
+#: A feature's cite, with the source's name before it where the prose gives one: ``from Overture, overture:<id>``.
+_OVERTURE_CITE = re.compile(rf"(?:([Oo]verture), )?{citations.OVERTURE.pattern}")
+_DATA_CITE = re.compile(r"\bdata:[0-9a-f]{16}\b")
+#: What may follow a title said again in a bracket: a dictionary's name, then the bracket's end or more words.
+_SAID = re.compile(r"(?: [-\u2014] (?:Wiktionary, the free dictionary|Wiktionnaire, le dictionnaire libre|WikiWoordenboek"
+                   r"|Викисловарь|Βικιλεξικό|위키낱말사전))?(\)|, )")
+
+_SIGN_TAG = re.compile(r'</?(?:svg|g|path|title)(?: (?:class|viewBox|fill|style|transform|d)="[^"<>&]*")*/?>')
+# What a drawing on a web page could run or fetch: a script, a handler, a page within it, an address outside itself.
+_ACTIVE = re.compile(rb"<(?:script|foreignobject|iframe|embed|object|handler)\b|<!entity|<\?xml-stylesheet|@import|javascript:"
+                     rb"|[\s\"'/]on[a-z]+\s*=|[\s\"'/:]href\s*=\s*(?![\"'](?:#|data:image/(?:png|jpeg|webp);))"
+                     rb"|[\s\"'/]src\s*=|url\(\s*(?![\"']?#|&quot;#)", re.I)
 
 
 class PublishError(RuntimeError):
     """Something a release may not be written with."""
+
+
+def web_address(url: str) -> str:
+    """``url``, refused where it is not a web page's: the site makes a link of it."""
+    if not re.match(r"https?://[^\s/]", url):
+        raise PublishError(f"a link that is no web address: {url!r}")
+    return url
+
+
+def checked_sign(sign: str) -> str:
+    """A currency's sign, refused where it holds other markup than a small drawing's."""
+    if "<" in _SIGN_TAG.sub("", sign) or _ACTIVE.search(sign.encode()):
+        raise PublishError(f"a currency sign with markup that is no drawing: {sign[:80]!r}")
+    return sign
+
+
+def checked_svg(name: str, svg: bytes) -> bytes:
+    """A drawing, refused where it could run or fetch something."""
+    if found := _ACTIVE.search(svg):
+        raise PublishError(f"{name} holds more than a drawing: {svg[found.start():found.end() + 40]!r}")
+    return svg
 
 
 # ---------------------------------------------------------------------------- the data repository at one commit
@@ -138,7 +195,7 @@ def linked(text: str) -> list:
     for match in _LINK.finditer(text):
         out.append(_unmarked(text[pos:match.start()]))
         if match.group(1) is not None:
-            out.append([plain(match.group(2)), html.unescape(match.group(1))])
+            out.append([plain(match.group(2)), web_address(html.unescape(match.group(1)))])
         else:
             url = html.unescape(match.group(0))
             out.append([url, url])
@@ -147,14 +204,51 @@ def linked(text: str) -> list:
     return [token for token in out if token]
 
 
+def _named(text: str) -> str:
+    """Prose with the two cites no page answers to named in words: an Overture feature's and the stored datasets'."""
+    text = _OVERTURE_CITE.sub(lambda match: match.group(1) or "Overture", text)
+    return _DATA_CITE.sub("the stored datasets", text)
+
+
+def _title(text: str) -> str:
+    """The title in a wiki link's text: ``Aruba (en.wikipedia)`` -> ``Aruba``; empty for another link."""
+    title, _, site = text.rpartition(" (")
+    return title if site.endswith((".wikipedia)", ".wiktionary)")) else ""
+
+
+def each_once(tokens: list) -> list:
+    """Tokens without a link that repeats the one before it, nor a bracket that repeats its title. The tables write a
+    cite and then its address or its title: ``web:<sha16> https://a.example/x``, ``wiki:en:3@9 (Belgium, stored ...)``."""
+    out: list = []
+    for token in tokens:
+        between = out[-1] if len(out) > 1 and out[-1] in (" ", ", ", " (") else None
+        if isinstance(token, list) and between and isinstance(out[-2], list) \
+                and citations.address(token[1]) == citations.address(out[-2][1]):
+            if between != " (":
+                out.pop()
+            continue
+        if isinstance(token, str) and out:
+            if isinstance(out[-1], str):    # a bracket whose first link repeated the one before it
+                out.pop()
+                token = token[1:] if token.startswith(")") else " (" + token.removeprefix(", ")
+            if isinstance(out[-1], list):
+                said = f" ({_title(out[-1][0])}"
+                if token.startswith(said) and (end := _SAID.match(token, len(said))):
+                    token = ("" if end.group(1) == ")" else " (") + token[end.end():]
+        if token:
+            out.append(token)
+    return out
+
+
 def why_tokens(text: str, resolver: citations.Resolver) -> list:
-    """`#why` prose as tokens: a string, ``{"q": quotation}``, or ``[text, url]`` for a cite. A cite with no public
-    address stays as it is written."""
+    """`#why` prose as tokens: a string, ``{"q": quotation}``, or ``[text, url]`` for a cite, each source named once. A
+    cite of an unknown kind stays as it is written."""
     out: list = []
     for i, piece in enumerate(text.split("`")):
         if i % 2:
             out.append({"q": piece})
             continue
+        piece = _named(piece)
         pos = 0
         for match in citations.CITE.finditer(piece):
             if match.group(0).startswith(citations.PRIVATE):
@@ -165,7 +259,7 @@ def why_tokens(text: str, resolver: citations.Resolver) -> list:
             out += [piece[pos:match.start()], list(links[0])]
             pos = match.end()
         out.append(piece[pos:])
-    return [token for token in out if token]
+    return each_once([token for token in out if token])
 
 
 def reasons(cell: str, resolver: citations.Resolver) -> dict[str, list]:
@@ -193,7 +287,7 @@ def picture_credit(line: str) -> dict:
         credit = {"url": url, "author": author or "", "licence": (tail or "").split("; changes:")[0]}
     else:
         raise PublishError(f"a picture credit this reader does not know: {text!r}")
-    credit["url"] = credit["url"].replace(" ", "%20")
+    credit["url"] = web_address(credit["url"].replace(" ", "%20"))
     changes = (tail or "").partition("changes:")[2]
     if kept := [c.strip() for c in changes.split(",") if c.strip() and "masked" not in c]:
         credit["changes"] = ", ".join(kept)
@@ -206,7 +300,7 @@ def audio_of(note: dict, media: dict[str, str], lines: list[str]) -> dict[str, l
     for line in lines:
         url, _, rest = html.unescape(line).partition(" (audio: ")
         name = unquote(url).split("/File:")[-1].replace("_", " ")
-        by_file[name] = {"url": url, "text": rest.removesuffix(")")}
+        by_file[name] = {"url": web_address(url), "text": rest.removesuffix(")")}
         if voa := _VOA_PAGE.match(url):   # Voice of America: the credit names the page, the note the sound on it
             by_file[f"https://pronounce.voanews.com/sounds/{voa.group(1)}.mp3"] = by_file[name]
     out: dict[str, list] = {}
@@ -241,19 +335,36 @@ def _credit_line(slot: str, row: dict[str, str], lines: list[str]) -> str | None
 
 # ---------------------------------------------------------------------------- the package's files
 
-def unpack(apkg: Path, notes: list[dict], out: Path, release: Path) -> tuple[dict[str, str], dict[str, list[int]]]:
-    """The package's files, each stored once under its hash, and small copies of the first flags:
-    ``(name -> path, name -> [width, height])``.
+def picture_file(fields: dict[str, str], slot: str) -> str:
+    """The file of a flag or emblem as the site shows it: the unmasked twin where the picture is masked."""
+    return _IMG.findall(fields.get(slot + "Full") or fields[slot])[0]
+
+
+def thumb_files(notes: list[dict]) -> dict[str, str]:
+    """``file -> key`` of the pictures made small: each place's first flag, or its first emblem where it has no flag."""
+    out = {}
+    for note in notes:
+        slot = next((slot for slot in THUMB_ORDER if note["fields"].get(slot)), None)
+        if slot:
+            out[picture_file(note["fields"], slot)] = note["key"]
+    return out
+
+
+def unpack(apkg: Path, notes: list[dict], out: Path) -> tuple[dict[str, str], dict[str, list[int]]]:
+    """The package's files, each stored once under its hash, and a small copy of each place's first picture:
+    ``(name -> path, name -> [width, height])``. The small copies are in ``thumbs/``, for the release to take.
 
     What the last run made of the same package is kept in ``unpacked.json``, since this is the slow part."""
-    stamp = {"size": apkg.stat().st_size, "mtime": apkg.stat().st_mtime_ns, "thumb": THUMB_BOX[1]}
+    stamp = {"size": apkg.stat().st_size, "mtime": apkg.stat().st_mtime_ns, "thumb": [THUMB_BOX[1], *THUMB_ORDER],
+             "drawings": _ACTIVE.pattern.decode()}
     cache = out / "unpacked.json"
     if cache.exists():
         kept = json.loads(cache.read_text(encoding="utf-8"))
-        if kept["stamp"] == stamp and any((release / "thumbs").iterdir()):
+        if kept["stamp"] == stamp and set(thumb_files(notes).values()) <= {p.stem for p in (out / "thumbs").iterdir()}:
             return kept["media"], kept["sizes"]
-    first_flag = {_IMG.findall(note["fields"].get("flag1Full") or note["fields"]["flag1"])[0]: note["key"]
-                  for note in notes if note["fields"].get("flag1")}
+    small_of = thumb_files(notes)
+    shutil.rmtree(out / "thumbs")
+    (out / "thumbs").mkdir()
     with zipfile.ZipFile(apkg) as pack:
         members = list(json.loads(pack.read("media")).items())
 
@@ -262,6 +373,8 @@ def unpack(apkg: Path, notes: list[dict], out: Path, release: Path) -> tuple[dic
         with zipfile.ZipFile(apkg) as pack:
             for member, name in part:
                 blob = pack.read(member)
+                if name.endswith(".svg"):
+                    checked_svg(name, blob)
                 path = f"media/{hashlib.sha256(blob).hexdigest()}{Path(name).suffix}"
                 if not (out / path).exists():
                     (out / path).write_bytes(blob)
@@ -269,10 +382,10 @@ def unpack(apkg: Path, notes: list[dict], out: Path, release: Path) -> tuple[dic
                 if name.endswith(".png"):
                     with Image.open(io.BytesIO(blob)) as picture:
                         size = list(picture.size)
-                        if name in first_flag:
+                        if name in small_of:
                             small = picture.convert("RGBA")
                             small.thumbnail(THUMB_BOX, Image.LANCZOS)
-                            small.save(release / "thumbs" / f"{first_flag[name]}.webp", quality=82)
+                            small.save(out / "thumbs" / f"{small_of[name]}.webp", quality=82)
                 done.append((name, path, size))
         return done
 
@@ -328,6 +441,14 @@ def zone_reach(svg: str, km2: dict[str, float]) -> float | None:
     return None
 
 
+def zone_reaches(svg: str, km2: dict[str, float]) -> list[float | None]:
+    """:func:`zone_reach` of a map file's map, then of each of its insets, which are drawn at scales of their own.
+
+    The outlines that only take a click (``wifq``) come last in the file and in whole units, so they are left out."""
+    drawn = svg.partition('<g class="wifq"')[0]
+    return [zone_reach(sheet, km2) for sheet in drawn.split('<g class="wifinset"')]
+
+
 def live_maps(notes: list[dict], groups: dict[str, str], media: dict[str, str], out: Path) -> dict[str, dict]:
     """``group -> maps`` on which every member can be pointed at; ``groups`` gives each code its ``<place>:<level>``.
 
@@ -359,7 +480,7 @@ def live_maps(notes: list[dict], groups: dict[str, str], media: dict[str, str], 
             left -= tagged[best]
         if chosen:
             result[group] = {"files": [media[name] for name in chosen],
-                             "reach": [zone_reach(svgs[name], km2) for name in chosen],
+                             "reach": [zone_reaches(svgs[name], km2) for name in chosen],
                              "sources": [linked(line) for line in lines[group]],
                              "missing": sorted(left)}
     return result
@@ -381,7 +502,8 @@ def area_names(m49: list[dict[str, str]]) -> dict[str, str]:
 class Release:
     """One deck's release: the tables at the deck's data commit, the deck's notes, and its files by hash."""
 
-    def __init__(self, manifest: dict, tables: Tables, media: dict[str, str], sizes: dict[str, list[int]]):
+    def __init__(self, manifest: dict, tables: Tables, media: dict[str, str], sizes: dict[str, list[int]], out: Path):
+        self.out = out
         self.notes, self.currencies = manifest["notes"], manifest["currencies"]["notes"]
         self.fotw_terms = manifest["copyright"]["fotw"]
         self.commit, self.media, self.sizes = tables.commit, media, sizes
@@ -401,10 +523,31 @@ class Release:
             self.pictures.setdefault((code, slot[0]), []).append(row)
         self.currency_by_code = {n["fields"].get("code"): n["key"] for n in self.currencies}
         self.currency_by_name = {n["fields"]["currencyEng"]: n["key"] for n in self.currencies}
+        self.waters = manifest.get("features", {}).get("notes", [])
+        if self.waters:      # largest first, as the deck asks for them
+            rows = physical.study_order(tables.rows("physical_features.tsv"))
+            self.water_rows = {row["key"]: row for row in rows}
+            self.water_by_code = {physical.code_of(row): row for row in rows}
+            if unknown := {note["key"] for note in self.waters} ^ set(self.water_rows):
+                raise PublishError(f"waters in the deck or in physical_features.tsv alone: {sorted(unknown)}")
+            by_key = {note["key"]: note for note in self.waters}
+            self.waters = [by_key[key] for key in self.water_rows]
         self.problems: list[str] = []
 
     def _note(self, note: dict) -> dict:
         return {name: note[name] for name in ("guid", "tags", "media", "fields")}
+
+    @staticmethod
+    def _lang(note: dict, territory: str) -> dict[str, list[str]]:
+        """The language tags of a note's native names (:data:`NATIVE_FIELDS`)."""
+        fields = note["fields"]
+        cities = len(fields.get("capitalEng", "").split(languagetags.SEPARATOR))
+        try:
+            return {name: languagetags.tags(plain(fields[name]), fields.get("language", ""), territory,
+                                            cities if name == "capitalOri" else 1)
+                    for name in NATIVE_FIELDS if fields.get(name)}
+        except KeyError as error:
+            raise PublishError(f"{note['key']}: {error.args[0]}") from None
 
     def _pictures(self, note: dict, lines: list[str]) -> list[dict]:
         fields, code, out = note["fields"], note["code"], []
@@ -417,7 +560,7 @@ class Release:
                 if line is None:
                     self.problems.append(f"{code} {slot}: no one credit for {row['source']} ({row['credit']}) in {lines}")
                     continue
-                name = _IMG.findall(fields.get(slot + "Full") or fields[slot])[0]
+                name = picture_file(fields, slot)
                 width, height = self.sizes[name]
                 caption = _LEVEL_WORDS.sub("", fields.get(f"desc{slot[0].upper()}{slot[1:]}", ""))
                 out.append({"slot": slot, "file": self.media[name], "width": width, "height": height,
@@ -449,7 +592,7 @@ class Release:
         return {
             "key": note["key"], "type": "region", "code": code, "level": level,
             "formerCodes": note.get("former_codes", []), "country": country, "parent": parent,
-            "note": self._note(note),
+            "note": self._note(note), "lang": self._lang(note, country),
             "map": {
                 "layers": [self.media[name] for name in _IMG.findall(fields["map"])],
                 "width": note["frame"]["width"], "height": note["frame"]["height"],
@@ -475,45 +618,95 @@ class Release:
             (tag_values(tags, "continent") or [""])[0], fields["category"],
             sum(1 for slot in FLAGS if fields.get(slot)), sum(1 for slot in EMBLEMS if fields.get(slot)),
             [feature for feature in tag_values(tags, "feature") if feature != "eponymous"], page["formerCodes"],
+            [iso for name in ISO_FIELDS if (iso := fields.get(name)) and iso != page["code"]],
+            page["lang"].get("placeOri", []), page["lang"].get("capitalOri", []),
         ]
 
     def currency(self, note: dict) -> dict:
         """A currency's page."""
         fields = note["fields"]
         groups = source_groups(fields["source"])
+        checked_sign(fields.get("symbol", ""))
         if "<svg" in fields.get("symbol", "") and not groups.get("Sign"):
             raise PublishError(f"{note['key']}: a drawn sign without a credit")
         if unknown := [place for place in note["places"] if place not in self.codes]:
             raise PublishError(f"{note['key']}: unknown places {unknown}")
         return {
             "key": note["key"], "type": "currency", "code": fields.get("code", ""), "places": note["places"],
-            "note": self._note(note),
+            "note": self._note(note), "lang": self._lang(note, note["places"][0] if note["places"] else ""),
             "audio": audio_of(note, self.media, groups.get("Audio", [])),
             "signCredit": [linked(line) for line in groups.get("Sign", [])],
             "sources": [linked(line) for head in ("Pictures", "Values") for line in groups.get(head, [])],
             "why": reasons(self.currency_why[note["key"]], self.resolver),
         }
 
-    def currency_row(self, note: dict) -> list:
+    def currency_row(self, note: dict, page: dict) -> list:
         """A currency's row of the index (:data:`CURRENCY_COLUMNS`)."""
         fields = note["fields"]
         return [note["key"], fields.get("code", ""), fields["currencyEng"], plain(fields.get("currencyOri")),
                 fields.get("symbol", ""), note["places"],
-                [plain(fields[f"subunit{n}"]) for n in (1, 2, 3) if fields.get(f"subunit{n}")]]
+                [plain(fields[f"subunit{n}"]) for n in (1, 2, 3) if fields.get(f"subunit{n}")],
+                list(dict.fromkeys(sign for name in SIGN_FIELDS if (sign := plain(fields.get(name))))),
+                page["lang"].get("currencyOri", [])]
 
-    def index(self, regions: list[list], currencies: list[list]) -> dict:
+    def water(self, note: dict) -> dict:
+        """A water's page."""
+        fields, key = note["fields"], note["key"]
+        row = self.water_rows[key]
+        groups = source_groups(fields["source"])
+        if unshown := set(groups) - {"Map", "Values"}:
+            raise PublishError(f"{key}: a water's page has no place for the credits of {sorted(unshown)}")
+        countries = physical.split(row["countries"])
+        if unknown := [code for code in countries if code not in self.codes]:
+            raise PublishError(f"{key}: unknown places {unknown}")
+        own, tapped = (self.media[_IMG.findall(fields[name])[0]] for name in ("map", "questionMap"))
+        width, height = map(int, _SVG_SIZE.match((self.out / own).read_text(encoding="utf-8")).groups())
+        mine = [line for line in groups["Map"] if not line.startswith(TAP_CREDIT)]
+        drains = self.water_by_code.get(row["flowsIntoCode"])
+        return {
+            "key": key, "type": "water", "code": fields["featureCode"], "countries": countries,
+            "partOf": [self.water_by_code[code]["key"] for code in physical.chain(row, self.water_by_code)],
+            "flowsInto": drains and drains["key"],
+            "note": self._note(note), "lang": self._lang(note, countries[0] if countries else ""),
+            "map": {
+                "layers": [own], "width": width, "height": height, "dots": [],
+                # The card prints one credit under both of its maps; here the own map stands alone.
+                "credit": linked(fields.get("mapCredit", "")) if any("OpenStreetMap" in line for line in mine) else [],
+                "sources": [linked(line) for line in mine],
+            },
+            "tapMap": {"file": tapped, "sources": [linked(line.removeprefix(TAP_CREDIT)) for line in groups["Map"]]},
+            "sources": [linked(line) for line in groups.get("Values", [])],
+            "why": reasons(row["#why"], self.resolver),
+        }
+
+    def water_row(self, note: dict, page: dict) -> list:
+        """A water's row of the index (:data:`WATER_COLUMNS`)."""
+        fields = note["fields"]
+        kind, _, group = tag_values(note["tags"], "physical-type")[0].partition("::")
+        if kind != "water":
+            raise PublishError(f"{note['key']}: a physical feature that is no water: {kind}")
+        qualifier = f" ({plain(fields['qualifier'])})" if fields.get("qualifier") else ""
+        return [note["key"], plain(fields["placeEng"]) + qualifier, plain(fields.get("placeOri")), group,
+                fields["category"], page["countries"], page["partOf"], page["lang"].get("placeOri", [])]
+
+    def index(self, regions: list[list], currencies: list[list], waters: list[list]) -> dict:
         slugs = sorted({part for row in regions for part in row[REGION_COLUMNS.index("continent")].split("::") if part})
         return {
-            "release": self.commit,
+            "data": self.commit,
             "labels": {slug: self.areas.get(slug) or slug.replace("-", " ").title() for slug in slugs},
             "regionColumns": REGION_COLUMNS, "regions": regions,
             "currencyColumns": CURRENCY_COLUMNS, "currencies": currencies,
+            **({"waterColumns": WATER_COLUMNS, "waters": waters} if waters else {}),
             "terms": {"fotw": self.fotw_terms},
         }
 
 
+def packed(value) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
 def write(path: Path, value) -> None:
-    path.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")), encoding="utf-8", newline="\n")
+    path.write_bytes(packed(value))
 
 
 def pinned_commit(manifest: dict) -> str:
@@ -524,19 +717,24 @@ def pinned_commit(manifest: dict) -> str:
     return data["commit"]
 
 
+def fingerprint(files: dict[str, bytes]) -> str:
+    """Eight digits for a release's files, by name and content. `media.json` names every other file by its hash."""
+    lines = (f"{hashlib.sha256(blob).hexdigest()} {name}\n" for name, blob in sorted(files.items()))
+    return hashlib.sha256("".join(lines).encode()).hexdigest()[:8]
+
+
 def publish(deck: Path, out: Path, repo: Path) -> str:
     """Write ``deck``'s release into ``out``; returns what it wrote, in a line."""
     manifest = json.loads((deck / "manifest.json").read_text(encoding="utf-8"))
     if not manifest.get("currencies"):
         raise PublishError(f"{deck} holds no currencies: a release is made from a world deck")
     tables = Tables(repo, pinned_commit(manifest))
-    folder = out / "releases" / tables.commit
-    for needed in (folder / "thumbs", out / "media"):
+    for needed in (out / "thumbs", out / "media", out / "releases"):
         needed.mkdir(parents=True, exist_ok=True)
 
-    media, sizes = unpack(deck / PACKAGE, manifest["notes"], out, folder)
-    release = Release(manifest, tables, media, sizes)
-    absent = [name for note in release.notes + release.currencies for name in note["media"] if name not in media]
+    media, sizes = unpack(deck / PACKAGE, manifest["notes"], out)
+    release = Release(manifest, tables, media, sizes, out)
+    absent = [name for note in release.notes + release.currencies + release.waters for name in note["media"] if name not in media]
     if absent:
         raise PublishError(f"{len(absent)} files a note names are not in the package: {absent[:5]}")
 
@@ -552,19 +750,29 @@ def publish(deck: Path, out: Path, repo: Path) -> str:
         raise PublishError(f"{len(release.problems)} problems:\n" + "\n".join(release.problems[:40]))
     for note in release.currencies:
         pages[note["key"]] = release.currency(note)
+    for note in release.waters:
+        pages[note["key"]] = release.water(note)
     maps = live_maps(release.notes, groups, media, out)
-    index = release.index(regions, [release.currency_row(note) for note in release.currencies])
+    index = release.index(regions, [release.currency_row(note, pages[note["key"]]) for note in release.currencies],
+                          [release.water_row(note, pages[note["key"]]) for note in release.waters])
 
-    shutil.rmtree(folder / "entities", ignore_errors=True)
-    (folder / "entities").mkdir()
-    for key, page in pages.items():
-        write(folder / "entities" / f"{key}.json", page)
-    write(folder / "maps.json", maps)
-    write(folder / "index.json", index)
-    write(folder / "media.json", media)
-    write(out / "current.json", {"release": tables.commit})
+    files = {f"entities/{key}.json": packed(page) for key, page in pages.items()}
+    files |= {"maps.json": packed(maps), "index.json": packed(index), "media.json": packed(media)}
+    files |= {f"thumbs/{key}.webp": (out / "thumbs" / f"{key}.webp").read_bytes() for key in thumb_files(release.notes).values()}
+    name = f"{date.fromtimestamp((deck / PACKAGE).stat().st_mtime).isoformat()}-{fingerprint(files)}"
+    folder = out / "releases" / name
+    if not folder.exists():                             # written aside and renamed, so a folder there is a whole one
+        aside = out / "releases" / f".{name}"
+        shutil.rmtree(aside, ignore_errors=True)
+        for part in ("entities", "thumbs"):
+            (aside / part).mkdir(parents=True)
+        for path, blob in files.items():
+            (aside / path).write_bytes(blob)
+        aside.rename(folder)
+    write(out / "current.json", {"release": name})
     unlinked = f"; cites without a link: {release.resolver.unresolved}" if release.resolver.unresolved else ""
-    return (f"release {tables.commit[:12]} in {out}: {len(regions)} regions, {len(release.currencies)} currencies, "
+    waters = f"{len(release.waters)} waters, " if release.waters else ""
+    return (f"release {name} in {out}: {len(regions)} regions, {len(release.currencies)} currencies, {waters}"
             f"{len(media)} files{unlinked}")
 
 

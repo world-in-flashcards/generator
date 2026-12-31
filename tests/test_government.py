@@ -232,7 +232,7 @@ class Never:
 
 class Response:
     def __init__(self, status=200, text="", headers=None, body=b""):
-        self.status_code, self.text, self.headers, self.content = status, text, headers or {}, body
+        self.status_code, self.text, self.headers, self.content = status, text, headers or {}, body or text.encode()
         self.url = ""
 
     def iter_content(self, _):
@@ -292,7 +292,7 @@ def test_a_robots_txt_the_host_will_not_serve_is_never_permission():
             self.calls.append(url)
             return Response(self.status, text="<title>POW</title>")
 
-    for status in (503, 500, 429):
+    for status in (503, 500, 429, 400, 451):
         site = Challenged(status)
         hosts = government.Hosts(http=site, sleep=lambda s: None, log=lambda *a: None)
         assert not hosts.allowed("https://www.heraldry-wiki.com/heraldrywiki/index.php?title=Kenya")
@@ -301,6 +301,35 @@ def test_a_robots_txt_the_host_will_not_serve_is_never_permission():
         assert all(c.endswith("/robots.txt") for c in site.calls)      # the page itself was never asked for
     missing = government.Hosts(http=Challenged(404), sleep=lambda s: None, log=lambda *a: None)
     assert missing.allowed("https://example.org/page")                 # no robots.txt at all still allows
+
+
+def test_a_wildcard_rule_and_a_redirected_robots_txt_are_obeyed():
+    class Moved:                            # http://...'s robots.txt redirects to https://www....'s
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, **kwargs):
+            self.calls.append(url)
+            if url == "http://a.example/robots.txt":
+                return Response(301, headers={"Location": "https://www.a.example/robots.txt"})
+            return Response(text="User-agent: *\nCrawl-delay: 30\nDisallow: /*?sheet=\n")
+
+    site = Moved()
+    hosts = government.Hosts(http=site, sleep=lambda s: None, log=lambda *a: None)
+    assert hosts.allowed("http://a.example/n") and not hosts.allowed("http://a.example/n?sheet=5")
+    assert site.calls == ["http://a.example/robots.txt", "https://www.a.example/robots.txt"]
+    assert hosts.delays["http://a.example"] == 30
+
+
+def test_a_host_that_does_not_answer_for_its_robots_txt_is_not_allowed():
+    class Silent:
+        def get(self, url, **kwargs):
+            raise ConnectionError("no route")
+
+    hosts = government.Hosts(http=Silent(), sleep=lambda s: None, log=lambda *a: None)
+    assert not hosts.allowed("https://a.example/page")
+    with pytest.raises(government.GovernmentProblem, match="does not answer"):
+        hosts.get("https://a.example/page")
 
 
 def test_a_composed_flag_embeds_the_emblem_unchanged_on_the_field(tmp_path):
@@ -571,6 +600,21 @@ def test_a_long_retry_after_gives_up_rather_than_sleeping(tmp_path):
     assert all(s <= government.MAX_RETRY_AFTER_SECONDS for s in slept) and len(slept) <= 1
 
 
+def test_a_pause_asked_for_as_a_date_is_waited_out():
+    from datetime import datetime, timedelta, timezone
+
+    when = (datetime.now(timezone.utc) + timedelta(seconds=90)).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    answers, slept = [Response(503, headers={"Retry-After": when}), Response(200)], []
+
+    class Http:
+        def get(self, url, **kwargs):
+            return answers.pop(0)
+
+    hosts = government.Hosts(http=Http(), sleep=slept.append, clock=lambda: 0.0, backoff=(1, 2), log=lambda *a: None)
+    assert hosts._raw("https://a.example/a.png", {}).status_code == 200
+    assert 87 <= slept[0] <= 90
+
+
 def test_a_body_that_trickles_past_the_deadline_is_abandoned(tmp_path):
     class Trickle:
         status_code = 200
@@ -586,7 +630,6 @@ def test_a_body_that_trickles_past_the_deadline_is_abandoned(tmp_path):
 
     ticks = iter(range(0, 10_000, 400))
     hosts = government.Hosts(http=Http(), sleep=lambda s: None, clock=lambda: next(ticks), log=lambda *a: None)
-    hosts.robots["https://slow.example"] = __import__("urllib.robotparser").robotparser.RobotFileParser()
-    hosts.robots["https://slow.example"].allow_all = True
+    hosts.robots["https://slow.example"] = government.snapshot.Robots("", hosts.agent)
     row = government.fetch_file(hosts, "https://slow.example/a.png", root=tmp_path)
     assert row["status"] == "error" and "still arriving" in row["why"]

@@ -157,7 +157,8 @@ class Reports:
         return json.loads(path.read_text(encoding="utf-8"))
 
     def label(self, name: str) -> str:
-        return f"reports/{name}, written {_written(self.reports / name)}"
+        """When a report was written. A reading quotes this line into a published reason, so it names no file."""
+        return f"read {_written(self.reports / name)}"
 
     @functools.cached_property
     def connections(self):
@@ -514,15 +515,14 @@ def native_lines(code: str, reports: Reports) -> list[str]:
 
 def pronunciation_lines(code: str, reports: Reports) -> list[str]:
     store = reports.pronunciation
-    where = "data/wikidata/pronunciation"
     if store is None:
-        return [f"{code}{SEP}Wikidata pronunciation{SEP}{where}/items.jsonl is not on disk"]
+        return [f"{code}{SEP}Wikidata pronunciation{SEP}data/wikidata/pronunciation/items.jsonl is not on disk"]
     found = store.get(code, [])
     if not found:
-        return [f"{code}{SEP}Wikidata pronunciation ({where}){SEP}no item stored for this code"]
+        return [f"{code}{SEP}Wikidata pronunciation{SEP}no item stored for this code"]
     out = []
     for role, item in found:
-        head = f"{code}{SEP}Wikidata {item.get('item', '')}, the {role} (fetched {item.get('fetched', '?')[:10]}; {where}){SEP}"
+        head = f"{code}{SEP}Wikidata {item.get('item', '')}, the {role} (fetched {item.get('fetched', '?')[:10]}){SEP}"
         labels = item.get("labels") or {}
         if labels:
             out.append(head + "labels " + "; ".join(f"{lang} {_q(v)}" for lang, v in sorted(labels.items())))
@@ -560,7 +560,7 @@ def picture_lines(code: str, reports: Reports) -> list[str]:
     if reports.infobox_offers is None:
         out.append(f"{code}{SEP}infobox offers{SEP}reports/infobox_offers.tsv is not on disk")
     else:
-        label = f"reports/infobox_offers.tsv, written {_written(reports.reports / 'infobox_offers.tsv')}"
+        label = reports.label("infobox_offers.tsv")
         rows = reports.infobox_offers.get(code, [])
         for r in rows:
             out.append(f"{code}{SEP}English Wikipedia infobox ({label}){SEP}{r.get('role', '')} "
@@ -574,11 +574,11 @@ def picture_lines(code: str, reports: Reports) -> list[str]:
         rows = reports.commons_store.get(code, [])
         for r in rows:
             aside = f"set aside: {r.get('set_aside')}" if r.get("set_aside") else "not set aside"
-            out.append(f"{code}{SEP}Commons store (data/commons_store/index.tsv){SEP}{r.get('role', '')} "
+            out.append(f"{code}{SEP}Commons store{SEP}{r.get('role', '')} "
                        f"{_q(r.get('filename', ''))}, {aside}; licence {_q(r.get('licence', ''))}; stored "
                        f"{r.get('stored', '')}")
         if not rows:
-            out.append(f"{code}{SEP}Commons store (data/commons_store/index.tsv){SEP}no file stored for this code")
+            out.append(f"{code}{SEP}Commons store{SEP}no file stored for this code")
     return out
 
 

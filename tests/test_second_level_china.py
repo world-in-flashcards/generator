@@ -18,9 +18,11 @@ import pytest
 import shapely
 from shapely.geometry import box
 
-from src import boundaries, judgements, secondlevel
+from src import boundaries, datasets, judgements, overture, secondlevel
+from src.config import RunConfig
 
 A, B, C, D = (f"{letter * 8}-0000-4000-8000-{letter * 12}" for letter in "abcd")
+KARAMAY, TACHENG = "6522e812-194a-4235-944d-65db4119c1ad", "11ca264d-cffa-4f4e-9b26-d28f5746d10b"
 HEADER = "country\tcard\tdataset\tlevel\tunit\tlon\tlat\t#why"
 UNITS_HEADER = "code\tcountry\tdataset\tlevel\tunit\tparent\tcategory\tlon\tlat\t#why"
 
@@ -47,7 +49,7 @@ def test_ground_moves_to_the_receiver_and_between_regions_and_the_frame_read_is_
     assert boundaries.move_county_ground(frame, "BEL", lambda clip: None, moves) == (frame, {})
 
 
-def test_a_fragment_the_clip_cuts_off_goes_to_the_receiver_only_where_its_neighbours_are_in_the_receivers_region():
+def test_a_fragment_the_clip_cuts_off_goes_to_the_receiver_or_to_the_neighbour_it_shares_most_edge_with():
     # The clip stops short of C's edge and cuts A's corner, leaving A a sliver (x 7.2-10, y 9.9-10, 0.28) cut off
     # from the rest of it, between the moved ground, B and C.
     def run(region_of_c):
@@ -60,8 +62,9 @@ def test_a_fragment_the_clip_cuts_off_goes_to_the_receiver_only_where_its_neighb
     out, changes = run("QH")                 # the sliver touches B and C, both in QH: it goes to B
     assert out.loc[A].geometry.area == pytest.approx(69.75) and out.loc[B].geometry.area == pytest.approx(130.25)
     assert changes["XZ"][1].area == pytest.approx(30.25)
-    out, _ = run("SC")                       # C is in another region: the sliver stays A's
-    assert out.loc[A].geometry.area == pytest.approx(70.03) and out.loc[B].geometry.area == pytest.approx(129.97)
+    out, _ = run("SC")                       # C is in another region: B, with 2.9 of its edge against C's 2.8, takes it
+    assert out.loc[A].geometry.area == pytest.approx(69.75) and out.loc[B].geometry.area == pytest.approx(130.25)
+    assert out.loc[C].geometry.area == pytest.approx(200)
 
 
 def test_a_county_moved_whole_is_folded_and_one_the_receiver_already_holds_only_leaves_the_frame():
@@ -96,13 +99,65 @@ def test_a_move_the_receiver_already_holds_or_naming_a_lost_county_is_refused():
                                       {A: (("CHN", C, ("gadm", 3, "G"), (8.0, 5.0)),)})
 
 
+def test_a_part_of_its_own_goes_whole_to_the_receiver_or_only_leaves_the_giver_where_the_receiver_holds_it():
+    # A holds an exclave inside B, a dot B's land covers too, and its main part.
+    main, exclave, dot = box(0, 0, 10, 10), box(14, 4, 16, 6), box(18, 8, 18.5, 8.5)
+    round_it = box(10, 0, 20, 10).difference(exclave)
+    frame = _counties((A, "XJ", shapely.union_all([main, exclave, dot])), (B, "XJ", round_it))
+    moves = {A: (("CHN", B, ("part", None, A), (15.0, 5.0)), ("CHN", B, ("part", None, A), (18.2, 8.2)))}
+
+    def no_clip(clip):
+        raise AssertionError("a part of its own needs no other dataset's line")
+
+    out, changes = boundaries.move_county_ground(frame, "CHN", no_clip, moves)
+    assert out.loc[A].geometry.equals(main) and out.loc[B].geometry.equals(box(10, 0, 20, 10))
+    assert changes == {} and shapely.get_num_geometries(frame.loc[A].geometry) == 3
+    # A point in no part of the giver, and a giver of one part, whose whole ground a fold moves, are refused.
+    for giver, point in ((frame.loc[A].geometry, (30.0, 30.0)), (main, (5.0, 5.0))):
+        with pytest.raises(LookupError, match="no part of its own"):
+            boundaries.move_county_ground(_counties((A, "XJ", giver), (B, "XJ", round_it)), "CHN", no_clip,
+                                          {A: (("CHN", B, ("part", None, A), point),)})
+
+
+def test_a_seam_a_move_leaves_is_closed_and_a_hole_that_is_ground_is_kept():
+    seam, pond = box(1, 1, 9, 1 + 1e-9), box(3, 3, 3.0001, 3.0001)
+    region = box(0, 0, 10, 10).difference(shapely.union_all([seam, pond]))
+    assert len(region.interiors) == 2
+    closed = boundaries.close_seams(shapely.union_all([region, box(20, 0, 21, 1)]))
+    main = max(closed.geoms, key=lambda p: p.area)
+    assert len(closed.geoms) == 2 and len(main.interiors) == 1
+    assert shapely.Polygon(main.interiors[0]).equals(pond)
+    sound = box(0, 0, 10, 10).difference(pond)
+    assert boundaries.close_seams(sound) is sound
+
+
+def test_no_province_card_whose_counties_changed_holds_a_seam():
+    """Qinghai held sixteen, along the line of the ground that came with Tanggula: kilometres long, under a millimetre
+    wide."""
+    if not list((datasets.path("overture") / overture.prefix()).glob("type=division_area/*.parquet")):
+        pytest.skip("Overture's mirror is not on this machine")
+    store = boundaries.BoundaryStore.from_config(RunConfig.load(datasets.REPO / "config.toml"))
+    regions = store.admin1_ovt("CHN")
+    for code in store.county_ground_moved("CHN"):
+        holes = [shapely.Polygon(r) for p in shapely.get_parts(regions.loc[code].geometry) for r in p.interiors]
+        assert all(2 * h.area / h.length > 1e-7 for h in holes), code
+    # Tibet's industrial park near Golmud stays a hole in Qinghai, and Tibet's.
+    park = shapely.Point(95.1212, 36.3173)
+    assert regions.loc["CN-XZ"].geometry.covers(park) and not regions.loc["CN-QH"].geometry.covers(park)
+    counties = store.admin2_ovt("CHN")
+    for point in ((85.12898, 46.92341), (85.97663, 46.54481)):       # Hoboksar's, in no part of Karamay
+        assert [c for c in (KARAMAY, TACHENG) if counties.loc[c].geometry.covers(shapely.Point(*point))] == [TACHENG]
+
+
 def test_the_ground_moved_rows_are_judgement_rows(tmp_path):
     for table in judgements.COLUMNS:
         shutil.copy(judgements.NOTES / table, tmp_path / table)
     with (tmp_path / "geometry_repairs.tsv").open("a", encoding="utf-8") as handle:
         handle.write(f"ovt\tground-moved\tXXX\t{A}\t{B}\t-\tgadm 3 XXX.1.2_1\t1.5 2.5\t-\t-\t-\t-\twhy\n"
-                     f"ovt\tground-moved\tXXX\t{C}\t{B}\t-\tovt {C}\t3.5 4.5\t-\t-\t-\t-\twhy\n")
+                     f"ovt\tground-moved\tXXX\t{C}\t{B}\t-\tovt {C}\t3.5 4.5\t-\t-\t-\t-\twhy\n"
+                     f"ovt\tground-moved\tXXX\t{D}\t{B}\tpart\t-\t5.5 6.5\t-\t-\t-\t-\twhy\n")
     loaded = judgements.load(tmp_path)
+    assert loaded["OVERTURE_GROUND_MOVED"][D] == (("XXX", B, ("part", None, D), (5.5, 6.5)),)
     assert loaded["OVERTURE_GROUND_MOVED"][A] == (("XXX", B, ("gadm", 3, "XXX.1.2_1"), (1.5, 2.5)),)
     assert loaded["OVERTURE_GROUND_MOVED"][C] == (("XXX", B, ("ovt", None, C), (3.5, 4.5)),)
     with (tmp_path / "geometry_repairs.tsv").open("a", encoding="utf-8") as handle:
@@ -566,6 +621,8 @@ def test_chinas_province_cards_are_overtures_with_tanggula_moved_back_and_aksai_
     moved = {giver: entries for giver, entries in boundaries.OVERTURE_GROUND_MOVED.items() if entries[0][0] == "CHN"}
     nagqu, haixi = "10d5b265-1bad-4ce8-9a59-9471d3ca299c", "4302aeb3-d5d8-423c-af19-d96910055865"
     assert moved[nagqu] == (("CHN", haixi, ("gadm", 3, "CHN.21.2.2_1"), (92.01667, 33.58333)),)
+    assert moved[KARAMAY] == (("CHN", TACHENG, ("part", None, KARAMAY), (85.12898, 46.92341)),
+                              ("CHN", TACHENG, ("part", None, KARAMAY), (85.97663, 46.54481)))
     folded = sorted(entries[0][1] for giver, entries in moved.items() if entries[0][2] == ("ovt", None, giver))
     assert folded == ["85d3cf17-8c46-4d67-b0dd-c29a064de0c3", "d3f303c8-146c-4828-a4fd-dfa8525241ed"]
 

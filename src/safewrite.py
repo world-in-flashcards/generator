@@ -19,7 +19,8 @@ Nordmark (@nordmarj): "why refers to the content and its justification"): a writ
 the private generator's issues (`#62`, `[i62]`, an issues or pull URL) or a link into the private repository or
 claude.ai raises :class:`ProcessText`, naming the first offending lines, and nothing is written. The patterns
 (`ISSUE_RX`, `PRIVATE_RX`) live here, so this module imports nothing of the project's but `datasets`;
-`tests/test_safewrite.py` holds what they refuse and what they let through.
+`tests/test_safewrite.py` holds what they refuse and what they let through. In the columns of :data:`REASONS`, which
+the website prints, a file path or a word of the work (:data:`WORK_RX`) is refused too.
 
 The bytes written are those ``io.open(path, "w", encoding=..., newline=...)`` would have written:
 the caller keeps its own encoding (``utf-8-sig`` for a BOM) and newline handling.
@@ -66,6 +67,23 @@ SKIP_COLUMNS = frozenset({"guid", "sha", "quad", "text", "names", "score"})
 #: own, where a `#4` is no issue reference; only these columns are this project's words, and those may hold no working
 #: label either.
 MIRRORS = "mirrors"
+#: The columns a reader sees as a card's reasons: these name the source and the rule, never a file of this project or a
+#: step of the work. Other tables still hold such words; a table is added here once it is free of them.
+REASONS = {"regions.tsv": frozenset({"#why"}), "no_image.tsv": frozenset({"reason", "source", "#note"})}
+#: A path or module of the generator, a command or an option, an automated reader, or a stage a picture went through.
+#: An address on the web, `Jean-Claude`, `a coup was staged` and a published table's bare name are none.
+WORK_RX = re.compile(
+    r"file://"
+    r"|(?<![\w/.:=%-])(?:reports|src|assets|data)/\w[\w./-]*"
+    r"|\bsrc\.[a-z]\w*|\bconfig\.toml\b|\bdata bundle\b"
+    r"|\bgeo-deck --[a-z-]+|(?<![\w-])--[a-z]+(?:-[a-z]+)+\b"
+    r"|\bClaude(?:Bot|-(?:User|Web)| agents?)\b"
+    r"|\b(?:the|this) packet\b|\bpacket source|\bcontact sheets?\b|\bapplier\b|\brun-C\b"
+    r"|\b(?:the|its|nothing|not|already|files?|files are) staged\b"
+    r"|\bstaged (?:files?|flags?|pictures?|emblems?|arms|seal)\b")
+#: Every match of WORK_RX holds one of these: looked for first, since the pattern alone takes 40 s over `regions.tsv`.
+WORK_WORDS = ("file://", "reports/", "src/", "src.", "assets/", "data/", "config.toml", "data bundle", "--", "Claude",
+              "packet", "contact sheet", "applier", "run-C", "staged")
 MIRROR_PROSE = frozenset({"why", "detail", "note", "scope", "evidence", "mapped_by", "set_aside", "status"})
 
 
@@ -116,22 +134,33 @@ def mirror_lines(text: str) -> list[tuple[int, str]]:
 
 def published_lines(path, text: str) -> list[tuple[int, str]]:
     """The process text in one published file's ``text``, each kind of file read by its own rule."""
-    return mirror_lines(text) if mirror_index(path) else process_lines(text, tsv=Path(path).suffix == ".tsv")
+    if mirror_index(path):
+        return mirror_lines(text)
+    return process_lines(text, tsv=Path(path).suffix == ".tsv", reasons=REASONS.get(Path(path).name, frozenset()))
 
 
-def process_lines(text: str, tsv: bool = True) -> list[tuple[int, str]]:
+def work_word(cell: str) -> re.Match | None:
+    """The first path or word of :data:`WORK_RX` in one cell."""
+    return WORK_RX.search(cell) if any(word in cell for word in WORK_WORDS) else None
+
+
+def process_lines(text: str, tsv: bool = True, reasons: frozenset[str] = frozenset()) -> list[tuple[int, str]]:
     """``(line number, offending span)`` for each line of ``text`` holding an issue reference or a private
-    pointer, in order. As a TSV (``tsv``), the first line is its header and the :data:`SKIP_COLUMNS` are not read."""
+    pointer, or, in a column of ``reasons``, a path or word of :data:`WORK_RX`, in order. As a TSV (``tsv``), the
+    first line is its header and the :data:`SKIP_COLUMNS` are not read."""
     lines = text.split("\n")
     skip: set[int] = set()
+    read: set[int] = set()
     if tsv and lines:
-        skip = {j for j, name in enumerate(lines[0].lstrip("﻿").rstrip("\r").split("\t"))
-                if name.strip() in SKIP_COLUMNS}
+        names = [name.strip() for name in lines[0].lstrip("﻿").rstrip("\r").split("\t")]
+        skip = {j for j, name in enumerate(names) if name in SKIP_COLUMNS}
+        read = {j for j, name in enumerate(names) if name in reasons}
     out = []
     for number, line in enumerate(lines, start=1):
         cells = line.split("\t") if tsv else [line]
         prose = "\t".join(c for j, c in enumerate(cells) if j not in skip)
-        m = ISSUE_RX.search(prose) or PRIVATE_RX.search(prose)
+        m = (ISSUE_RX.search(prose) or PRIVATE_RX.search(prose)
+             or next(filter(None, (work_word(cells[j]) for j in read if j < len(cells))), None))
         if m:
             out.append((number, m.group(0)))
     return out
@@ -167,13 +196,14 @@ def refuse_process_text(path, text: str, whole: bool = True) -> None:
                 header = fh.readline().rstrip("\r\n")
         except OSError:
             header = ""
-        found = [(n - 1, span) for n, span in process_lines(f"{header}\n{text}") if n > 1]
+        reasons = REASONS.get(Path(path).name, frozenset())
+        found = [(n - 1, span) for n, span in process_lines(f"{header}\n{text}", reasons=reasons) if n > 1]
     else:
         found = published_lines(path, text)
     if found:
         shown = "; ".join(f"line {n}: {span!r}" for n, span in found[:SHOWN])
         more = f" (and {len(found) - SHOWN} more lines)" if len(found) > SHOWN else ""
-        raise ProcessText(f"{path}: a published table may not hold an issue reference or a private pointer "
+        raise ProcessText(f"{path}: a published table may not hold an issue reference, a private pointer or a word of the work "
                           f"(#why states the content, never the development process): {shown}{more}")
 
 

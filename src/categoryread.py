@@ -203,8 +203,8 @@ someone invented, and not a dictionary gloss nobody writes. Where English has bo
 word (oblast, voivodeship, governorate, canton), the borrowed word wins if English sources use it.
 2. A GOVERNING BODY IS NOT A UNIT TYPE. A category answering "what body sits there" (island \
 council, regional council, unitary authority) answers the wrong question. Answer with the kind of \
-PLACE. The exception is where English names the unit by its council - Malta's "local council", \
-Trinidad's "regional corporation" - because the sources use that phrase for the locality itself.
+PLACE. The exception is where English names the unit by its council - Malta's "local council" - because \
+the sources use that phrase for the locality itself.
 3. BEWARE A TERM THAT NAMES A DIFFERENT TIER. Azerbaijan's units were called "municipality" \
 because a source described a separate, LOWER tier of ~1,607 elected bodies; the right answer was \
 a type of city. Check the term against the UNIT COUNT and the sample names.

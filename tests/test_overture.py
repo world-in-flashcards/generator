@@ -233,8 +233,9 @@ def store_for(data_dir, alpha2=None):
 
 
 def test_overture_regions_are_read_by_code_with_their_land_area_only(tmp_path, monkeypatch):
-    # The nation's second-level cards are listed from their own table and are not under test here.
+    # The nation's second-level cards and its other areas are listed from tables of their own and are not under test here.
     monkeypatch.setattr("src.secondlevel.of_country", lambda iso3: [])
+    monkeypatch.setattr("src.boundaries.TIER_UNITS", {})
     data = write_release(tmp_path, [
         ("a", "ES", "ES-CE", "Ceuta", "Ceuta", "community", "Q5823", SQUARE, SEA),
         ("b", "ES", "ES-ML", "Melilla", "Melilla", "community", "Q5831", SQUARE, None),

@@ -521,6 +521,31 @@ def group_of(code: str) -> str:
     return "other-area" if code in TIER_UNITS else ""
 
 
+def set_of(code: str, country: str, stems: dict | None = None) -> tuple:
+    """The cards a card is asked among, on one question map: ``(country, group)`` (`group_of`), and on an other-area
+    card the rest that parts it from others of its tier. **How it is drawn**, where it is several units as one, a union
+    of cards, a division or a claim: each kind's frame holds its own cards alone (`boundaries.TIER_JOINED`,
+    `union_frame`, `division_frame`), so a card of one is no answer on another's map, and a kind with one card in the
+    country asks on none. **And its part's own map** (``stems``: `mapparts.tier_stems`), where it has one."""
+    from .boundaries import TIER_CLAIMS, TIER_DIVISIONS, TIER_JOINED, TIER_UNIONS
+
+    group = group_of(code)
+    if group != "other-area":
+        return country, group
+    kind = next((name for name, held in (("joined", TIER_JOINED), ("union", TIER_UNIONS), ("division", TIER_DIVISIONS),
+                                         ("claim", TIER_CLAIMS)) if code in held), "")
+    stem = (stems or {}).get(code, "")
+    return (country, group, kind, stem) if kind or stem else (country, group)
+
+
+def question_stem(code: str, country: str, stems: dict | None = None) -> str:
+    """The stem of the question map a subdivision card asks on, which its tiles, its state and the lists name: the
+    country's alpha-3 for its first level, ``PSE-a`` for a second tier's (`group_of`), so neither's meets the other's;
+    an other-area card's part may name another (``stems``: `mapparts.tier_stems`, ``ESP-a2``)."""
+    group = group_of(code)
+    return (stems or {}).get(code) or (media.tier_stem(country, group) if group else country)
+
+
 @dataclass(frozen=True)
 class Frame:
     iso3: str
@@ -536,19 +561,20 @@ class Frame:
         return base_name(self.iso3, self.n, self.group)
 
 
-def frames(stats: dict, countries: dict, own_layer: frozenset) -> list:
+def frames(stats: dict, countries: dict, own_layer: frozenset, stems: dict | None = None) -> list:
     """The frames of two or more cards among ``stats`` (code -> a card's stats with `signatures`), ``countries`` code
     -> ISO3; numbered per country in the order of their first codes, an other-area tier's (`group_of`) after its
     first level's, so adding one renumbers no base; a tier whose bases carry its stem (`media.STEM_BASE_TIERS`: a
     second level's, `BEL-l2-b1`) is numbered on its own, so a first-level frame renumbers none of its bases (ruled
-    2026-12-08 by Jens Nordmark (@nordmarj)). A frame whose every member is in ``own_layer`` has no base."""
+    2026-12-08 by Jens Nordmark (@nordmarj)). Only cards asked among each other share one (`set_of`, with ``stems``): a
+    base draws the siblings of its own cards. A frame whose every member is in ``own_layer`` has no base."""
     groups: dict = {}
     for code in sorted(stats):
         sig = (stats[code] or {}).get("frame")
         if sig is not None:
-            groups.setdefault((countries[code], group_of(code), sig), []).append(code)
+            groups.setdefault((countries[code], group_of(code), set_of(code, countries[code], stems), sig), []).append(code)
     split = []
-    for (iso3, group, sig), members in groups.items():
+    for (iso3, group, _, sig), members in groups.items():
         # A card whose locator is centred on the frame leaves it to the base, so it shares a base only with the cards
         # holding that same locator (Russia, 2026-11-11: a base drawn without one took it off 40 cards); a card whose
         # locator is not centred draws it whole in its overlay, where the base's locator would show through its
@@ -613,14 +639,15 @@ def base_key(frame: Frame, base_card_key: str, question: dict | None = None, no_
     return _digest(parts)
 
 
-def question_frames(frames: list) -> dict:
-    """``(ISO3, group) -> Frame``: the base each country's click cards ask on (ruled 2026-11-11 by
+def question_frames(frames: list, stems: dict | None = None) -> dict:
+    """``the cards asked together (`set_of`) -> Frame``: the base each country's click cards ask on (ruled 2026-11-11 by
     Jens Nordmark (@nordmarj): "use the base name"), the frame most of its cards share, ties to the first by number;
-    a second tier (`group_of`) asks on a base of its own tier, never on its first level's. Every base holds every
+    a second tier (`group_of`) asks on a base of its own tier, never on its first level's, and a part of the other-area
+    tier with a map of its own on its own (``stems``: `mapparts.tier_stems`). Every base holds every
     card of its group in the sibling layer, so any would do; one is chosen so only it carries the layer."""
     out: dict = {}
     for f in frames:
-        key = (f.iso3, f.group)
+        key = set_of(f.base_code, f.iso3, stems)
         if key not in out or len(f.members) > len(out[key].members):
             out[key] = f
     return out
@@ -817,9 +844,22 @@ def moved_land(store, codes) -> dict:
     cuts the copy and draws the land, as each card's own map does (`BoundaryStore._world_for`). So for a card
     `level0_sources.toml` moved off a copy Natural Earth folds into another country's row (`FOLDED_LEVEL0`, 2026-11-18:
     Cocos' atoll drawn twice, Australia's copy offset across the card's own), and for a card whose own land that layer
-    paints mostly as another country's row (`UNDER_OTHER_LEVEL0`, 2026-11-19: Vatican City under Italy)."""
+    paints mostly as another country's row (`UNDER_OTHER_LEVEL0`, 2026-11-19: Vatican City under Italy).
+
+    A country `outline_island_countries.tsv` lists (`src/outlineislands.py`) keeps its row and gains beside it the
+    islands of its card that row lacks: nothing is cut, and the land drawn is those islands alone."""
+    import shapely
+
+    from . import outlineislands
+
     out = {}
-    for code in sorted(set(codes) & moved_land_codes()):
+    moved = moved_land_codes()
+    listed = set(getattr(store, "outline_island_countries", None) or {}) - moved
+    for code in sorted(set(codes) & listed):
+        added = outlineislands.islands([store.country_geometry(code)], store.natural_earth_geometry(code))
+        if added:
+            out[code] = (shapely.Polygon(), shapely.union_all(added))
+    for code in sorted(set(codes) & moved):
         rc = RegionCode(value=code, level=Level.COUNTRY, country=code)
         out[code] = (store.natural_earth_geometry(code), store.drawn_geometry(rc, store.record(rc).geometry))
     return out
@@ -1183,7 +1223,7 @@ def tagged_codes(svg_text: str) -> frozenset:
 
 
 _SVG_SIZE = re.compile(r'<svg[^>]*?\swidth="([\d.]+)" height="([\d.]+)"')
-_CLIP_RECT = re.compile(r'<clipPath id="c\d+"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/>')
+_CLIP_RECT = re.compile(r'<clipPath id="(c\d+)"><rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/>')
 
 
 def base_locator(svg_text: str) -> str | None:
@@ -1192,17 +1232,37 @@ def base_locator(svg_text: str) -> str | None:
     the question (ruled 2026-11-21 by Jens Nordmark (@nordmarj): WF-AL's tile showed Futuna and no hint
     of where in the world it lies), read from the base the back already shows, so no map is re-rendered. The panel is
     the clip box right of the main map (the box at the origin; a base that is no question base has no ``data-wifq``);
-    a base draws no detail panel, so it is the only one there."""
+    a base draws no detail panel, so it is the only one there.
+
+    **A locator that marks nothing gets a dot for the whole country**: two more numbers, the dot's centre, which the
+    card's script draws. A base outlines its main map on its locator only from `render.PANEL_FRAME_MIN_PX`; under that
+    a card's own dot says where the region lies, but that dot is in the card's overlay, which a question map does not
+    draw. The dot stands at the panel's centre: a base's locator is centred on its main map (`engine.Card.frame_locator`),
+    and the whole map is under `PANEL_FRAME_MIN_PX` there. It is the same for every question of the country, so it
+    tells the regions apart in none."""
     size = _SVG_SIZE.search(svg_text[:2000])
-    rects = [tuple(map(float, r)) for r in _CLIP_RECT.findall(svg_text[:4000])]
-    main = [r for r in rects if r[0] == 0 and r[1] == 0]
+    rects = [(ident, *map(float, r)) for ident, *r in _CLIP_RECT.findall(svg_text[:4000])]
+    main = [r for r in rects if r[1] == 0 and r[2] == 0]
     if not size or not main:
         return None
-    right = [r for r in rects if r[0] >= main[0][2]]
+    right = [r for r in rects if r[1] >= main[0][3]]
     if not right:
         return None
-    x, y, w, h = max(right, key=lambda r: r[1])
-    return " ".join(f"{v:.4f}".rstrip("0").rstrip(".") for v in (float(size.group(1)), float(size.group(2)), x, y, w, h))
+    ident, x, y, w, h = max(right, key=lambda r: r[2])
+    dot = () if _locator_framed(svg_text, ident) else (x + w / 2, y + h / 2)
+    return " ".join(f"{v:.4f}".rstrip("0").rstrip(".")
+                    for v in (float(size.group(1)), float(size.group(2)), x, y, w, h, *dot))
+
+
+def _locator_framed(svg_text: str, clip_id: str) -> bool:
+    """Whether a base outlines its main map on its locator, the panel clipped by ``clip_id``: a line there in the panel
+    frame's colour (`render._draw_panel_frame`)."""
+    from wif_map import render
+
+    line = f'stroke="{render.DEFAULT_SPEC.highlight_ring_color}"'
+    clip = f'<g clip-path="url(#{clip_id})">'
+    drawn = svg_text.partition('<g class="wifq"')[0]
+    return any(group.startswith(clip) and line in group for group in re.split(r'(?=<g clip-path=)', drawn))
 
 
 def with_question_layer(svg_text: str, fragment: str, width: float, height: float, names: dict | None = None,

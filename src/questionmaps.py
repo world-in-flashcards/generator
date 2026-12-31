@@ -242,6 +242,44 @@ def zoom_out_applies(job) -> bool:
             and job.stem.startswith(f"{media.M49_PREFIX}-"))
 
 
+# The land shown (ruled 2026-12-28 by Jens Nordmark (@nordmarj), by quiz, as recommended, "Show the land"): a card
+# whose land no tile shows clearly as a whole is framed on its largest part, and its tile could leave off land that
+# another tile at the same zoom shows, either drawn by hash among equals (the Northern Marianas) or taken because the
+# land it left off is what makes the card's ring meet a neighbour's (Kili, Kaafu's capital, Hope Town's north-western
+# cays). Such a card whose tile shows under `LAND_SHOWN_SHARE` of the most of its land any tile at that zoom holding
+# its largest part and offering a wrong answer shows takes one that shows that share or more: a tile already chosen
+# first, then the one showing the most, then the one with the most cards of its size in view, then by hash. **Showing
+# the land comes before parting the rings**, for these cards alone: it narrows the ruling of 2026-11-20
+# (`ZOOM_OUT_VERSION`), which still sets the zoom and every other card's tile. Applied last, along the card's own
+# zoom, so no other card's tile moves with it. Measured 2026-12-28 over the 1,664 cards asked on a tile: four move, on
+# the four maps listed; Okinawa's tile shows 60% of its land and no better one offers a wrong answer. Only the maps
+# listed apply the rule and carry `LAND_SHOWN_VERSION` in their key (`job_key`); a map not listed on which it would
+# move a card raises (`plan_question`).
+LAND_SHOWN_SHARE = 0.95
+LAND_SHOWN_VERSION = 1
+# The rows: assets/notes/question_map_lists.tsv, rows `land-shown`, by the question map's stem.
+LAND_SHOWN_MAPS = _judgements.loaded()['questionmaps.LAND_SHOWN_MAPS']
+
+
+class LandShownUnlisted(ValueError):
+    """The land-shown rule would move a card's tile on a question map `LAND_SHOWN_MAPS` does not list, whose key would
+    not move."""
+
+
+# The closer tiles (ruled 2026-12-29 by Jens Nordmark (@nordmarj), by quiz, as recommended, "Closer map for both"): a
+# card the zoom-out rule asks on so shallow a view that its land spans less than two fingertips takes any tap within a
+# fingertip, its neighbour's land included: 63% of Eastern District's for Western District, both on Tutuila. A listed
+# card is asked where the plan without the rule asks it, on the tile that shows its land readably; every other card of
+# the map keeps its view. Only a map asking a listed card carries `CLOSER_TILE_VERSION` in its key (`job_key`).
+CLOSER_TILE_VERSION = 1
+# The rows: assets/notes/question_map_lists.tsv, rows `closer-tile`, by card.
+CLOSER_TILE_CARDS = _judgements.loaded()['questionmaps.CLOSER_TILE_CARDS']
+
+
+class CloserTileIdle(ValueError):
+    """A card `CLOSER_TILE_CARDS` lists that the plan without the zoom-out rule asks no closer: its row does nothing."""
+
+
 class PreviewFrameUnlisted(ValueError):
     """A tile's gutter preview would grow the tile's box to `render.OVERVIEW_FRAME_MIN_PX` on a question map
     `PREVIEW_FRAME_MAPS` does not list."""
@@ -266,10 +304,15 @@ def _visible(geom, s: float) -> bool:
     return geom.area * s * s >= sharedmaps.VISIBLE_AREA_PX and min(x1 - x0, y1 - y0) * s >= sharedmaps.VISIBLE_SIDE_PX
 
 
+# How many parts of a view are told near its readable land one by one, before that land is widened whole.
+NEAR_ALONE = 6
+
+
 def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, whole_width: float,
                zoomed_out: set | None = None, context: list | None = None, lonely: set | None = None,
                odd_rule: bool = False, classes: dict | None = None, whole_codes=(), answered_only: bool = False,
-               zoom_out: bool = False, _floored: bool = True) -> dict:
+               zoom_out: bool = False, _floored: bool = True, land_rule: bool = False,
+               short: set | None = None) -> dict:
     """``code -> (zoom, col, row)`` for each of ``codes`` some tile shows clearly. ``regions``: code -> its region in
     the main map's canvas pixels (y down), ``width`` x ``height``; a tile is drawn at the same size with its gutter,
     ``whole_width`` wide in all. A region no tile holds whole is framed on its largest part (2026-11-12: Puducherry's
@@ -305,10 +348,15 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
     the result); else on the shallowest tile whose ring for it is parted from every ring there, the card ringed there
     (``zoomed_out``); else as before. **Never deeper than without the rule**: a card the plan without it asks on a
     shallower view (a speck on the whole map, or a tile of less zoom: Timor-Leste's cluster tile, kept 2026-11-19) keeps
-    that view (``classes``' ``"rule": "as-before"``), so the rule only ever zooms out."""
+    that view (``classes``' ``"rule": "as-before"``), so the rule only ever zooms out.
+
+    **The land shown** (``land_rule``, `LAND_SHOWN_SHARE`): a card framed on its largest part whose tile shows clearly
+    less of its land than another tile at the same zoom that offers a wrong answer moves to that one, whether or not its
+    ring there is parted from every other. ``short`` receives every card the rule moves, or would move where it is not
+    applied."""
     if zoom_out and _floored:
         return _zoom_out_floored(stem, regions, codes, width, height, whole_width, zoomed_out, context, lonely,
-                                 odd_rule, classes, whole_codes, answered_only)
+                                 odd_rule, classes, whole_codes, answered_only, land_rule, short)
     import shapely
     from shapely.geometry import box
 
@@ -318,6 +366,7 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
     s = phone_scale(whole_width, height)               # what a learner reads: the tile with its gutter
     s_layer = phone_scale(width, height)               # what `question_layer` measures on the tile it draws
     zoom_of, cells_of = {}, {}
+    framed: dict = {}                                  # card -> its largest part, where it is framed on that alone
 
     def held_cells(g, k: int) -> list:
         x0, y0, x1, y1 = g.bounds
@@ -387,8 +436,8 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
         if key not in views:
             if len(views) >= VIEW_CACHE:
                 views.clear()
-            views[key] = (view_of(k, i, j, read_scale), {}, {})
-        (cell, reach, cut, ctx, near, sq, sl), rings, _stats = views[key]
+            views[key] = (view_of(k, i, j, read_scale), {}, {}, {})
+        (cell, reach, cut, ctx, near, sq, sl), rings, _stats, _shown = views[key]
 
         def ring(c, own=None):
             own = (ring_self and c == code) if own is None else own
@@ -402,7 +451,7 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
         discs = []
         for p in cut.get(c, ()):
             if p.area * sq * sq >= sharedmaps.VISIBLE_AREA_PX or (
-                    near is not None and p.intersects(near) and not own):
+                    not own and near(p)):
                 continue
             x0, y0, x1, y1 = p.bounds
             r = max(math.hypot(x1 - x0, y1 - y0) / 2 + sharedmaps.RING_GAP_PX / sq, sharedmaps.RING_MIN_PX / sq)
@@ -431,8 +480,34 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
                 ctx += [p for p in shapely.get_parts(g) if not p.is_empty and p.area > 0]
         readable = [p for ps in cut.values() for p in ps if p.area * sq * sq >= sharedmaps.VISIBLE_AREA_PX]
         readable += [p for p in ctx if p.area * sq * sq >= sharedmaps.VISIBLE_AREA_PX]
-        near = (shapely.union_all(readable).buffer((sharedmaps.RING_GAP_PX + sharedmaps.RING_MIN_PX) / sq)
-                if readable else None)
+        land: list = []
+        widened: list = []
+
+        reach_px = (sharedmaps.RING_GAP_PX + sharedmaps.RING_MIN_PX) / sq
+
+        def near(p) -> bool:
+            """Whether ``p`` meets the readable land widened by a ring. By distance; the widened land itself, whose
+            arcs are drawn in straight steps, is made only for a part at about that distance: round it alone for a view's
+            first `NEAR_ALONE`, then once for them all, since a coast of small islands asks thousands of times."""
+            if not readable:
+                return False
+            if not land:
+                land.append(shapely.STRtree(readable))
+                shapely.prepare(readable)
+            close = [readable[int(n)] for n in land[0].query(box(*p.bounds).buffer(1.03 * reach_px, join_style="mitre"))]
+            if not shapely.dwithin(close, p, 1.03 * reach_px).any():
+                return False
+            if shapely.dwithin(close, p, 0.97 * reach_px).any():
+                return True
+            if len(widened) < NEAR_ALONE:
+                around = box(*p.bounds).buffer(3 * reach_px, join_style="mitre").bounds      # no land farther off has a say
+                widened.append(None)
+                return p.intersects(shapely.union_all([clip(g, around) for g in close]).buffer(reach_px))
+            if widened[-1] is None:
+                widened.append(shapely.union_all(readable).buffer(reach_px))
+                shapely.prepare(widened[-1])
+            return p.intersects(widened[-1])
+
         return cell, reach, cut, ctx, near, sq, sl
 
     def view_ok(code: str, k: int, i: int, j: int, ring_self: bool, read_scale: float | None = None,
@@ -448,6 +523,7 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
             shown = g.intersection(cell)
             return not shown.is_empty and _visible(shown, sl)
 
+        shown_of = views[(k, i, j, read_scale)][3]      # per view, whichever card asks: card -> readable on the tile
         own = ring(code)
         offers, clear = False, True
         for c in cut:
@@ -460,7 +536,11 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
                     else theirs.intersection(own).area > sharedmaps.RING_OVERLAP_PX2 / (k * k)):
                 clear = False
                 continue
-            if readable_on(shapely.union_all(cut[c])):
+            if offers:
+                continue                # only a ring overlapping the card's can still change the answer
+            if c not in shown_of:
+                shown_of[c] = readable_on(shapely.union_all(cut[c]))
+            if shown_of[c]:
                 offers = True
             elif theirs is not None and theirs.intersection(cell).area >= 0.5 * theirs.area:
                 offers = True
@@ -512,6 +592,7 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
         if found is None and len(parts) > 1:
             target = max(parts, key=lambda p: (p.area, p.bounds))
             found = cells(target)
+            framed[code] = target
         if zoom_out:
             # The shallowest tile on which its ring is parted from every ring there, up to the least zoom showing it
             # (or to `MAX_ZOOM` where none does), the card ringed there.
@@ -555,8 +636,6 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
             for c in [c for c, cells_ in todo.items() if pick in cells_]:
                 out[c] = (k, pick[0], pick[1])
                 del todo[c]
-    if not odd_rule and classes is None:
-        return out
 
     def comparables(code: str, k: int, i: int, j: int, ring_self: bool, read_scale: float | None = None,
                     cut_too: bool = False) -> set:
@@ -586,6 +665,44 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
                 if theirs is not None and cell.contains(theirs.centroid):
                     found.add(c)
         return found
+
+    def show_land(tiles: dict) -> dict:
+        """``tiles`` under the land-shown rule (`LAND_SHOWN_SHARE`), the last word on a tile, so it moves a card along
+        its own zoom only and no other card with it. A card the odd-one-out rule placed elsewhere stays there, and none
+        moves to a tile on which that rule finds it odd."""
+        moves = {}
+        for code in sorted(framed):
+            if code not in tiles or tiles[code] != out.get(code):
+                continue
+            k, *ij = tiles[code]
+            g = regions[code]
+            # Every tile holding the part that offers a wrong answer, its rings parted or not: a tile parts them too by
+            # leaving off the land whose ring meets another card's (ruled 2026-12-28, "Show the land").
+            ring_self = code in (zoomed_out or ())
+            held = [c for c in held_cells(framed[code], k) if view_ok(code, k, *c, ring_self, parted=zoom_out)[0]]
+            shown = {c: g.intersection(box(*tile_box(width, height, k, *c))).area / g.area
+                     for c in {*cells_of[code], *held}}
+            enough = LAND_SHOWN_SHARE * max(shown.values())
+            if shown[tuple(ij)] < enough:
+                better = {c: share for c, share in shown.items() if share >= enough and (
+                    not odd_rule or comparables(code, k, *c, code in (zoomed_out or ())))}
+                if better:
+                    moves[code] = (k, better)
+        if short is not None:
+            short.update(moves)
+        if not land_rule:
+            return tiles
+        taken = {t for c, t in tiles.items() if c not in moves}
+        for code, (k, shown) in moves.items():
+            ring_self = code in (zoomed_out or ())
+            ij = max(shown, key=lambda ij: ((k, *ij) in taken, round(shown[ij], 6),
+                                            len(comparables(code, k, *ij, ring_self)),
+                                            hashlib.sha1(f"{stem}:{k}:{ij}".encode()).hexdigest()))
+            tiles[code] = (k, *ij)
+        return tiles
+
+    if not odd_rule and classes is None:
+        return show_land(dict(out))
 
     canvas_of: dict = {}
 
@@ -665,6 +782,7 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
                     classes[code] = {"cls": "speck", "zoom": 1}
             if zoomed_out is not None:
                 zoomed_out.discard(code)
+    final = show_land(final)
     if classes is not None:
         for code, (k, i, j) in sorted(final.items()):
             n = len(comparables(code, k, i, j, code in (zoomed_out or ())))
@@ -683,20 +801,21 @@ def plan_tiles(stem: str, regions: dict, codes, width: float, height: float, who
 
 
 def _zoom_out_floored(stem, regions, codes, width, height, whole_width, zoomed_out, context, lonely, odd_rule,
-                      classes, whole_codes, answered_only) -> dict:
+                      classes, whole_codes, answered_only, land_rule: bool = False, short: set | None = None) -> dict:
     """`plan_tiles` with the zoom-out rule, no card deeper than the plan without it: each card takes the plan in which
     its view is shallower (the whole map is zoom 1; a card neither plan places keeps the rule's), its tile, class,
-    ``zoomed_out`` and ``lonely`` membership with it."""
+    ``zoomed_out`` and ``lonely`` membership with it. **A card `CLOSER_TILE_CARDS` lists takes the plan without the
+    rule**; `CloserTileIdle` where that asks it no closer."""
     plans = {}
     for rule in (False, True):
-        zo, lo, cl = set(), set(), {}
+        zo, lo, cl, sh = set(), set(), {}, set()
         tiles = plan_tiles(stem, regions, codes, width, height, whole_width, zo, context, lo, odd_rule=odd_rule,
                            classes=cl, whole_codes=whole_codes, answered_only=answered_only, zoom_out=rule,
-                           _floored=False)
-        plans[rule] = (tiles, zo, lo, cl)
+                           _floored=False, land_rule=land_rule, short=sh)
+        plans[rule] = (tiles, zo, lo, cl, sh)
 
     def depth(plan, code):
-        tiles, _zo, _lo, cl = plan
+        tiles, _zo, _lo, cl, _sh = plan
         if code in tiles:
             return tiles[code][0]
         return 1 if (cl.get(code) or {}).get("cls") == "speck" else None
@@ -704,20 +823,34 @@ def _zoom_out_floored(stem, regions, codes, width, height, whole_width, zoomed_o
     out = {}
     for code in sorted(codes):
         before, after = depth(plans[False], code), depth(plans[True], code)
-        keep = before is not None and (after is None or before < after)
-        tiles, zo, lo, cl = plans[not keep]
+        closer = code in CLOSER_TILE_CARDS
+        if closer and (code not in plans[False][0] or after is None or before <= after):
+            raise CloserTileIdle(f"questionmaps: {stem}: {code} is asked no closer without the zoom-out rule ({before} "
+                                 f"against {after}); question_map_lists.tsv lists it (closer-tile)")
+        keep = closer or before is not None and (after is None or before < after)
+        tiles, zo, lo, cl, sh = plans[not keep]
         if code in tiles:
             out[code] = tiles[code]
         if zoomed_out is not None and code in zo:
             zoomed_out.add(code)
         if lonely is not None and code in lo:
             lonely.add(code)
+        if short is not None and code in sh:
+            short.add(code)
         if classes is not None and code in cl:
-            classes[code] = dict(cl[code], rule="as-before") if keep and before != after else dict(cl[code])
+            classes[code] = (dict(cl[code], rule="closer" if closer else "as-before") if keep and before != after
+                             else dict(cl[code]))
     if classes is not None:
         for code, entry in plans[True][3].items():
             classes.setdefault(code, dict(entry))
     return out
+
+
+def tile_box(width: float, height: float, k: int, i: int, j: int) -> tuple:
+    """The tile's box in the canvas px of a ``width`` x ``height`` map (y down): ``(x0, y0, x1, y1)``."""
+    tw, th = width / k, height / k
+    cx, cy = tw / 2 + (i - EDGE_STEPS) * tw / GRID_STEPS, th / 2 + (j - EDGE_STEPS) * th / GRID_STEPS
+    return cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2
 
 
 def tile_view(main, width: int, height: int, k: int, i: int, j: int) -> tuple:
@@ -804,13 +937,17 @@ def _engine_card(job: QuestionJob):
     eng = engine.engine_for(job.config)
     card = engine.Card(eng, RegionCode(value=job.host, level=Level(job.host_level), country=job.host_country))
     card.tag_regions = True
-    from . import zoneborders
+    from . import zoneborders, zonecoast
 
     # The borders of the zones no card holds (ruled 2026-12-27; `src/zoneborders.py`): on a listed question map, and on
     # the tiles of a country's base whose own card is listed; a map of its own frame never takes its host's row.
     listed = job.stem in zoneborders.questions(job.config)
     if job.members is not None or listed:
         card.card = {**card.card, "unheld_borders": listed}
+    # The sea borders less the zones' copy of the coast, by the same rule (`src/zonecoast.py`).
+    off_coast = job.stem in zonecoast.questions(job.config)
+    if job.members is not None or off_coast:
+        card.card = {**card.card, "zone_coast": off_coast}
     if job.members is not None:
         card.region_question = Level(job.level) == Level.COUNTRY
         card.overlays = card.border_lines = None
@@ -925,7 +1062,7 @@ def load_odd_table(path: Path) -> dict[str, dict[str, str]]:
         for row in reader:
             stem = (row["stem"] or "").strip()
             # A country's map, its other areas' (`PSE-a`), its second level's (`BEL-l2`), or an M49 region's.
-            if not re.fullmatch(r"[A-Z]{3}(-a|-l2)?|M49-\d{3}", stem):
+            if not re.fullmatch(r"[A-Z]{3}|M49-\d{3}", stem) and not media.TIER_STEM_RE.fullmatch(stem):
                 raise ValueError(f"{path}: {stem!r} is not a question map's stem")
             if stem in rows:
                 raise ValueError(f"{path}: {stem} listed twice")
@@ -951,13 +1088,15 @@ def _plan_code_digest() -> str:
 
 
 def plan_cache_key(stem: str, regions: dict, codes, width: float, height: float, whole_width: float, context: list,
-                   odd_rule: bool, whole_codes, answered_only: bool, zoom_out: bool) -> str:
+                   odd_rule: bool, whole_codes, answered_only: bool, zoom_out: bool, land_rule: bool = False) -> str:
     """The key of one `plan_tiles` call: its every input, each geometry by its WKB, and the code that plans."""
     import shapely
 
     h = hashlib.sha256(_plan_code_digest().encode("utf-8"))
     h.update(json.dumps([stem, list(codes), repr(float(width)), repr(float(height)), repr(float(whole_width)),
-                         bool(odd_rule), list(whole_codes), bool(answered_only), bool(zoom_out)]).encode("utf-8"))
+                         bool(odd_rule), list(whole_codes), bool(answered_only), bool(zoom_out),
+                         bool(land_rule)]).encode("utf-8"))
+    h.update(json.dumps(sorted(set(codes) & CLOSER_TILE_CARDS)).encode("utf-8"))
 
     def wkb(g) -> bytes:
         return b"-" if g is None else shapely.to_wkb(g, byte_order=1, output_dimension=2, include_srid=False)
@@ -970,14 +1109,14 @@ def plan_cache_key(stem: str, regions: dict, codes, width: float, height: float,
 
 
 def planned_tiles(job: QuestionJob, regions: dict, small: list, width: float, height: float, whole_width: float,
-                  context: list, on_whole: list) -> tuple[dict, set, set, dict]:
-    """`plan_tiles` for ``job``: ``(tiles, zoomed_out, lonely, classes)``, read from the build's plan cache
+                  context: list, on_whole: list) -> tuple[dict, set, set, dict, set]:
+    """`plan_tiles` for ``job``: ``(tiles, zoomed_out, lonely, classes, short)``, read from the build's plan cache
     (`PLAN_CACHE_DIR`) where this very plan was made before, else planned and kept there."""
     import os
     import pickle
 
     args = dict(odd_rule=job.odd_rule, whole_codes=on_whole, answered_only=job.answered_rings,
-                zoom_out=zoom_out_applies(job))
+                zoom_out=zoom_out_applies(job), land_rule=job.stem in LAND_SHOWN_MAPS)
     build_dir = getattr(job.config, "build_dir", None)
     path = None
     if build_dir is not None:
@@ -991,14 +1130,15 @@ def planned_tiles(job: QuestionJob, regions: dict, small: list, width: float, he
     zoomed_out: set = set()
     lonely: set = set()
     classes: dict = {}
+    short: set = set()
     tiles = plan_tiles(job.stem, regions, small, width, height, whole_width, zoomed_out, context, lonely,
-                       classes=classes, **args)
+                       classes=classes, short=short, **args)
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_bytes(pickle.dumps((tiles, zoomed_out, lonely, classes), protocol=4))
+        tmp.write_bytes(pickle.dumps((tiles, zoomed_out, lonely, classes, short), protocol=4))
         os.replace(tmp, path)
-    return tiles, zoomed_out, lonely, classes
+    return tiles, zoomed_out, lonely, classes, short
 
 
 def plan_question(job: QuestionJob, eng=None, card=None, measure: dict | None = None) -> dict:
@@ -1093,7 +1233,12 @@ def plan_question(job: QuestionJob, eng=None, card=None, measure: dict | None = 
         if measure is not None and not measure.get("plan"):
             # The rule leaves the tiles' plan as it is: what it changes is the whole map's rings alone.
             return {"plan": plan, "regions": regions, "how": how, "files": files}
-        tiles, zoomed_out, lonely, classes = planned_tiles(job, regions, small, w, h, whole_width, context, on_whole)
+        tiles, zoomed_out, lonely, classes, short = planned_tiles(job, regions, small, w, h, whole_width, context,
+                                                                  on_whole)
+        if short and job.stem not in LAND_SHOWN_MAPS:
+            raise LandShownUnlisted(
+                f"questionmaps: {job.stem} asks {' '.join(sorted(short))} on a tile that leaves off land another tile "
+                "at its zoom shows; add a row to question_map_lists.tsv (land-shown)")
         on_whole_too = sorted(c for c in small if c not in tiles and classes.get(c, {}).get("cls") != "speck")
         if measure is not None:
             measure["whole_too"] = on_whole_too
@@ -1555,10 +1700,14 @@ def job_key(job: QuestionJob, keys: dict) -> str:
     if job.insets or (job.whole_name and Level(job.level) != Level.COUNTRY):
         # Only a country's own question map carries these, so no other map's key moves.
         parts += [INSET_VERSION, job.whole_name, list(job.insets)]
+    from . import outlineislands
     from .boundaries import ANTARCTIC_SECTORS, NE_BREAKAWAY_UNITS, OVERTURE_LAND_UNITS
 
-    moved = (sorted(set(job.members or ()) & sharedmaps.moved_land_codes())
-             if Level(job.level) == Level.COUNTRY else [])
+    moved = []
+    if Level(job.level) == Level.COUNTRY:
+        # The moved cards, and the countries whose card draws islands its Natural Earth row lacks.
+        drawn_beside = sharedmaps.moved_land_codes() | set(outlineislands.load(outlineislands.table_path(job.config)))
+        moved = sorted(set(job.members or ()) & drawn_beside)
     if moved:
         # Only the region map a moved card belongs to (`sharedmaps.moved_land`): Antarctica's, the Caribbean's,
         # Australia and New Zealand's, Polynesia's, Eastern Africa's. A neighbouring region's map showing the card a
@@ -1621,8 +1770,11 @@ def job_key(job: QuestionJob, keys: dict) -> str:
         # Only the maps that carry a host's ground under a moved card (ruled 2026-11-20).
         parts += [sharedmaps.HOST_UNDER_VERSION, sorted(sharedmaps.HOST_GROUND_UNDER.items()),
                   sharedmaps.HOST_UNDER_STYLE]
-    from . import zoneborders
+    from . import zoneborders, zonecoast
 
+    if job.stem in zonecoast.questions(job.config):
+        # Only the maps the zones' copy of the coast is left out of (`src/zonecoast.py`).
+        parts += [zonecoast.LIST_FILE, zonecoast.component(job.config)]
     if job.stem in zoneborders.questions(job.config):
         # Only the maps the borders of the zones no card holds add a line to (ruled 2026-12-27).
         parts += [zoneborders.LIST_FILE, zoneborders.ALGORITHM_VERSION]
@@ -1630,6 +1782,13 @@ def job_key(job: QuestionJob, keys: dict) -> str:
         # Only the M49 region maps, whose country cards zoom out (ruled 2026-11-20), and the island countries' maps
         # listed to (`ISLAND_ZOOM_OUT_MAPS`, 2026-11-28): no other subdivision map's key moves.
         parts += [ZOOM_OUT_VERSION]
+        closer = sorted(set(job.cards) & CLOSER_TILE_CARDS)
+        if closer:
+            # Only a map asking a card listed for a closer tile (ruled 2026-12-29).
+            parts += [CLOSER_TILE_VERSION, closer]
+    if job.stem in LAND_SHOWN_MAPS:
+        # Only the maps on which a card's tile left off land another tile at its zoom shows.
+        parts += [LAND_SHOWN_VERSION, LAND_SHOWN_SHARE]
     return _digest(parts)
 
 

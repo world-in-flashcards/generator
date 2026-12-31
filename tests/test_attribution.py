@@ -79,6 +79,11 @@ def test_a_url_is_read_whole_through_its_commas_semicolons_and_brackets():
         "https://www.logainm.ie/en/1165378/"]
 
 
+def test_a_url_ends_at_the_bar_of_a_quoted_template():
+    quoted = 'the article writes "{{cite web|url=https://dcvb.iec.cat/results.asp?word=Lleida|title=Lleida}}"'
+    assert attribution.sources(quoted) == ["https://dcvb.iec.cat/results.asp?word=Lleida"]
+
+
 def test_a_url_ends_at_the_entry_separator():
     assert attribution.sources("https://example.org/a;;b") == ["https://example.org/a"]
     assert attribution.sources("https://example.org/a.;;b") == ["https://example.org/a"]

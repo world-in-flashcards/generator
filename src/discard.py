@@ -157,7 +157,9 @@ from . import datasets
 # report - `--questions` does not gather it, so no report owns or marks these rows.
 SOURCE = "images"
 CARRIED = "carried out"          # the word a stamp starts with, so a reader can find them
-NO_IMAGE_MARKER = "written by `geo-deck --reject`"
+NO_IMAGE_MARKER = "the `reject` ruling carried out on"
+# The same words as rows written before 2026-12-28 have them: still a ruling this module wrote.
+NO_IMAGE_MARKERS = (NO_IMAGE_MARKER, "written by `geo-deck --reject`")
 UNREJECTED = "unrejected"
 
 # The phrase a `questions.tsv` note must carry before `--checked` may remove a checked file: the
@@ -931,11 +933,11 @@ def no_image_rows(decisions, today: str) -> list[dict]:
     """
     return [{"code": d.code, "role": d.image_role, "reason": d.ruling.reason,
              "source": d.ruling.source,
-             "#note": f"{NO_IMAGE_MARKER} on {today}, carrying out the `reject` ruling on "
+             "#note": f"{NO_IMAGE_MARKER} {today}, on "
                       f"{d.field}: {d.filename or ', '.join(c.filename for c in d.checked)} "
                       + ("was removed and recorded in" if d.state == STATE_REMOVE else
                          "had already been removed and is recorded in")
-                      + f" {infobox.REJECTED_FILE}, and no layer has a {d.image_role} "
+                      + f" {infobox.REJECTED_FILE}, and no {d.image_role} picture is left "
                         "for this region"}
             for d in decisions if d.rule_no_image]
 
@@ -1068,7 +1070,7 @@ def unreject(ruling: Ruling, *, table: Path, notes_file: Path, today: str, apply
     no_image_path = noimage.table_path(notes_file)
     ours = [r for r in _no_image_rows(no_image_path)
             if (r.get("code"), r.get("role")) == (ruling.code, image_role)
-            and NO_IMAGE_MARKER in (r.get("#note") or "")]
+            and any(m in (r.get("#note") or "") for m in NO_IMAGE_MARKERS)]
     path = Path(notes_file).with_name(questions_mod.FILE)
     before = questions_mod.load(path)
     after = reopened(before, ruling, today)
@@ -1079,7 +1081,8 @@ def unreject(ruling: Ruling, *, table: Path, notes_file: Path, today: str, apply
                                         delimiter="\t", lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(kept)
-        noimage.drop(no_image_path, [(ruling.code, image_role)], NO_IMAGE_MARKER)
+        for marker in NO_IMAGE_MARKERS:
+            noimage.drop(no_image_path, [(ruling.code, image_role)], marker)
         if after != before:
             questions_mod.write(path, after)
     return {"rejected": dropped, "no_image": ours, "restored": restored,

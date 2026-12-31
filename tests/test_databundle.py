@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from src import databundle
+from src import databundle, safewrite
 
 
 @pytest.fixture
@@ -63,6 +63,13 @@ def test_the_evidence_carries_source_values_never_what_the_notes_said(reports):
     text = "\n".join(databundle.lines_for("FIN.1_1", reports))
     assert "SECRET" not in text
     assert "Wikidata P36 capital" in text and "`Helsinki`" in text
+
+
+def test_a_line_of_evidence_names_no_file_of_ours(reports):
+    """A reading quotes these lines into a published reason, which `safewrite` would refuse with a path in it."""
+    found = [l for l in databundle.lines_for("FIN.1_1", reports) if not l.endswith("is not on disk")]
+    assert any(" (read 20" in l for l in found)
+    assert [l for l in found if safewrite.WORK_RX.search(l)] == []
 
 
 def test_a_country_card_is_told_the_geometry_comparison_does_not_apply(reports):

@@ -182,6 +182,9 @@ def _union(geometries):
     parts = [p for p in parts if p is not None and not p.is_empty]
     if not parts:
         return None
+    if len(parts) == 1:
+        # The same rings as the union of one geometry, which on Spain's 660,000 vertices takes nine seconds.
+        return parts[0] if len(shapely.get_parts(parts[0])) > 1 else shapely.get_parts(parts[0])[0]
     return _polygonal(shapely.union_all(parts))
 
 

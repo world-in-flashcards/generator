@@ -37,7 +37,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import judgements as _judgements
 from .text import fold_tight
+
+# Cards whose status is not "<category> of <country>", so it is typed and both fills leave it: a territory two
+# countries claim, whose status names both, and England's ceremonial counties, whose status names England.
+# The rows: assets/notes/card_rulings.tsv, rows `status-kept`.
+KEPT = _judgements.loaded()['status.KEPT']
 
 # A phrase naming both the type and the parent. The junk values are bare nouns.
 COMPOUND = re.compile(r"\b(of|within|in)\b", re.I)

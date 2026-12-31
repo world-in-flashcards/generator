@@ -26,6 +26,7 @@ ROWS = {"AA-N": ("AAA", "north", "main"), "AA-CAP": ("AAA", "north", "main"), "A
 def listed(monkeypatch):
     monkeypatch.setattr(secondlevel, "units", lambda: UNITS)
     monkeypatch.setattr(mapparts, "rows", lambda: ROWS)
+    monkeypatch.setattr(mapparts, "tier_rows", dict)
 
 
 class Store:
@@ -129,9 +130,24 @@ def test_no_country_in_parts_changes_nothing(monkeypatch):
     assert mapparts.with_country_bases(frames, frozenset(), None) == (frames, {})
 
 
+def test_an_other_area_card_asks_on_its_part(monkeypatch, listed):
+    """A card no second-level unit names keeps its part's frame, lakes and lines on its tap map."""
+    from src import engine
+
+    seen = []
+    monkeypatch.setattr(engine._engine.Card, "decide", lambda self, *a, **k: seen.append(self.card["frame"]) or {})
+    card = object.__new__(engine.Card)
+    card.card = {"frame": "country", "part_frame": "part", "added_lakes": ["the part's"], "disputed": False}
+    card.tag_regions, card.on_country, card.iso3 = True, False, "AAA"
+    card.rc = RegionCode(value="AA-JOINED", level=Level.ADM1, country="AAA")
+    card.overlays = card.border_lines = None
+    card.decide()
+    assert seen == ["part"] and card.card["added_lakes"] == ["the part's"] and card.card["disputed"] is False
+
+
 @pytest.mark.parametrize("tagged, on_country, framed", [(False, False, "part"), (True, False, "country"),
                                                         (False, True, "country")])
-def test_a_card_map_takes_the_part_and_a_question_map_the_country(monkeypatch, tagged, on_country, framed):
+def test_a_card_map_takes_the_part_and_a_question_map_the_country(monkeypatch, listed, tagged, on_country, framed):
     from src import engine
 
     seen = []
@@ -139,6 +155,7 @@ def test_a_card_map_takes_the_part_and_a_question_map_the_country(monkeypatch, t
     card = object.__new__(engine.Card)
     card.card = {"frame": "country", "part_frame": "part"}
     card.tag_regions, card.on_country, card.iso3 = tagged, on_country, "AAA"
+    card.rc = RegionCode(value="AA-01", level=Level.ADM1, country="AAA")
     card.card["added_lakes"] = ["the part's"]
     lists = object.__new__(engine.Lists)  # the engine's own list object, so a wrong name for it fails here
     lists.added_lakes = {"the country's": {"_cards": {"AAA-l2"}}, "the part's": {"_cards": {"AAA-01"}}}
@@ -189,7 +206,9 @@ def test_the_listed_countries():
     assert {c: sorted(p) for c, p in parts.items()} == {
         "CHN": ["central", "east", "north", "northeast", "south", "southwest", "west"],
         "ITA": ["centre", "islands", "northeast", "northwest", "south"],
+        "GBR": ["northern ireland", "scotland", "wales"],       # 2026-12-29; England has no second-level unit
         "MAR": ["centre", "far south", "north", "south"],
+        "PER": ["centre", "east", "north", "south"],
         "PHL": ["mindanao", "northern luzon", "southern luzon", "visayas"]}
     assert [(c, p) for c, ps in sorted(parts.items()) for p, frame in sorted(ps.items()) if frame == "whole"] == [
         ("ITA", "islands"), ("PHL", "mindanao")]
@@ -201,10 +220,31 @@ def test_the_tap_map_has_a_lake_listing_of_its_own(monkeypatch, tmp_path):
     from src import boundaries
 
     assert mapparts.country_stem("CHN") == "CHN-l2"
-    assert mapparts.country_stems() == {"CHN-l2": "CHN", "ITA-l2": "ITA", "MAR-l2": "MAR", "PHL-l2": "PHL"}
+    assert mapparts.country_stems() == {"CHN-l2": "CHN", "GBR-l2": "GBR", "ITA-l2": "ITA", "MAR-l2": "MAR",
+                                        "PER-l2": "PER", "PHL-l2": "PHL"}
     (tmp_path / boundaries.ADDED_LAKES_FILE).write_text(
         "lake\tpoints\tcards\treason\tevidence\n" "Big\t1 2\tCHN-l2 CN-1301\tr\te\n" "Small\t3 4\tCN-1301\tr\te\n",
         encoding="utf-8")
     cfg = SimpleNamespace(notes_file=str(tmp_path / "regions.tsv"))
     assert mapparts.country_lakes(cfg, "CHN") == {"Big": "1 2"}
     assert mapparts.country_lakes(cfg, "ITA") == {}
+
+
+def test_the_lakes_only_the_tap_map_draws_are_in_the_supply_key(listed, monkeypatch):
+    """The supply entry stores the lakes listed for the whole country's tap map beside its cards' own, so its key holds
+    their polygons: a lake listed for the tap map alone would else stay as it was when the dataset moves it."""
+    from src import datastamp
+
+    drawn = {"AAA-l2": "one"}
+    monkeypatch.setattr(datastamp, "added_lakes_component", lambda store, stem: drawn[stem])
+
+    def key(stems):
+        store = SimpleNamespace(added_lakes_for=lambda stem: tuple(s for s in stems if s == stem))
+        part = prepared._tap_lakes_component(store, mapparts.country_stem("AAA"))
+        parts = {"AA-01": [("base", "b"), *([("tap_lakes", part)] if part else [])]}
+        return part, prepared.supply_key(SimpleNamespace(fingerprint=lambda: "f"), "c", "w", parts)["digest"]
+
+    assert key([])[0] is None
+    was = key(["AAA-l2"])
+    drawn["AAA-l2"] = "two"
+    assert "one" == was[0] and key(["AAA-l2"])[1] != was[1]

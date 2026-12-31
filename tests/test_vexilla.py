@@ -233,6 +233,16 @@ def test_the_plan_names_what_the_stored_pages_link_and_the_store_lacks(tmp_path)
     assert "0 planned pages wait; 2 more that the stored list pages link" in vexilla.waiting_line(store)
 
 
+def test_a_wildcard_rule_bars_a_page_and_an_unread_robots_txt_every_page():
+    net = _net(_Site(robots=b"User-agent: *\nDisallow: /*_history\n"))
+    net.check_robots()
+    assert net.allowed(vexilla.page_url("belgium_flag")) and not net.allowed(vexilla.page_url("belgium_history"))
+    for status in (400, 500):
+        net = _net(_Site(answers={vexilla.ROBOTS: _Answer(b"", status)}))
+        with pytest.raises(PermissionError, match="not read"):
+            net.check_robots()
+
+
 def test_a_page_the_site_answered_404_for_is_answered_not_waiting(tmp_path):
     store = _stored(tmp_path)
     site = _Site({n: PAGES[n] for n in ("sitemap", "belgium/brussels_flag")})         # no second list page

@@ -9,12 +9,14 @@ their siblings layer on the country's other cards; every other card, and every r
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import geopandas as gpd
 import pytest
+from shapely import get_parts, make_valid
 from shapely.geometry import Point, box
 
-from src import boundaries, datastamp
+from src import boundaries, datastamp, secondlevel
 from src.boundaries import BoundaryStore
 from src.codes import Level, RegionCode
 from src import datasets
@@ -86,6 +88,28 @@ def test_a_row_crosses_the_floor_only_by_naming_the_ruling(tmp_path):
         assert expected in text
 
 
+def test_within_names_the_zone_or_nothing(tmp_path):
+    header = "code\tcountry\twater\tpoints\tfloor\twithin\treason\tevidence\n"
+    path = _write(tmp_path, header + "IT-34\tITA\tVenetian Lagoon\t12.3 45.4\t\tzone\tr\te\n"
+                  + "TM-B\tTKM\tGarabogazkol\t53.4 41.2\t\t\tr\te\n")
+    rows = boundaries.load_subdivision_water(path)
+    assert (rows["IT-34"]["within"], rows["TM-B"]["within"]) == ("zone", "")
+    path = _write(tmp_path, header + "IT-34\tITA\tVenetian Lagoon\t12.3 45.4\t\tsea\tr\te\n")
+    with pytest.raises(ValueError, match="IT-34 within 'sea' is not empty or `zone`"):
+        boundaries.load_subdivision_water(path)
+
+
+def test_a_row_takes_its_water_from_the_sea_only_by_saying_so(tmp_path):
+    header = "code\tcountry\twater\tpoints\tfrom\treason\tevidence\n"
+    path = _write(tmp_path, header + "GB-AND\tGBR\tStrangford Lough\t-5.6 54.5\tsea\tr\te\n"
+                  + "TM-B\tTKM\tGarabogazkol\t53.4 41.2\t\tr\te\n")
+    rows = boundaries.load_subdivision_water(path)
+    assert rows["GB-AND"]["from"] == boundaries.SUBDIVISION_WATER_SEA and rows["TM-B"]["from"] == ""
+    path = _write(tmp_path, header + "GB-AND\tGBR\tStrangford Lough\t-5.6 54.5\tocean\tr\te\n")
+    with pytest.raises(ValueError, match="GB-AND from 'ocean' is neither empty nor `sea`"):
+        boundaries.load_subdivision_water(path)
+
+
 def test_a_missing_column_is_refused(tmp_path):
     path = _write(tmp_path, "code\treason\nTKM.3_1\tr\n")
     with pytest.raises(ValueError, match="missing column"):
@@ -98,7 +122,9 @@ def test_the_committed_table_parses_and_names_only_live_codes():
     for code, row in rows.items():
         assert "Jens Nordmark (@nordmarj)" in row["reason"], code
         assert row["water"] and row["evidence"], code
-    # Live: every code is a first-level unit its country's configured dataset draws today.
+    # Live: every code is a first-level unit its country's configured dataset draws today, or one of its
+    # second-level cards.
+    from src import secondlevel
     from src.config import RunConfig
 
     cfg = RunConfig.load(Path("config.toml"))
@@ -106,8 +132,11 @@ def test_the_committed_table_parses_and_names_only_live_codes():
         pytest.skip("the boundary data is not on disk")
     store = BoundaryStore.from_config(cfg, allow_download=False)
     for code, row in rows.items():
+        if secondlevel.is_unit(code):
+            assert secondlevel.units()[code].country == row["country"], code
+            continue
         frame = store.subdivision_frame(row["country"])
-        assert code in frame.index, f"{code} is not a live first-level unit of {row['country']}"
+        assert code in frame.index, f"{code} is no live unit of {row['country']}"
 
 
 # --- the cut, on synthetic data --------------------------------------------------------------------
@@ -140,6 +169,27 @@ def test_a_listed_card_loses_exactly_the_water_its_country_tints(tmp_path):
     assert after.area == pytest.approx(before.area - lagoon.area)
 
 
+def test_a_lagoon_the_zone_covers_is_cut_from_a_row_that_says_so(tmp_path, monkeypatch):
+    """Marine Regions' zone reaches the lagoon's inner shore, so the internal waters hold none of it. The country card
+    tints it as its zone all the same, and draws its own land over the zone: a river the zone runs up stays land."""
+    from types import SimpleNamespace
+
+    store, frame, lagoon = _store(tmp_path)
+    store._internal_water["AAA"] = None
+    river = box(0.3, 0.48, 0.9, 0.52)                                  # the zone runs on up a river ...
+    zone = box(-2.0, 0.0, 0.0, 1.0).union(lagoon).union(river)
+    outline = box(0.0, 0.0, 2.0, 1.0).difference(lagoon)               # ... which the country card draws as land
+    monkeypatch.setattr(store, "eez_geometry", lambda iso3: zone)
+    monkeypatch.setattr(store, "record", lambda code: SimpleNamespace(geometry=outline))
+    geometry = frame.loc["AAA.1_1"].geometry
+    with pytest.raises(LookupError, match="no internal waters"):       # an empty `within`: the internal waters alone
+        store.drawn_geometry("AAA.1_1", geometry)
+    store.subdivision_water["AAA.1_1"]["within"] = "zone"
+    after = store.drawn_geometry("AAA.1_1", geometry)
+    assert not after.contains(lagoon.centroid) and after.contains(Point(0.6, 0.5))
+    assert after.area == pytest.approx(geometry.area - lagoon.area)
+
+
 def test_a_point_in_a_sliver_is_refused(tmp_path):
     store, frame, _ = _store(tmp_path, points=((0.005, 0.005),))
     store._internal_water["AAA"] = box(0.0, 0.0, 0.01, 0.01)     # about 1 km2 of coastline
@@ -166,6 +216,40 @@ def test_a_point_in_no_piece_is_refused(tmp_path):
     store, frame, _ = _store(tmp_path, points=((0.5, 0.5),))     # inland, in no water
     with pytest.raises(LookupError, match="lies in none of its internal-water pieces"):
         store.drawn_geometry("AAA.1_1", frame.loc["AAA.1_1"].geometry)
+
+
+def _sea_store(tmp_path, monkeypatch, points=((0.15, 0.5),), floor=100.0):
+    """A second-level card AA-X of the first-level card AA-P, whose dataset draws a sea loch as land. The country's card
+    has the loch, 740 km2, as sea and AA-P's card all but its innermost third; along the south the two cards differ."""
+    store = BoundaryStore(tmp_path, subdivision_water={"AA-X": {
+        "code": "AA-X", "country": "AAA", "water": "the loch", "points": "x", "_points": points, "_floor": floor,
+        "from": boundaries.SUBDIVISION_WATER_SEA, "reason": "r", "evidence": "e"}})
+    store.eez_path = tmp_path / "eez.gpkg"
+    card = box(0.0, 0.0, 1.0, 1.0)
+    country = card.difference(box(0.0, 0.4, 0.3, 0.6)).difference(box(0.0, 0.0, 1.0, 0.02))
+    parent = card.difference(box(0.0, 0.4, 0.2, 0.6))
+    shapes = {"AAA": country, "AA-P": parent}
+    monkeypatch.setattr(store, "record", lambda code: SimpleNamespace(geometry=shapes[code.value]))
+    monkeypatch.setattr(secondlevel, "region_of", lambda code: "AA-P")
+    return store, card
+
+
+def test_a_sea_loch_is_cut_where_both_released_cards_have_sea(tmp_path, monkeypatch):
+    store, card = _sea_store(tmp_path, monkeypatch)
+    after = store.drawn_geometry("AA-X", card)
+    assert not after.contains(Point(0.15, 0.5))
+    assert after.contains(Point(0.25, 0.5))                      # its first-level card draws land there
+    assert after.contains(Point(0.5, 0.01))                      # sea on the country's card alone
+    assert after.area == pytest.approx(card.area - 0.2 * 0.2, abs=1e-5)     # but for the metre of the join
+
+
+def test_a_sea_row_keeps_the_floor_and_the_guard(tmp_path, monkeypatch):
+    store, card = _sea_store(tmp_path, monkeypatch, floor=600.0)          # the piece is about 494 km2
+    with pytest.raises(LookupError, match="under 600"):
+        store.drawn_geometry("AA-X", card)
+    store, card = _sea_store(tmp_path, monkeypatch, points=((0.5, 0.5),))
+    with pytest.raises(LookupError, match="lies in none of its sea pieces"):
+        store.drawn_geometry("AA-X", card)
 
 
 def test_an_unlisted_card_is_untouched(tmp_path):
@@ -243,6 +327,27 @@ def test_an_empty_floor_column_moves_no_key(tmp_path):
     assert _keys(tmp_path, {"AAA.1_1": dict(row, floor="")}) == without
     ruled = _keys(tmp_path, {"AAA.1_1": dict(row, floor=f"50: {RULED}")})
     assert ruled["AAA.1_1"] != without["AAA.1_1"] and ruled["BBB.1_1"] == without["BBB.1_1"]
+    # The `within` column likewise.
+    assert _keys(tmp_path, {"AAA.1_1": dict(row, floor="", within="")}) == without
+    zone = _keys(tmp_path, {"AAA.1_1": dict(row, within="zone")})
+    assert zone["AAA.1_1"] != without["AAA.1_1"] and zone["BBB.1_1"] == without["BBB.1_1"]
+
+
+def test_an_empty_from_column_moves_no_key(tmp_path):
+    row = {"code": "AAA.1_1", "country": "AAA", "water": "w", "reason": "r", "evidence": "e"}
+    without = _keys(tmp_path, {"AAA.1_1": row})
+    assert _keys(tmp_path, {"AAA.1_1": {**row, "from": ""}}) == without
+    assert _keys(tmp_path, {"AAA.1_1": {**row, "from": "sea"}})["AAA.1_1"] != without["AAA.1_1"]
+
+
+def test_a_row_for_a_second_level_card_moves_no_first_level_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(secondlevel, "is_unit", lambda code: str(getattr(code, "value", code)) == "AA-X")
+    first = {"code": "AAA.1_1", "country": "AAA", "water": "w", "reason": "r", "evidence": "e"}
+    second = {"code": "AA-X", "country": "AAA", "water": "w", "from": "sea", "reason": "r", "evidence": "e"}
+    assert _keys(tmp_path, {"AA-X": second}) == _keys(tmp_path, {})
+    assert _keys(tmp_path, {"AAA.1_1": first, "AA-X": second}) == _keys(tmp_path, {"AAA.1_1": first})
+    store = StampStore(tmp_path, subdivision_water={"AAA.1_1": first, "AA-X": second})
+    assert set(datastamp.subdivision_water_rows(store, "AAA", True)) == {"AAA.1_1", "AA-X"}
 
 
 # --- the card the ruling was made on ---------------------------------------------------------------
@@ -268,16 +373,77 @@ def test_balkan_is_drawn_without_the_garabogazkol_lagoon():
     assert not store.record(RegionCode("TKM", Level.COUNTRY, "TKM")).geometry.contains(lagoon)
 
 
+@pytest.mark.parametrize("country, codes, water, land", [
+    ("ITA", ("IT-34", "IT-VE"), (12.33, 45.40), (12.335, 45.437)),       # the Venetian Lagoon; Venice, on its island
+    ("ITA", ("IT-36", "IT-UD"), (13.1157, 45.7092), (13.23, 46.06)),     # Marano; Udine
+    ("ITA", ("IT-36", "IT-GO"), (13.3749, 45.7151), (13.62, 45.94)),     # Grado; Gorizia
+    ("ITA", ("IT-34", "IT-RO"), (12.4112, 44.8573), (11.79, 45.07)),     # the Sacca degli Scardovari; Rovigo
+    ("CHN", ("CN-JS", "CN-3206", "CN-3205"), (120.8692, 31.9218), None),            # the Yangtze off Nantong
+    ("CHN", ("CN-JS", "CN-3212", "CN-3202"), (120.3627, 32.0087), None),            # and off Taizhou
+    ("CHN", ("CN-JS", "CN-3210", "CN-3211", "CN-3212"), (119.8207, 32.3104), None),  # its small piece at Yangzhou
+    ("THA", ("TH-93", "TH-90"), (100.25, 7.45), None),                   # Thale Luang
+    ("FRA", ("FR-PAC", "FR-13"), (5.10, 43.46), (5.37, 43.30)),          # the Etang de Berre; Marseille
+    ("CIV", ("CI-CM", "CI-R30"), (-3.2, 5.3), None),                     # Aby Lagoon
+])
+def test_a_lagoon_is_water_on_every_tier_as_on_its_countrys_card(country, codes, water, land):
+    from src.codes import parse_one
+    from src.config import RunConfig
+
+    cfg = RunConfig.load(Path("config.toml"))
+    if not EEZ.exists():
+        pytest.skip("the EEZ dataset is not on disk")
+    try:
+        store = BoundaryStore.from_config(dataclasses.replace(cfg, eez_path=EEZ), allow_download=False)
+        records = {code: store.record(parse_one(code, store.alpha2_to_alpha3())) for code in codes}
+    except (FileNotFoundError, RuntimeError) as exc:
+        pytest.skip(f"the boundary data is not on disk: {exc}")
+    assert not store.record(RegionCode(country, Level.COUNTRY, country)).geometry.contains(Point(water))
+    drawn = {code: store.drawn_geometry(code, record.geometry) for code, record in records.items()}
+    assert any(record.geometry.contains(Point(water)) for record in records.values())    # the dataset's land
+    assert not any(geometry.contains(Point(water)) for geometry in drawn.values())
+    if land is not None:
+        assert all(geometry.contains(Point(land)) for geometry in drawn.values())
+
+
+# Ruled 2026-12-29 by Jens Nordmark (@nordmarj): the sea lochs cut from the councils' outlines, and the km2 each loses.
+LOCHS = {"GB-AND": 84.7, "GB-NMD": 38.7, "GB-AGB": 64.5, "GB-HLD": 12.3}
+
+
+@pytest.mark.parametrize("code", sorted(LOCHS))
+def test_a_council_is_drawn_without_its_sea_loch(code):
+    """The council loses the loch, and no ground that the United Kingdom's card or its first-level card draws."""
+    from src.config import RunConfig
+
+    row = boundaries.load_subdivision_water(TABLE).get(code)
+    if row is None or not secondlevel.is_unit(code):
+        pytest.skip("the councils are not in the tables")
+    cfg = RunConfig.load(Path("config.toml"))
+    if not EEZ.exists():
+        pytest.skip("the EEZ dataset is not on disk")
+    store = BoundaryStore.from_config(dataclasses.replace(cfg, eez_path=EEZ), allow_download=False)
+    region = RegionCode(code, Level.ADM1, "GBR")
+    whole = make_valid(store.record(region).geometry)
+    lost = whole.difference(store.drawn_geometry(region, store.record(region).geometry))
+    assert float(gpd.GeoSeries([lost], crs="EPSG:4326").to_crs(boundaries.EQUAL_AREA).area.iloc[0]) / 1e6 == \
+        pytest.approx(LOCHS[code], rel=0.01)
+    assert all(lost.contains(Point(*point)) for point in row["_points"])
+    for land in store._land_above(code, "GBR"):             # but for the metre the pieces are widened by
+        assert lost.buffer(-2 * boundaries.SUBDIVISION_WATER_SEA_JOIN).intersection(land).area == pytest.approx(0.0, abs=1e-9)
+    # No hair of land is left across the water where the piece meets the council's own coast.
+    near = store.drawn_geometry(region, store.record(region).geometry).intersection(lost.buffer(0.003))
+    hair = near.difference(near.buffer(-2e-6).buffer(3e-6))
+    assert max((p.length for p in get_parts(hair)), default=0.0) < 0.005
+
+
 def test_grevelingen_goes_with_the_netherlands_land_cut():
     """Ruled 2026-09-27 by Jens Nordmark (@nordmarj): Zeeland's and South Holland's halves of the Grevelingen were cut
     below the 100 km2 floor. Superseded 2026-11-18 by Jens Nordmark (@nordmarj): the Netherlands' subdivisions are cut
     to Natural Earth's land (`subdivision_land.tsv`), which takes the Grevelingen with the rest of the open water, so
-    its rows leave this table and every row keeps the default floor."""
+    its rows leave this table."""
     from src.config import RunConfig
 
     rows = boundaries.load_subdivision_water(TABLE)
     assert "NL-ZE" not in rows and "NL-ZH" not in rows
-    assert all(r["_floor"] == boundaries.SUBDIVISION_WATER_MIN_KM2 for r in rows.values())
     assert "NLD" in boundaries.load_subdivision_land(TABLE.with_name("subdivision_land.tsv"))
     cfg = RunConfig.load(Path("config.toml"))
     if not EEZ.exists() or not (Path(cfg.data_dir) / "geoboundaries" / "geoBoundaries-NLD-ADM1.geojson").exists():

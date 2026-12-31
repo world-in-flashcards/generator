@@ -8,10 +8,12 @@ walk onto a card.
 from __future__ import annotations
 
 import json
+import re
+from types import SimpleNamespace
 
 import pytest
 
-from src import commons
+from src import commons, pace
 from src import datasets
 
 
@@ -118,16 +120,30 @@ def test_without_retry_after_the_wait_backs_off_and_is_capped():
     later = commons.wait_for(Response(429), attempt=3)
     assert later > first
     assert commons.wait_for(Response(429), attempt=20) == commons.MAX_WAIT_SECONDS
-    assert commons.wait_for(Response(429, "99999"), attempt=0) == commons.MAX_WAIT_SECONDS
+    assert commons.wait_for(Response(429, "120"), attempt=0) == commons.MAX_WAIT_SECONDS
 
 
-def test_an_http_date_is_not_parsed_on_a_guess():
-    got = commons.wait_for(Response(429, "Wed, 21 Oct 2026 07:28:00 GMT"), attempt=0)
-    assert got == commons.BACKOFF_SECONDS
+def test_retry_after_as_a_date_is_waited_for_and_one_already_past_is_the_usual_pause():
+    assert 58 <= commons.wait_for(Response(429, http_date(60)), attempt=0) <= 60
+    assert commons.wait_for(Response(429, http_date(-60)), attempt=0) == commons.PAUSE_SECONDS
+
+
+@pytest.mark.parametrize("header", ("121", "99999", "soon"))
+def test_an_api_that_asks_for_more_than_two_minutes_ends_the_run_and_is_not_asked_again(header):
+    asked = []
+
+    class Http:
+        def get(self, url, **k):
+            asked.append(url)
+            return Response(429, header)
+
+    with pytest.raises(pace.ServerStop, match="example.org answered 429 .Retry-After: " + header):
+        commons._get(Http(), "https://example.org/w/api.php", sleep=lambda s: pytest.fail("nothing is waited for"))
+    assert len(asked) == 1
 
 
 def test_a_429_is_retried_and_a_success_after_it_is_returned():
-    answers = iter([Response(429, "1"), Response(429, "1"), Response(200)])
+    answers = iter([Response(429, "2"), Response(429, "2"), Response(200)])
     slept = []
 
     class Http:
@@ -135,7 +151,7 @@ def test_a_429_is_retried_and_a_success_after_it_is_returned():
             return next(answers)
 
     got = commons._get(Http(), "https://example.org", sleep=slept.append)
-    assert got.status_code == 200 and slept == [1.0, 1.0]
+    assert got.status_code == 200 and slept == [2.0, 2.0]
 
 
 def test_any_other_error_is_not_retried():
@@ -563,28 +579,14 @@ def test_a_rejection_is_specific_to_its_region_and_role():
     assert commons.apply_rejections(found, rejected)[0].set_aside == ""
 
 
-def test_the_store_keeps_set_aside_files_and_merges_its_index(tmp_path):
+def test_the_store_keeps_set_aside_files_and_merges_its_index(tmp_path, monkeypatch):
     from src import commons
 
-    class Response:
-        def __init__(self, content):
-            self.content, self.status_code = content, 200
-
-        def raise_for_status(self):
-            pass
-
-    class Session:
-        def __init__(self):
-            self.calls = 0
-
-        def get(self, url, params=None, headers=None, timeout=None):
-            self.calls += 1
-            return Response(b"<svg/>")
-
+    monkeypatch.setattr(commons, "FILE_PAUSE_SECONDS", 0)
     found = [commons.Candidate("NO-31", "flag", "Flag of Østfold.svg"),
              commons.Candidate("NO-31", "flag", "Flag of Østfold (1958).svg", set_aside="the filename says it is not current")]
     licences = {n.filename: {"licence": "Public domain", "credit": "x"} for n in found}
-    session = Session()
+    session = Upload(["Flag of Østfold.svg", "Flag of Østfold (1958).svg", "Akershus våpen.svg"])
     commons.PAUSE_SECONDS, pause = 0, commons.PAUSE_SECONDS
     try:
         downloaded, present, failed = commons.store(found, tmp_path, session, licences, "2026-09-14")
@@ -593,7 +595,9 @@ def test_the_store_keeps_set_aside_files_and_merges_its_index(tmp_path):
         # A second country's run keeps the first's rows; a rerun downloads nothing again.
         other = [commons.Candidate("NO-32", "arms", "Akershus våpen.svg")]
         commons.store(other, tmp_path, session, {"Akershus våpen.svg": {}}, "2026-09-14")
+        asked = len(session.asked)
         assert commons.store(found, tmp_path, session, licences, "2026-09-14")[:2] == (0, 2)
+        assert len(session.asked) == asked
     finally:
         commons.PAUSE_SECONDS = pause
     rows = (tmp_path / commons.STORE_INDEX).read_text(encoding="utf-8-sig").splitlines()
@@ -650,13 +654,207 @@ def test_a_staged_file_is_fetched_again_when_another_file_is_chosen_for_its_name
     class Response:
         content = b"napo"
 
+    monkeypatch.setattr(commons, "addresses", lambda names, *a: {n: ON_SERVER + n.replace(" ", "_") for n in names})
+    monkeypatch.setattr(commons.FileServer, "allowed", lambda self, url: True)
     monkeypatch.setattr(commons, "_get", lambda http, url, **kw: fetched.append(url) or Response())
     monkeypatch.setattr(commons, "PAUSE_SECONDS", 0)
     commons.fetch([Candidate("ECU.16_1", "arms", "Coat of arms of Napo.svg"),
                    Candidate("ECU.17_1", "arms", "Coat of arms of Pastaza.svg")], tmp_path)
     assert (tmp_path / "ECU.16_1-e1.svg").read_bytes() == b"napo"
     assert (tmp_path / "ECU.17_1-e1.svg").read_bytes() == b"right already"
-    assert len(fetched) == 1
+    assert fetched == [ON_SERVER + "Coat_of_arms_of_Napo.svg"]
+
+
+ON_SERVER = "https://upload.wikimedia.org/wikipedia/commons/a/ab/"
+
+
+class Upload:
+    """Commons, English Wikipedia and the file server, as :func:`commons._get` asks them."""
+
+    status_code = 200
+    headers: dict = {}
+
+    def __init__(self, commons_files=(), english_files=(), renamed=None, robots="User-agent: *\nDisallow: /wikipedia/commons/archive/"):
+        self.files = {commons.API: set(commons_files), commons.EN_API: set(english_files)}
+        self.renamed, self.robots, self.asked = renamed or {}, robots, []
+
+    def get(self, url, params=None, headers=None, timeout=None):
+        self.asked.append(url)
+        answer = Upload.__new__(Upload)
+        if url in self.files:
+            wiki = "commons" if url == commons.API else "en"
+            titles = [t.removeprefix("File:").replace("_", " ") for t in params["titles"].split("|")]
+            now = {t: self.renamed.get(t, t) for t in titles}
+            pages = {str(n): {"title": "File:" + t} | ({"imageinfo": [{"url": f"https://upload.wikimedia.org/wikipedia/{wiki}/1/12/"
+                     + t.replace(" ", "_") + "?utm_source=x"}]} if t in self.files[url] else {"missing": ""})
+                     for n, t in enumerate(now.values())}
+            answer.payload = {"query": {"pages": pages, "redirects": [{"from": "File:" + a, "to": "File:" + b}
+                                                                         for a, b in now.items() if a != b]}}
+        else:
+            answer.content = (self.robots if url.endswith("/robots.txt") else url).encode()
+        return answer
+
+    def json(self):
+        return self.payload
+
+    def raise_for_status(self):
+        return None
+
+
+def test_a_files_bytes_come_from_the_file_server_at_the_address_the_api_gives(tmp_path, monkeypatch):
+    # Ruled 2026-12-29 by Jens Nordmark (@nordmarj): the wikis' /wiki/Special: pages are never asked.
+    from src.commons import Candidate
+
+    monkeypatch.setattr(commons.time, "sleep", lambda seconds: None)
+    web = Upload(["A.svg", "New name.svg"], ["Local.png"], {"Old name.svg": "New name.svg"})
+    got = commons.fetch([Candidate("X", "flag", "A.svg"), Candidate("Y", "flag", "Old name.svg"),
+                         Candidate("Z", "arms", "Local.png"), Candidate("Q", "arms", "Nowhere.png")], tmp_path, web)
+    assert (tmp_path / "X-f1.svg").read_bytes() == b"https://upload.wikimedia.org/wikipedia/commons/1/12/A.svg"
+    assert (tmp_path / "Y-f1.svg").read_bytes() == b"https://upload.wikimedia.org/wikipedia/commons/1/12/New_name.svg"
+    assert (tmp_path / "Z-e1.png").read_bytes() == b"https://upload.wikimedia.org/wikipedia/en/1/12/Local.png"
+    assert [(c.code, why) for c, why in got.failed] == [("Q", commons.NO_SUCH_FILE)]
+    assert web.asked.count("https://upload.wikimedia.org/robots.txt") == 1
+    assert web.asked.index("https://upload.wikimedia.org/robots.txt") < web.asked.index(
+        "https://upload.wikimedia.org/wikipedia/commons/1/12/A.svg")
+
+
+def test_an_old_version_another_host_and_a_special_page_are_refused(monkeypatch):
+    monkeypatch.setattr(commons.time, "sleep", lambda seconds: None)
+    for url in ("https://upload.wikimedia.org/wikipedia/commons/archive/1/12/20200101000000%21A.svg",
+                "https://upload.wikimedia.org/wikipedia/en/archive/1/12/20200101000000%21A.svg",
+                "https://commons.wikimedia.org/wiki/File:A.svg", "http://upload.wikimedia.org/wikipedia/commons/1/12/A.svg"):
+        with pytest.raises(PermissionError):
+            commons.FileServer(Upload()).read(url)
+    web = Upload()
+    for url in ("https://commons.wikimedia.org/wiki/Special:FilePath/A.svg", "https://en.wikipedia.org/wiki/Special%3AFilePath/A.svg"):
+        with pytest.raises(PermissionError):
+            commons._get(web, url)
+    assert web.asked == []
+    with pytest.raises(PermissionError):
+        commons.FileServer(Upload(robots="User-agent: *\nDisallow: /")).read("https://upload.wikimedia.org/wikipedia/commons/1/12/A.svg")
+
+
+class Server:
+    """The file server, answering its files from a list of ``(status, Retry-After)`` or exceptions, then 200s; with
+    a clock that only a sleep moves, one second a request."""
+
+    def __init__(self, monkeypatch, *answers, robots=b"User-agent: *\nDisallow: /wikipedia/commons/archive/\n"):
+        self.answers, self.robots, self.now, self.asked = list(answers), robots, 1000.0, []
+        monkeypatch.setattr(pace, "time", SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep))
+        monkeypatch.setattr(commons, "FILE_PACE", pace.Pace(commons.FILE_SERVER))
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def get(self, url, **kwargs):
+        import requests
+
+        self.asked.append((self.now, url.rsplit("/", 1)[1]))
+        self.now += 1
+        answer = requests.Response()
+        answer.status_code, answer._content = 200, self.robots if url.endswith("/robots.txt") else b"bytes"
+        if self.answers and not url.endswith("/robots.txt"):
+            said = self.answers.pop(0)
+            if isinstance(said, Exception):
+                raise said
+            answer.status_code = said[0]
+            if said[1]:
+                answer.headers["Retry-After"] = said[1]
+        return answer
+
+    def gaps(self):
+        """The seconds from the end of each request to the start of the next."""
+        return [b - a - 1 for (a, _), (b, _) in zip(self.asked, self.asked[1:])]
+
+
+def http_date(seconds, zone="GMT"):
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime(f"%a, %d %b %Y %H:%M:%S {zone}")
+
+
+def test_the_file_server_is_asked_at_one_pace_by_every_caller_in_the_process(monkeypatch):
+    web = Server(monkeypatch)
+    first, second = commons.FileServer(web), commons.FileServer(web)
+    for server, name in ((first, "A.svg"), (second, "B.svg"), (first, "C.svg")):
+        assert server.read(ON_SERVER + name) == b"bytes"
+    assert [name for _, name in web.asked] == ["robots.txt", "A.svg", "robots.txt", "B.svg", "C.svg"]
+    assert web.gaps() == [commons.FILE_PAUSE_SECONDS] * 4 and commons.FILE_PAUSE_SECONDS >= 4
+    slow = Server(monkeypatch, robots=b"User-agent: *\nCrawl-delay: 20\n")
+    server = commons.FileServer(slow)
+    server.read(ON_SERVER + "A.svg")
+    server.read(ON_SERVER + "B.svg")
+    assert slow.gaps()[1:] == [20]
+
+
+@pytest.mark.parametrize("status", (429, 503))
+def test_the_pause_the_file_server_asks_for_is_waited_out(monkeypatch, status):
+    for header, least, most in (("90", 90, 90), ("120", 120, 120), ("1", 4, 4), ("0", 4, 4), ("", 10, 10),
+                                (http_date(60), 58, 60), (http_date(60, "-0000"), 58, 60), (http_date(-60), 4, 4)):
+        web = Server(monkeypatch, (status, header))
+        assert commons.FileServer(web).read(ON_SERVER + "A.svg") == b"bytes"
+        assert [name for _, name in web.asked] == ["robots.txt", "A.svg", "A.svg"]
+        assert least <= web.gaps()[1] <= most, header
+
+
+@pytest.mark.parametrize("header", ("121", "3600", http_date(3600), "soon"))
+def test_a_pause_over_two_minutes_ends_the_run_and_nothing_more_is_asked(monkeypatch, tmp_path, header):
+    from src.commons import Candidate
+
+    web = Server(monkeypatch, (429, header))
+    monkeypatch.setattr(commons, "addresses", lambda names, *a: {n: ON_SERVER + n for n in names})
+    with pytest.raises(pace.ServerStop, match="Retry-After: .*at most 120 s"):
+        commons.fetch([Candidate("X", "flag", "A.svg"), Candidate("Y", "flag", "B.svg")], tmp_path, web)
+    with pytest.raises(pace.ServerStop):                      # nor by another caller later in the process
+        commons.FileServer(web).read(ON_SERVER + "C.svg")
+    assert [name for _, name in web.asked] == ["robots.txt", "A.svg"]
+
+
+def test_a_second_refusal_in_a_row_ends_the_run_and_an_answer_between_two_does_not(monkeypatch):
+    web = Server(monkeypatch, (429, "5"), (503, "5"))
+    with pytest.raises(pace.ServerStop, match="refusal 2 in a row"):
+        commons.FileServer(web).read(ON_SERVER + "A.svg")
+    assert len(web.asked) == 3
+    web = Server(monkeypatch, (429, "5"), (200, ""), (429, "5"), (200, ""))
+    server = commons.FileServer(web)
+    assert server.read(ON_SERVER + "A.svg") == server.read(ON_SERVER + "B.svg") == b"bytes"
+
+
+def test_a_file_that_is_not_there_is_that_files_failure_alone(monkeypatch):
+    import requests
+
+    web = Server(monkeypatch, (404, ""))
+    server = commons.FileServer(web)
+    with pytest.raises(requests.HTTPError):
+        server.read(ON_SERVER + "A.svg")
+    assert server.read(ON_SERVER + "B.svg") == b"bytes"
+    assert web.gaps() == [4, 4]
+
+
+def test_a_wildcard_rule_of_the_file_servers_robots_txt_is_obeyed(monkeypatch):
+    web = Server(monkeypatch, robots=b"User-agent: *\nDisallow: /*.tif$\n")
+    server = commons.FileServer(web)
+    with pytest.raises(PermissionError):
+        server.read(ON_SERVER + "A.tif")
+    assert server.read(ON_SERVER + "A.svg") == b"bytes"
+
+
+def test_no_module_asks_a_wikis_special_page():
+    # The one address left is `pronunciation.FILE_PATH`: the prefix a recording's value carries in Wikidata's
+    # answers, cut off to read the file's name and never requested.
+    import ast
+
+    found = {}
+    for path in sorted(Path(commons.__file__).parent.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        prose = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose \
+                    and re.search(r"(/wiki/|title=)Special(:|%3A)", node.value, re.IGNORECASE):
+                found.setdefault(path.name, []).append(node.value)
+    assert found == {"pronunciation.py": ["http://commons.wikimedia.org/wiki/Special:FilePath/"]}
+    source = (Path(commons.__file__).parent / "pronunciation.py").read_text(encoding="utf-8")
+    assert not re.search(r"(?:get|request|open)\([^\n]*\bFILE_PATH\b", source)
 
 
 # --- two provenances in one staging folder ---------------------------------------
@@ -973,7 +1171,9 @@ def test_a_non_free_upload_to_english_wikipedia_is_set_aside_never_staged(tmp_pa
     assert got[0].detail == "Fair use"
 
     # A free English Wikipedia upload's bytes and page are English Wikipedia's, never Commons'.
-    assert commons.download_url(FREE, licences[FREE]).startswith(commons.EN_FILE_PATH)
+    web = Upload([FREE], [FREE])
+    assert commons.addresses([FREE], web, licences)[FREE].startswith("https://upload.wikimedia.org/wikipedia/en/")
+    assert web.asked == [commons.EN_API]
     assert commons.page_for(found[1], licences).startswith(commons.EN_FILE_PAGE)
 
     commons.write_sources(tmp_path, [c for c in got if not c.set_aside], licences)
@@ -1085,7 +1285,8 @@ def test_a_file_with_no_licence_and_no_fair_use_rationale_is_still_refused(tmp_p
     got = commons.apply_licences(found, licences)
     assert got[0].set_aside == commons.SET_ASIDE_NO_LICENCE
     assert got[0].detail == "credited to Louloumra59"
-    assert commons.download_url(NOWHERE, licences[NOWHERE]).startswith(commons.FILE_PATH)
+    assert commons.addresses([NOWHERE], Upload([NOWHERE]), licences)[NOWHERE].startswith(
+        "https://upload.wikimedia.org/wikipedia/commons/")
     assert commons.page_for(found[0], licences).startswith(commons.FILE_PAGE)
 
 

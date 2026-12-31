@@ -1,5 +1,6 @@
 """The click card's question maps (src/questionmaps.py; ruled 2026-11-11 by Jens Nordmark (@nordmarj)): the field,
 the template, the media grammar of the tiles and region maps, and the tile rule."""
+import pytest
 from shapely.geometry import box
 
 from src import media, questionmaps, sharedmaps
@@ -753,7 +754,7 @@ def test_only_the_listed_maps_take_the_2026_11_20_rules(monkeypatch):
              ("M49-154", sharedmaps, "HOST_UNDER_STYLE"), ("MDV", render, "OVERVIEW_FRAME_MIN_PX")]
     for listed, module, name in rules:
         assert _key_moves(monkeypatch, _region_job(["FRA"], listed), module, name, -1), name
-        for stem in ("M49-034", "M49-202"):
+        for stem in ("M49-018", "M49-202"):
             assert stem not in (questionmaps.DASH_RULE_MAPS | questionmaps.EDGE_RING_MAPS
                                 | questionmaps.CUT_REMNANT_MAPS | questionmaps.HOST_GROUND_MAPS
                                 | questionmaps.PREVIEW_FRAME_MAPS)
@@ -901,6 +902,49 @@ def test_rings_sharing_little_are_parted_on_the_whole_map():
     assert {c: classes[c]["rule"] for c in "ST"} == {"S": "zoom-out", "T": "zoom-out"}
 
 
+def _two_plans(monkeypatch, without: dict, with_rule: dict, listed: set):
+    """`_zoom_out_floored` over two given plans, ``code -> tile``, the cards of the second ringed."""
+    def fake(stem, regions, codes, w, h, ww, zoomed_out, context, lonely, *, classes, zoom_out, _floored, **kw):
+        tiles = with_rule if zoom_out else without
+        classes.update({c: {"cls": "weak", "zoom": t[0]} for c, t in tiles.items()})
+        zoomed_out.update(tiles if zoom_out else ())
+        return dict(tiles)
+
+    monkeypatch.setattr(questionmaps, "plan_tiles", fake)
+    monkeypatch.setattr(questionmaps, "CLOSER_TILE_CARDS", frozenset(listed))
+    ringed, classes = set(), {}
+    codes = sorted({*without, *with_rule})
+    return (questionmaps._zoom_out_floored("M", {}, codes, 1, 1, 1, ringed, None, set(), True, classes, (), False),
+            ringed, classes)
+
+
+def test_a_card_listed_for_a_closer_tile_is_asked_where_the_plan_without_the_rule_asks_it(monkeypatch):
+    """Ruled 2026-12-29 by Jens Nordmark (@nordmarj), "Closer map for both": American Samoa's two districts on Tutuila.
+    Only the listed card moves, and it is not ringed there."""
+    without, with_rule = {"S": (4, 1, 12), "T": (4, 1, 12)}, {"S": (2, 1, 6), "T": (2, 1, 6)}
+    got, ringed, classes = _two_plans(monkeypatch, without, with_rule, {"S"})
+    assert got == {"S": (4, 1, 12), "T": (2, 1, 6)} and ringed == {"T"}
+    assert classes == {"S": {"cls": "weak", "zoom": 4, "rule": "closer"}, "T": {"cls": "weak", "zoom": 2}}
+
+
+def test_a_closer_tile_that_is_no_closer_is_refused(monkeypatch):
+    import pytest
+
+    for without in ({"S": (2, 0, 0)}, {"T": (4, 0, 0)}):
+        with monkeypatch.context() as patch, pytest.raises(questionmaps.CloserTileIdle, match="closer-tile"):
+            _two_plans(patch, without, {"S": (2, 1, 6)}, {"S"})
+
+
+def test_only_a_map_asking_a_card_listed_for_a_closer_tile_carries_the_rule_in_its_key(monkeypatch):
+    from src.codes import Level
+
+    assert questionmaps.CLOSER_TILE_CARDS == {"ASM.1_1", "ASM.4_1"} and "ASM" in questionmaps.ISLAND_ZOOM_OUT_MAPS
+    asks, not_asked = (questionmaps.QuestionJob("ASM", "ASM.1_1", "ASM", Level.ADM1.value, {"ASM.1_1": "E", "ASM.2_1": "M"},
+                                                cards, "out", None) for cards in (("ASM.1_1",), ("ASM.2_1",)))
+    assert _key_moves(monkeypatch, asks, questionmaps, "CLOSER_TILE_VERSION", -1)
+    assert not _key_moves(monkeypatch, not_asked, questionmaps, "CLOSER_TILE_VERSION", -1)
+
+
 def test_the_zoom_out_rule_never_asks_a_card_deeper_than_without_it(monkeypatch):
     """A card the plan without the rule asks on a shallower view keeps it: a speck on the whole map (San Marino,
     Macao), or a tile of less zoom (Timor-Leste's cluster tile at x2, kept 2026-11-19); otherwise the rule's view."""
@@ -942,7 +986,7 @@ def test_only_the_maps_the_painted_over_rule_changes_take_its_key(monkeypatch):
     assert "UA-40" in sharedmaps.SPECK_MARKER_CARDS
     for name in ("PAINTED_OVER_VERSION", "DASH_OTHER_SHARE"):
         assert _key_moves(monkeypatch, _region_job(["UKR"], "UKR", draw_whole=False), sharedmaps, name, -1), name
-        for stem in ("ARM", "AZE", "MAR", "PAK", "NGA", "M49-034"):
+        for stem in ("ARM", "AZE", "MAR", "PAK", "NGA", "M49-018"):
             assert stem not in questionmaps.PAINTED_OVER_MAPS | questionmaps.DASH_RULE_MAPS
             assert not _key_moves(monkeypatch, _region_job(["X"], stem, draw_whole=False), sharedmaps, name, -1), \
                 (stem, name)
@@ -970,7 +1014,7 @@ def test_a_plan_is_kept_in_the_build_and_read_back_only_for_the_very_same_inputs
     regions = {"A": box(0, 0, 10, 10), "B": box(20, 0, 30, 10), "C": None}
     args = (["A"], 800.0, 600.0, 900.0, [box(40, 0, 50, 10)], [])
     first = questionmaps.planned_tiles(job, regions, *args)
-    assert first == ({"A": (2, 1, 1)}, {"B"}, {"C"}, {"A": {"cls": "odd", "zoom": 2}})
+    assert first == ({"A": (2, 1, 1)}, {"B"}, {"C"}, {"A": {"cls": "odd", "zoom": 2}}, set())
     assert questionmaps.planned_tiles(job, dict(regions), *args) == first
     assert calls == ["CHN-l2"]
     assert len(list((tmp_path / questionmaps.PLAN_CACHE_DIR).glob("CHN-l2-*.pkl"))) == 1
@@ -985,3 +1029,125 @@ def test_a_plan_is_kept_in_the_build_and_read_back_only_for_the_very_same_inputs
     questionmaps.planned_tiles(bare, regions, *args)
     questionmaps.planned_tiles(bare, regions, *args)
     assert len(calls) == 7
+
+
+def _split_card(w: int, h: int) -> tuple[dict, object]:
+    """``(regions, share)``: a card of three parts, the third too far off for any tile to hold them all, asked beside
+    five others beyond its largest part, so that the tile most cards share leaves the second part off; ``share`` reads
+    the card's land on a tile."""
+    from shapely.geometry import MultiPolygon
+
+    side = (sharedmaps.VISIBLE_AREA_PX ** 0.5) / questionmaps.phone_scale(w + 300, h) * 0.6    # visible at zoom 2
+    regions = {"S": MultiPolygon([box(300, 400, 300 + side, 400 + side), box(300, 600, 300 + side / 2, 600 + side / 2),
+                                  box(950, 400, 952, 402)])}
+    for n in range(5):
+        regions[f"N{n}"] = box(150 + 2 * side * n, 150, 150 + 2 * side * n + side, 150 + side)
+    regions["B"] = box(420, 580, 420 + side, 580 + side)       # a wrong answer beside the second part too
+
+    def share(tile) -> float:
+        g = regions["S"]
+        return g.intersection(box(*questionmaps.tile_box(w, h, *tile))).area / g.area
+
+    return regions, share
+
+
+def test_a_card_framed_on_its_largest_part_takes_the_tile_showing_the_most_of_its_land():
+    """A tile holding the largest part was as good as any other that did, however much of the rest it left off."""
+    w, h = 1000, 800
+    regions, share = _split_card(w, h)
+    short: set = set()
+    before = questionmaps.plan_tiles("T", regions, list(regions), w, h, w + 300, short=short)
+    assert short == {"S"} and share(before["S"]) < questionmaps.LAND_SHOWN_SHARE
+    after = questionmaps.plan_tiles("T", regions, list(regions), w, h, w + 300, land_rule=True)
+    assert share(before["S"]) < 0.85 and share(after["S"]) > 0.99 and after["S"][0] == before["S"][0]
+    assert {c: t for c, t in after.items() if c != "S"} == {c: t for c, t in before.items() if c != "S"}
+
+
+def test_the_land_comes_before_parted_rings():
+    """A tile parts the card's ring from a neighbour's by leaving off the land the two meet at (Kili off the Marshall
+    Islands' tile). Ruled 2026-12-28 by Jens Nordmark (@nordmarj), "Show the land": the tile with that land is taken."""
+    w, h = 1000, 800
+    regions, share = _split_card(w, h)
+    x0, y0, x1, y1 = regions["S"].geoms[1].bounds
+    regions["R"] = box(x0 - 8, y0, x0 - 6, y0 + 2)              # a speck whose ring meets the second part's
+    short: set = set()
+    before = questionmaps.plan_tiles("T", regions, ["S"], w, h, w + 300, short=short)
+    assert share(before["S"]) < 0.85 and short == {"S"}
+    after = questionmaps.plan_tiles("T", regions, ["S"], w, h, w + 300, land_rule=True)
+    assert share(after["S"]) > 0.99 and after["S"][0] == before["S"][0]
+
+
+def test_a_map_the_land_shown_rule_would_change_stops_the_plan_unless_listed(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from src.codes import Level
+
+    job = questionmaps.QuestionJob("NGA", "NG-LA", "NGA", Level.ADM1.value, {"NG-LA": "L"}, ("NG-LA",), str(tmp_path),
+                                   None, draw_whole=False, how={"NG-LA": "tile"})
+    eng = SimpleNamespace(today=lambda: None)
+    card = SimpleNamespace(decide=lambda main_view=None: {"width_px": 1000, "height_px": 800, "layout": {"width": 1300}})
+    monkeypatch.setattr(sharedmaps, "question_layer", lambda *a, **kw: ("", {}))
+    short = {"NG-LA"}
+    monkeypatch.setattr(questionmaps, "planned_tiles", lambda *a: (
+        {"NG-LA": (2, 1, 1)}, set(), set(), {"NG-LA": {"cls": "blends", "zoom": 2}}, set(short)))
+    assert "NGA" not in questionmaps.LAND_SHOWN_MAPS
+    with pytest.raises(questionmaps.LandShownUnlisted, match=r"NGA asks NG-LA .*land-shown"):
+        questionmaps.plan_question(job, eng, card)
+    monkeypatch.setattr(questionmaps, "LAND_SHOWN_MAPS", questionmaps.LAND_SHOWN_MAPS | {"NGA"})
+    assert questionmaps.plan_question(job, eng, card)["tiles"] == {"NG-LA": (2, 1, 1)}
+    monkeypatch.setattr(questionmaps, "LAND_SHOWN_MAPS", frozenset())
+    short.clear()                                                # a map it changes nothing on needs no row
+    assert questionmaps.plan_question(job, eng, card)["tiles"] == {"NG-LA": (2, 1, 1)}
+
+
+def test_the_zoom_out_rule_names_a_short_card_only_where_it_keeps_the_plan_that_leaves_it_short(monkeypatch):
+    """Each card takes one of two plans, so one short in the plan it does not take is on no short tile."""
+    plans = {False: ({"T": (2, 1, 1), "U": (9, 3, 3)}, {"T", "U"}), True: ({"T": (3, 1, 1), "U": (4, 2, 2)}, set())}
+    asked = []
+
+    def fake(*args, zoom_out, land_rule, short, **kw):
+        asked.append(land_rule)
+        tiles, left = plans[zoom_out]
+        short.update(left)
+        return dict(tiles)
+
+    monkeypatch.setattr(questionmaps, "plan_tiles", fake)
+    short: set = set()
+    got = questionmaps._zoom_out_floored("M", {}, ["T", "U"], 1, 1, 1, set(), None, set(), True, {}, (), False,
+                                         land_rule=True, short=short)
+    assert got == {"T": (2, 1, 1), "U": (4, 2, 2)} and short == {"T"} and asked == [True, True]
+
+
+def test_only_a_listed_maps_key_holds_the_land_shown_rule(monkeypatch):
+    from src.codes import Level
+
+    listed = questionmaps.QuestionJob("M49-057", "GUM", None, Level.COUNTRY.value, {"MNP": "N"}, ("MNP",), "out", None,
+                                      members=("GUM", "MNP"))
+    other = questionmaps.QuestionJob("NGA", "NG-LA", "NGA", Level.ADM1.value, {"NG-LA": "L"}, ("NG-LA",), "out", None)
+    assert "M49-057" in questionmaps.LAND_SHOWN_MAPS and "NGA" not in questionmaps.LAND_SHOWN_MAPS
+    for name in ("LAND_SHOWN_VERSION", "LAND_SHOWN_SHARE"):
+        assert _key_moves(monkeypatch, listed, questionmaps, name, -1)
+        assert not _key_moves(monkeypatch, other, questionmaps, name, -1)
+
+
+def test_a_regions_map_is_keyed_on_the_outline_of_every_country_card_in_view(tmp_path):
+    """A region's map is judged on the own land of its neighbours' cards too: Spain's outline taken from another
+    dataset moves Northern Africa's map, though no member's key moves. A country's own map holds none of them."""
+    from types import SimpleNamespace
+
+    from src import cli
+    from src.codes import parse_one
+
+    codes = [parse_one(c, {"MA": "MAR"}) for c in ("MAR", "TUN", "ESP", "ITA", "ATA", "MA-01", "MA-02")]
+    state = {"bases": {"MAR-b1.svg": {"base": "MA-01", "key": "k"}},
+             "questions": {c: {"base": "MAR-b1.svg", "how": "whole"} for c in ("MA-01", "MA-02")}}
+
+    def keys(outlines=None):
+        _, out = cli._question_jobs(SimpleNamespace(notes_file=tmp_path / "regions.tsv"), codes,
+                                    SimpleNamespace(dir=tmp_path), lambda c: c.value, {}, state, outlines)
+        return out
+
+    before, after = keys({"ESP": "a", "MAR": "b"}), keys({"ESP": "c", "MAR": "b"})
+    assert {"M49-015", "M49-039", "ATA", "MAR"} == set(before)
+    assert {stem for stem in before if before[stem] != after[stem]} == {"M49-015", "M49-039", "ATA"}
+    assert keys() == keys(None) and keys()["MAR"] == before["MAR"]

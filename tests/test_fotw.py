@@ -307,6 +307,22 @@ def test_robots_that_disallow_the_pages_stop_the_run():
         net.check_robots()
 
 
+def test_a_robots_txt_that_is_not_read_stops_the_run_and_one_that_is_not_there_allows():
+    for status in (403, 429, 503):
+        net, _ = polite(*[Resp(status, b"")] * (len(fotw.BACKOFF_SECONDS) + 1))
+        with pytest.raises(PermissionError, match="not read"):
+            net.check_robots()
+    net, _ = polite(Resp(404, b""))
+    net.check_robots()
+    assert net.allowed(fotw.page_url("us-wa"))
+
+
+def test_a_wildcard_rule_bars_a_page():
+    net, _ = polite(Resp(body=b"User-agent: *\nDisallow: /*us-wa.html$\n"))
+    net.check_robots()
+    assert not net.allowed(fotw.page_url("us-wa")) and net.allowed(fotw.page_url("us-or"))
+
+
 def test_a_crawl_delay_longer_than_ours_is_obeyed():
     net, _ = polite(Resp(body=b"User-agent: *\nCrawl-delay: 12\nDisallow: /troop780/\n"))
     net.check_robots()

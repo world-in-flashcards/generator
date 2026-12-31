@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from src import commons, infobox, questions
+from src import commons, infobox, pace, questions
 
 LEAD = """{{Infobox settlement
 | name = Orkhon Province
@@ -311,6 +311,19 @@ def test_scoring_downloads_nothing_when_nothing_disagrees(tmp_path):
 
     rows = [infobox.Comparison("EE-37", "flag", "a.svg", "a.svg", infobox.AGREE, "x")]
     assert infobox.score(rows, tmp_path, tmp_path / "cache", NoNetwork()) == rows
+
+
+def test_a_refusal_of_the_file_server_ends_the_scoring(tmp_path, monkeypatch):
+    # Any other failure leaves one score empty and goes on to the next picture; this one must not.
+    def refused(self, url):
+        raise pace.ServerStop("refused")
+
+    (tmp_path / "A-f1.svg").write_bytes(b"x")
+    monkeypatch.setattr(commons, "addresses", lambda names, http: {n: "https://upload.wikimedia.org/" + n for n in names})
+    monkeypatch.setattr(commons.FileServer, "read", refused)
+    with pytest.raises(pace.ServerStop):
+        infobox.score([infobox.Comparison("A", "flag", "a.svg", "b.svg", infobox.DISAGREE, "x")], tmp_path,
+                      tmp_path / "cache", object())
 
 
 def test_rulings_read_only_settled_questions():

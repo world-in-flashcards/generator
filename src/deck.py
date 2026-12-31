@@ -11,8 +11,9 @@ there is one writer. Identity rules, in the order they matter:
    targets the same deck, and the default deck's id is pinned as a constant.
 3. Note GUIDs come from :mod:`.notes`, read from ``assets/notes/entities.tsv``.
 
-The world deck also carries the Currency notes (`src.currencies`), in their own subdeck under its pinned id, and is also
-written as AnkiWeb parts: three of the regions and one of the currencies.
+The world deck also carries the Currency notes (`src.currencies`) and the Physical Feature notes (`src.physical`), each in
+their own subdeck under its pinned id, and is also written as AnkiWeb parts: three of the regions, one of the currencies and
+one of the physical features.
 """
 
 from __future__ import annotations
@@ -24,10 +25,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import wif_deck
-from wif_deck.package import CURRENCY_DECK_NAME, DEFAULT_DECK_NAME, FIXED_TIMESTAMP, Deck, Note, deck_id_for
+from wif_deck.package import DEFAULT_DECK_NAME, FIXED_TIMESTAMP, Deck, Note, deck_id_for
 from wif_deck.region import MODEL_ID, REGION
 
-from .notes import TAG_ROOT, NoteData, compose_named_cards
+from .notes import SECOND_LEVEL, TAG_ROOT, NoteData, compose_named_cards
 
 
 # --- packaging ----------------------------------------------------------------
@@ -72,12 +73,16 @@ SOURCES_LIST = """
 <li>GADM 4.1 - https://gadm.org/; Austria's data the Government of Austria's, CC BY-SA 2.0</li>
 <li>geoBoundaries (gbOpen) - each country's file under its own licence (CC BY, CC BY-SA, ODbL or public domain),
 named on its cards - https://www.geoboundaries.org/</li>
-<li>Overture Maps Foundation, divisions and base (OpenStreetMap contributors, Esri Community Maps) - ODbL 1.0 -
+<li>Overture Maps Foundation, divisions and base (OpenStreetMap contributors, ODbL 1.0; Esri Community Maps, CC0) -
 https://overturemaps.org/</li>
 <li>OCHA Common Operational Datasets, administrative boundaries (COD-AB), via HDX - CC BY-IGO -
 https://data.humdata.org/</li>
 <li>World Bank Official Boundaries - CC BY 4.0 - https://datacatalog.worldbank.org/</li>
-<li>Marine Regions, Maritime Boundaries (EEZ) v12 - CC BY 4.0 - https://www.marineregions.org/</li>
+<li>Marine Regions: Maritime Boundaries (EEZ) v12, Global Oceans and Seas v1 and the gazetteer - CC BY 4.0; IHO Sea
+Areas v3 - CC BY-NC-SA 4.0 - https://www.marineregions.org/</li>
+<li>SeaVoX Salt and Fresh Water Body Gazetteer v19, British Oceanographic Data Centre, through Marine Regions - CC BY
+4.0</li>
+<li>HydroLAKES 1.0, Messager et al. (2016) - CC BY 4.0 - https://www.hydrosheds.org/products/hydrolakes</li>
 </ul>
 <div><b>Flags and emblems</b></div>
 <ul>
@@ -107,7 +112,7 @@ back</li>
 LICENCE_NOTE = ("<p>This project's own work is under the MIT License (Copyright (c) 2026 Jens Nordmark). "
                 "Every map, picture and recording also keeps its source's own terms, named under "
                 "\"Sources\" on its card's back: some allow only non-commercial use (GADM's boundary data, FOTW's "
-                "drawings), and the maps of Austria's and Greenland's subdivisions are CC BY-SA.</p>")
+                "drawings, the IHO Sea Areas), and the maps of Austria's and Greenland's subdivisions are CC BY-SA.</p>")
 
 # geosiwk credited as the deck's inspiration and model, and a minor data source (ruled 2026-11-16 by Jens Nordmark
 # (@nordmarj)); wherever it was not the original source, the card credits the original instead.
@@ -173,6 +178,7 @@ def write_package(
     description: str = "",
     timestamp: int = FIXED_TIMESTAMP,
     currencies=None,
+    features=None,
 ) -> Path:
     """Write one .apkg through the deck writer (`wif_deck`). ``media_paths`` is the explicit list of files referenced
     by the notes being written - never the whole cache directory, so a stale render cannot stow away in the
@@ -184,7 +190,8 @@ def write_package(
     changes no id: a deck's id comes from its name alone.
 
     ``currencies`` (a `src.currencies.CurrencySet`, the world build's) adds the Currency notes in their own subdeck
-    beside the notes' deck, under the same top-level deck, their media with them, new after every Region card."""
+    beside the notes' deck, under the same top-level deck, their media with them, new after every Region card.
+    ``features`` (a `src.physical.FeatureSet`) adds the Physical Feature notes the same way, after the currencies."""
     compose_captions(notes)
     top_name = deck_name.split("::", 1)[0]
     if top_name == deck_name:
@@ -199,13 +206,15 @@ def write_package(
     package_notes = [Note(guid=note.guid, fields=note.ordered_fields(), tags=note.tags, note_type=REGION, deck=deck,
                           due=position)
                      for position, note in enumerate(study_order(notes), start=1)]
-    if currencies is not None:
-        if top_name != CURRENCY_DECK_NAME.split("::", 1)[0] or top_name == deck_name:
-            raise ValueError(f"the currencies' deck is {CURRENCY_DECK_NAME}: not a subdeck of {top_name!r}")
-        own = currencies.own_deck()
+    for what, beside in (("currencies", currencies), ("features", features)):
+        if beside is None:
+            continue
+        own = beside.own_deck()
+        if top_name != own.name.split("::", 1)[0] or top_name == deck_name:
+            raise ValueError(f"the {what}' deck is {own.name}: not a subdeck of {top_name!r}")
         decks.append(own)
-        package_notes += currencies.package_notes(own, start=len(package_notes) + 1)
-        media_paths = [*media_paths, *currencies.media]
+        package_notes += beside.package_notes(own, start=len(package_notes) + 1)
+        media_paths = [*media_paths, *beside.media]
     return wif_deck.write_package(package_notes, out_path, decks=decks, media_paths=media_paths, timestamp=timestamp)
 
 
@@ -233,14 +242,27 @@ PARTS = (
           f"{TAG_ROOT}::continent::south-america", f"{TAG_ROOT}::continent::antarctica",
           f"{TAG_ROOT}::feature::easter-egg")),
 )
+# The second-level subdivisions of every other country in one part of their own; the world deck has them all (ruled 2026-12-30
+# and 2026-12-31 by Jens Nordmark (@nordmarj)). Read off the level tag before the continent's: a card whose level is
+# `other-area`, as England's ceremonial counties, stays on its continent. Frozen once shared, as the three are.
+SECOND_LEVEL_PART = Part("World in Flashcards: More Second-Level Subdivisions", 1640320613, "More_Second_Level_Subdivisions",
+                         (f"{TAG_ROOT}::level::{SECOND_LEVEL}",))
+# The countries whose second level the three parts already held when they were first shared, on 2026-12-19: it stays there, so
+# that a learner's part goes on being updated (ruled 2026-12-31 by Jens Nordmark (@nordmarj)). Never add a country.
+SECOND_LEVEL_ON_CONTINENT = frozenset({"BEL", "BGD", "BIH", "CIV", "ESP", "FJI", "FRA", "ITA", "LKA", "MAR", "PHL"})
 # The currencies as a fourth part of their own (ruled 2026-12-22 by Jens Nordmark (@nordmarj): "In the world build + own
 # part"), taken by no tag: every Currency note, and only those. Frozen once shared, as the three are.
 CURRENCY_PART = Part("World in Flashcards: Currencies", 2128700835, "Currencies", ())
+# The physical features likewise, by the same rule. Frozen once shared.
+PHYSICAL_PART = Part("World in Flashcards: Physical Geography", 1412906353, "Physical_Geography", ())
 PART_LIMIT_BYTES = 250_000_000
 
 
 def part_of(note: NoteData) -> Part:
-    """The one part a note belongs to, by its tags; a note in none or in two is refused."""
+    """The one part a note belongs to: :data:`SECOND_LEVEL_PART` by its level tag, unless its country is one of
+    :data:`SECOND_LEVEL_ON_CONTINENT`, else the continent's by its tag. A note in none or in two is refused."""
+    if note.code.country not in SECOND_LEVEL_ON_CONTINENT and any(t in SECOND_LEVEL_PART.tags for t in note.tags):
+        return SECOND_LEVEL_PART
     found = [p for p in PARTS if any(t == tag or t.startswith(tag + "::") for t in note.tags for tag in p.tags)]
     if len(found) != 1:
         raise ValueError(f"{note.code.value} belongs to {len(found)} parts of the deck, not one: {note.tags}")
@@ -259,16 +281,19 @@ def write_parts(
     description: str = "",
     timestamp: int = FIXED_TIMESTAMP,
     currencies=None,
+    features=None,
 ) -> list[tuple[Part, Path, int]]:
-    """Write the world deck's :data:`PARTS` beside it, one ``.apkg`` each; returns each part's file and note count.
-    ``currencies`` (`src.currencies.CurrencySet`) adds :data:`CURRENCY_PART`, the Currency notes alone.
+    """Write the world deck's :data:`PARTS` and :data:`SECOND_LEVEL_PART` beside it, one ``.apkg`` each; returns each part's
+    file and note count.
+    ``currencies`` (`src.currencies.CurrencySet`) adds :data:`CURRENCY_PART`, the Currency notes alone, and
+    ``features`` (`src.physical.FeatureSet`) :data:`PHYSICAL_PART`.
 
     The same notes as the world deck's - GUID, fields, note type - in the same order, so a learner may import any of the
     files over another and get updates, never duplicates. Each file carries only its own notes' media; a picture or map
     two parts share is in both."""
     compose_captions(notes)
     paths = {Path(p).name: p for p in media_paths}
-    members: dict[Part, list[NoteData]] = {p: [] for p in PARTS}
+    members: dict[Part, list[NoteData]] = {p: [] for p in (*PARTS, SECOND_LEVEL_PART)}
     for note in study_order(notes):
         members[part_of(note)].append(note)
     missing = sorted({m for n in notes for m in n.media_basenames} - set(paths))
@@ -276,6 +301,8 @@ def write_parts(
         raise FileNotFoundError(f"{len(missing)} file(s) the notes use are not among the deck's media: {missing[:5]}")
     written = []
     for part, own in members.items():
+        if part is SECOND_LEVEL_PART and not own:
+            continue
         deck = Deck(part.deck_id, part.name, top_description(description))
         out = world_path.with_name(f"{world_path.stem}_{part.suffix}{world_path.suffix}")
         wif_deck.write_package(
@@ -283,12 +310,14 @@ def write_parts(
              for position, n in enumerate(own, start=1)],
             out, decks=[deck], media_paths={paths[m] for n in own for m in n.media_basenames}, timestamp=timestamp)
         written.append((part, out, len(own)))
-    if currencies is not None:
-        deck = Deck(CURRENCY_PART.deck_id, CURRENCY_PART.name, top_description(description))
-        out = world_path.with_name(f"{world_path.stem}_{CURRENCY_PART.suffix}{world_path.suffix}")
-        wif_deck.write_package(currencies.package_notes(deck), out, decks=[deck], media_paths=currencies.media,
+    for part, beside in ((CURRENCY_PART, currencies), (PHYSICAL_PART, features)):
+        if beside is None:
+            continue
+        deck = Deck(part.deck_id, part.name, top_description(description))
+        out = world_path.with_name(f"{world_path.stem}_{part.suffix}{world_path.suffix}")
+        wif_deck.write_package(beside.package_notes(deck), out, decks=[deck], media_paths=beside.media,
                                timestamp=timestamp)
-        written.append((CURRENCY_PART, out, len(currencies.notes)))
+        written.append((part, out, len(beside.notes)))
     return written
 
 
@@ -302,6 +331,7 @@ def write_manifest(
     data: dict[str, str] | None = None,
     media: dict[str, str] | None = None,
     currencies=None,
+    features=None,
 ) -> Path:
     """Audit trail: the deck's contents without opening Anki, and the only record tying
     a flattened media basename back to its region code.
@@ -314,7 +344,8 @@ def write_manifest(
 
     ``data`` - the tables the deck was built from (`src.datalock`: the pinned commit, and the checkout's state) - is
     written only when given, as is ``media``, the pictures' commit (`src.datalock`, ``media.lock``), and
-    ``currencies``, the Currency notes packaged beside the regions (`src.currencies.manifest_section`)."""
+    ``currencies``, the Currency notes packaged beside the regions (`src.currencies.manifest_section`), and
+    ``features``, the Physical Feature notes (`src.physical.manifest_section`)."""
     compose_captions(notes)
     payload = {
         "deck": {"name": deck_name, "deck_id": deck_id_for(deck_name), "model_id": MODEL_ID},
@@ -354,6 +385,10 @@ def write_manifest(
         from .currencies import manifest_section
 
         payload["currencies"] = manifest_section(currencies)
+    if features is not None:
+        from .physical import manifest_section as features_section
+
+        payload["features"] = features_section(features.notes)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=False) + "\n", encoding="utf-8")
     return out_path

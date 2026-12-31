@@ -739,6 +739,21 @@ def test_robots_rules_take_the_longest_match_with_wildcards_and_the_agents_own_g
     own = snapshot.Robots("User-agent: *\nAllow: /\n\nUser-agent: Page-Snapshot\nDisallow: /\n", snapshot.BATCH_AGENT)
     assert not own.allowed("https://a.example/page")
     assert snapshot.Robots("", snapshot.BATCH_AGENT).allowed("https://a.example/anything")
+    named = snapshot.Robots("User-agent: *\n\n# a blank line ends no group\nDisallow: /*;print=\n", snapshot.BATCH_AGENT)
+    assert not named.allowed("https://a.example/page;print=1") and named.allowed("https://a.example/page;x=1")
+
+
+def test_a_hosts_answer_for_its_robots_txt_is_permission_only_where_it_is_read_or_not_there():
+    page = "https://a.example/n?sheet=5"
+    for status in (404, 410):
+        assert snapshot.robots_rules(status, b"", "wif/1.0").allowed(page)
+    for status in (301, 400, 401, 403, 429, 451, 500, 503):
+        rules = snapshot.robots_rules(status, b"", "wif/1.0")
+        assert not rules.allowed(page) and rules.unread == f"HTTP {status}"
+    walled = snapshot.robots_rules(200, _html("Checking your browser.", "Just a moment..."), "wif/1.0")
+    assert not walled.allowed(page) and "bot check" in walled.unread
+    marked = snapshot.robots_rules(200, b"\xef\xbb\xbfUser-agent: *\nDisallow: /*?sheet=\n", "wif/1.0")
+    assert not marked.allowed(page) and marked.allowed("https://a.example/n") and not marked.unread
 
 
 def test_the_agent_names_what_the_client_does_and_nobody():

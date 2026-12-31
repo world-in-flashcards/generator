@@ -152,8 +152,11 @@ def test_a_supply_entry_holds_its_cards_supply_parts_only():
     assert prepared.supply_key(cfg, "c", "w", {"AA-1": [("base", "b"), ("added_lakes", "A")]}) != key
     assert prepared.supply_key(cfg, "C", "w", base) != key                       # the country entry moved
     assert prepared.supply_key(SimpleNamespace(fingerprint=lambda: "g"), "c", "w", base) != key
-    assert prepared.disputed_key(base) is None
-    assert prepared.disputed_key({"AA-1": [("disputed", "d")]}) is not None
+    assert prepared.disputed_key(base, "c") is None
+    listed = {"AA-1": [("disputed", "d")]}
+    assert prepared.disputed_key(listed, "c") == prepared.disputed_key(listed, "c") is not None
+    # The world layer or the card's own outline moved: the lines are computed on one, the areas clipped to the other.
+    assert prepared.disputed_key(listed, "C") != prepared.disputed_key(listed, "c")
 
 
 def test_a_claim_that_moves_a_frame_rebuilds_the_supply_entry_and_moves_that_cards_map_alone(tmp_path):
@@ -277,16 +280,20 @@ def test_a_cards_canvases_and_frame_are_todays(code, run, tmp_path, monkeypatch)
     monkeypatch.setattr(workers, "store_for", lambda cfg: (_ for _ in ()).throw(AssertionError("store built")))
     stats = run.eng.render(rc, tmp_path / f"{code}-m.png")
     assert (tmp_path / f"{code}-m.png").exists()
-    want = dict(TODAY[code])
-    # A card `frame_ring_cards.tsv` lists draws its ring in place of a detail frame smaller than the ring (ruled
-    # 2026-11-20 by Jens Nordmark (@nordmarj)), so it has the marker the recording did not.
+    want = _with_frame_ring(run, code, dict(TODAY[code]))
+    _close(*_as_recorded(json.loads(json.dumps(stats)), want))
+
+
+def _with_frame_ring(run, code: str, want: dict) -> dict:
+    """The recording of a card `frame_ring_cards.tsv` lists: it draws its ring in place of a detail frame smaller than
+    the ring (ruled 2026-11-20 by Jens Nordmark (@nordmarj)), so it has the marker the recording did not."""
     from src import overlaycards
 
     ring_row = overlaycards.load(overlaycards.table_path(run.eng.cfg, overlaycards.FRAME_RING)).get(code)
     if ring_row is not None and ring_row["why"] == "small":
         assert want["has_marker"] is False
         want["has_marker"] = True
-    _close(*_as_recorded(json.loads(json.dumps(stats)), want))
+    return want
 
 
 def _as_recorded(stats: dict, want: dict) -> tuple[dict, dict]:
@@ -343,10 +350,22 @@ def test_a_ported_cards_canvases_and_frame_are_todays(code, run, tmp_path, monke
         raise AssertionError("a BoundaryStore built for a render")
 
     monkeypatch.setattr(engine.Engine, "today", today)
+    from wif_map import render
+
+    drawn, part_rings = [], render.part_rings
+    monkeypatch.setattr(render, "part_rings", lambda *a, **k: drawn.append(part_rings(*a, **k)) or drawn[-1])
     eng = engine.Engine(run.cfg)
     assert eng.wrapped(code) is (code not in eng.lists.defunct)
     stats, want = _as_recorded(json.loads(json.dumps(eng.render(rc, tmp_path / f"{code}-m.png"))), want)
     _close(stats["canvases"], want["canvases"])
+    if not want["has_marker"]:                # some were recorded with their ring
+        want = _with_frame_ring(run, code, want)
+    # A card `part_ring_cards.tsv` lists draws its parts' rings in place of a ring of its own over
+    # `render.PART_RING_MAX_PX`, so it has not the marker the recording did, and is ringed all the same.
+    if code in eng.lists.part_ring_cards and want["has_marker"] and not stats["has_marker"]:
+        rings = drawn[-1]
+        assert len(rings) > 1 and all(radius <= render.PART_RING_MAX_PX for _, radius in rings)
+        want["has_marker"] = False
     for k in FRAME_FIELDS:
         assert stats[k] == pytest.approx(want[k]), k
 

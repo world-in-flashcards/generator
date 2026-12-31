@@ -17,6 +17,8 @@ Every cite `#why` writes is turned into a link, and nothing else is:
   matched on its title or a redirect's (requested 2026-11-22 by Jens Nordmark (@nordmarj), "make the wikipedia links
   more specific": on 2026-11-22, 3,422 such links pointed at the live page); a page the mirror
   does not hold stays as written;
+- **one link for one page**: of a wiki page's revisions the newest, of an address spelled in two ways the first. Two
+  pages of one site read as their addresses, so that no two links of an explanation read the same (:func:`_each_once`);
 - any other bare URL as written, **except a link into the project's private repositories** (:data:`PRIVATE`), which a
   learner could not open.
 
@@ -38,6 +40,7 @@ from __future__ import annotations
 import csv
 import html
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -157,7 +160,7 @@ class Resolver:
         self.unresolved[kind] = self.unresolved.get(kind, 0) + 1
 
     def links(self, text: str) -> list[tuple[str, str]]:
-        """Every cite in one explanation as ``(text, url)``, in the order written, each once."""
+        """Every page one explanation cites as ``(text, url)``, in the order written, each once."""
         out: dict[str, str] = {}
         for match in CITE.finditer(str(text or "")):
             cite = match.group(0)
@@ -182,7 +185,26 @@ class Resolver:
                 out.setdefault(f"https://{host}/w/index.php?oldid={revid}", f"{title} ({host.removesuffix('.org')})")
             else:
                 out.setdefault(cite, _url_text(cite))
-        return [(text, url) for url, text in out.items()]
+        return _each_once([(text, url) for url, text in out.items()])
+
+
+def address(url: str) -> str:
+    """A URL as a reader knows it: no ``https://www.``, no closing slash, its letters unescaped. Equal for two spellings
+    of one address."""
+    return unquote(re.sub(r"^https?://(?:www\.)?", "", url)).rstrip("/")
+
+
+def _each_once(links: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """``links`` with one link for each page, the newest revision of a wiki's, and no two that read the same."""
+    def revision(url: str) -> int:
+        return int(url.partition("?oldid=")[2] or 0)
+
+    pages: dict[tuple[str, str], str] = {}
+    for text, url in links:
+        page = text, text if text.endswith((".wikipedia)", ".wiktionary)")) else address(url)
+        pages[page] = max(pages.get(page, url), url, key=revision)
+    times = Counter(text for text, _page in pages)
+    return [(text if times[text] == 1 else page, url) for (text, page), url in pages.items()]
 
 
 def _title_key(title: str) -> str:

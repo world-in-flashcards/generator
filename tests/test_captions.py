@@ -181,3 +181,17 @@ def test_every_same_level_look_alike_is_named():
             if not names_own_region(caption, name) and other not in referenced_codes(caption):
                 missing.append(f"{pic} does not name {name!r}")
     assert not missing, "\n".join(missing)
+
+
+def slot(field: str) -> str:
+    """The picture a caption field describes, as its file name says it: `descFlag2` -> `f2`."""
+    return field[len("desc")].lower() + field[-1]
+
+
+def test_no_caption_stands_without_its_picture():
+    """A caption is shown with its picture; one whose picture was removed describes nothing."""
+    listed = io.open(datasets.tables("pictures.tsv"), encoding="utf-8-sig", newline="").read().splitlines()[1:]
+    pictures = {Path(line.split("\t")[0]).stem for line in listed}
+    bare = [(row["code"], field) for row in rows() for field in CAPTION_FIELDS
+            if row.get(field, "").strip() not in ("", "-") and f"{row['code']}-{slot(field)}" not in pictures]
+    assert bare == []

@@ -180,7 +180,7 @@ def test_the_table_round_trips_and_refuses_a_bad_row(tmp_path):
         path.write_text(header + bad, encoding="utf-8")
         with pytest.raises(panelrings.PanelRingTableError):
             panelrings.load_cards(path)
-    assert tuple(panelrings.RULES) == render.PANEL_RING_RULES
+    assert tuple(panelrings.RULES) == (*render.PANEL_RING_RULES, "edge")
     assert panelrings.load_cards(tmp_path / "absent.tsv") == {}
 
 
@@ -194,3 +194,32 @@ def test_only_a_listed_card_carries_the_component():
     # Re-measuring moves no key: the component is the rules' version and names alone.
     other = SimpleNamespace(panel_ring_cards={"FIN": {**row, "measured": "2026-11-01", "rings_before": "5"}})
     assert datastamp.DatasetStamp(world="w", _store=other, _cfg=None).key(fin) == stamp.key(fin)
+
+
+def test_the_edge_rule_keys_only_the_cards_whose_row_names_it():
+    from src import datastamp
+
+    plain = datastamp.panel_ring_component()
+    assert datastamp.panel_ring_component("lake,near") == plain
+    assert datastamp.panel_ring_component("near,edge") != plain
+
+
+def test_the_panel_as_drawn_is_measured_on_the_water_it_draws():
+    """`engine.Card.drawn_ring_change`: a scrap that a channel in the drawn water cuts off the region is measured."""
+    from shapely.geometry import LineString
+    from wif_map.engine import Card
+
+    region = MultiPolygon([MAINLAND, SEA_ISLAND])
+    channel = LineString([(-5_000, 95_000), (5_000, 95_000), (5_000, 105_000)]).buffer(700)
+
+    def change(water):
+        card = SimpleNamespace(
+            spec=DEFAULT_SPEC, water=lambda view: {"band": water, "union": water},
+            target_drawn=lambda view, clip: [region],
+            punch=lambda shapes, rows, band: [g if band is None else g.difference(band) for g in shapes],
+            target_full=lambda crs: region)
+        return Card.drawn_ring_change(card, (region, "EPSG:3857", (-50_000, -50_000, 250_000, 250_000)), 300.0)
+
+    assert not change(None)["changed"]
+    cut = change(channel)
+    assert cut["changed"] and cut["rings_before"] == 2 and cut["rings_after"] == 1 and "near" in cut["rules"]

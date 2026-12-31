@@ -373,3 +373,76 @@ def test_a_failed_question_map_set_hands_back_the_sets_that_were_drawn(monkeypat
         cli._render_questions(jobs, workers=1)
     assert failed.value.finished == [("A", {"drawn": "A"})]
     assert isinstance(failed.value.error, questionmaps.OddTileUnlisted)
+
+
+def _timed_store(tmp_path):
+    """A configuration whose prepared store took these seconds over its entries."""
+    import json
+
+    config = RunConfig(build_dir=tmp_path / "build" / "media")
+    for kind, name, total in (("country", "AAA", 1.0), ("supply", "AAA", 0.5), ("country", "BBB", 40.0),
+                              ("country", "BBB-l2", 20.0)):
+        path = tmp_path / "build" / "store" / kind / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"seconds": {"total": total}}), encoding="utf-8")
+    return config
+
+
+class _Pool:
+    """A pool that runs each task as it is submitted, and keeps what it was given."""
+
+    given: list = []
+
+    def __init__(self, max_workers):
+        _Pool.given = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def submit(self, work, batch):
+        from concurrent.futures import Future
+
+        _Pool.given.append(batch)
+        future = Future()
+        future.set_result([(getattr(job, "stem", None) or job.code, {"drawn": True}) for job in batch])
+        return future
+
+
+def _question_jobs(config):
+    """A small and a large country, a tier with tiles, two countries the store has no entry of, and a region map."""
+    from src.codes import Level
+    from src.questionmaps import QuestionJob
+
+    def job(stem, iso3, level=Level.ADM1.value, how=None, cards=3, **more):
+        return QuestionJob(stem, iso3, iso3, level, {}, tuple(range(cards)), "", config, how=how, level=level, **more)
+
+    return [job("AAA", "AAA", cards=90), job("BBB", "BBB"),
+            job("BBB-l2", "BBB", how={"X": "tile", "Y": "tile", "Z": "whole"}), job("CCC", "CCC", cards=5),
+            job("CCD", "CCD", cards=6), job("M49-001", "AAA", Level.COUNTRY.value, members=("AAA", "BBB"))]
+
+
+def test_the_question_maps_start_largest_first_and_come_back_in_job_order(tmp_path, monkeypatch):
+    from src import cli
+
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _Pool)
+    jobs = _question_jobs(_timed_store(tmp_path))
+    done = cli._render_questions(jobs, workers=2)
+    assert [job.stem for batch in _Pool.given for job in batch] == ["BBB-l2", "M49-001", "BBB", "AAA", "CCD", "CCC"]
+    assert done == [(job.stem, {"drawn": True}) for job in jobs]
+
+
+def test_the_maps_start_with_the_country_the_store_took_longest_over(tmp_path, monkeypatch):
+    # AAA has the most cards, BBB the longest coast; CCC and DDD, which the store has no entry of, go by their cards.
+    from src import cli
+
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _Pool)
+    monkeypatch.setattr(cli, "_report", lambda *a: None)
+    config = _timed_store(tmp_path)
+    jobs = [RenderJob(code=f"{c}-{i}", level=1, country=c, out_path="", config=config)
+            for c, n in (("AAA", 5), ("CCC", 2), ("BBB", 2), ("DDD", 3)) for i in range(n)]
+    done = _render_all(jobs, workers=2)
+    assert [batch[0].country for batch in _Pool.given] == ["BBB", "AAA", "DDD", "CCC"]
+    assert list(done) == [job.code for job in jobs]

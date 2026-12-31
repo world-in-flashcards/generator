@@ -518,28 +518,37 @@ def score(comparisons, staging: Path, cache: Path, session=None) -> list[Compari
     The infobox's file goes into ``cache``, never into ``staging`` - it is fetched to be looked
     at, not to be used. A download or render that fails leaves the score empty.
     """
-    from urllib.parse import quote
-
-    from .commons import FILE_PATH
+    from .commons import FileServer, addresses
 
     http = session or requests.Session()
     cache = Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
+
+    def cached(name: str) -> Path:
+        return cache / re.sub(r"[^\w.\-]", "_", name)
+
+    def staged_file(c: Comparison) -> Path | None:
+        return next((p for p in Path(staging).glob(f"{c.code}-{'f1' if c.role == 'flag' else 'e1'}.*")), None)
+
+    wanted = [c.infobox for c in comparisons
+              if c.verdict == DISAGREE and not cached(c.infobox).exists() and staged_file(c) is not None]
+    try:
+        where = addresses(wanted, http)
+    except Exception:                            # noqa: BLE001 - as a failed download: every score stays empty
+        where = {}
+    server = FileServer(http)
     out: list[Comparison] = []
     for c in comparisons:
         if c.verdict != DISAGREE:
             out.append(c)
             continue
-        suffix = "f1" if c.role == "flag" else "e1"
-        ours = next((p for p in Path(staging).glob(f"{c.code}-{suffix}.*")), None)
-        theirs = cache / re.sub(r"[^\w.\-]", "_", c.infobox)
+        ours = staged_file(c)
+        theirs = cached(c.infobox)
         value = None
         try:
             if ours is not None:
                 if not theirs.exists():
-                    response = _get(http, FILE_PATH + quote(c.infobox.replace(" ", "_")), None)
-                    theirs.write_bytes(response.content)
-                    time.sleep(PAUSE_SECONDS)
+                    theirs.write_bytes(server.read(where[c.infobox]))
                 value = image_difference(ours, theirs, cache / "compare")
         except Exception:                        # noqa: BLE001 - any failure means "unsure"
             value = None
@@ -656,7 +665,7 @@ def _get(http, url, params=None, accept=None):
         if response.status_code not in (429, 502, 503, 504):
             response.raise_for_status()
             return response
-        time.sleep(wait_for(response, attempt))
+        time.sleep(wait_for(response, attempt, url))
     response.raise_for_status()
     return response
 

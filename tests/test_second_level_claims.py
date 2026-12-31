@@ -63,6 +63,30 @@ def test_a_country_with_no_second_level_is_measured_as_before(monkeypatch):
     assert [(k, c) for k, c, _n in disputed.measure_units(store)] == [("B99", "XX-02")]
 
 
+def test_an_area_that_is_a_card_is_measured_on_the_cards_own_ground(monkeypatch):
+    # YY-01 is the area, and its own dataset draws it smaller than the areas' does: the surplus lies on XX-BBB alone.
+    monkeypatch.setattr(secondlevel, "units", lambda: {c: _unit(c) for c in ("XX-AAA", "XX-BBB", "XX-CCC")})
+    store = _Store()
+    store.disputed_areas = {"B99": {"case": "whole-card", "held_by": "YY-01", "claimed_by": "XXX", "name": "The Area"}}
+    store.alpha2_to_alpha3 = lambda: {"XX": "XXX", "YY": "YYY"}
+    store.record = lambda code: SimpleNamespace(geometry=box(3, 0, 4, 2))
+    assert {c for _k, c, _n in disputed.measure_units(store)} == {"XX-02", "XX-CCC"}
+    # Held by a country, or no card at all: the areas' own polygon.
+    for row in ({"case": "whole-card", "held_by": "YYY"}, {"case": "held", "held_by": "YY-01"}):
+        assert disputed.measured_ground(store, row, AREA) is AREA
+
+
+def test_a_measured_row_that_no_longer_holds_is_taken_out_and_no_other(tmp_path):
+    path = tmp_path / disputed.UNITS_FILE
+    head, by = "key\tcard\t#why\t#note\n", f"x, {disputed.BY_GEOMETRY} (y)"
+    rows = [f"B99\tXX-02\t\t{by}\n", f"B99\tXX-BBB\t\t{by}\n", "B99\tXX-AAA\tby hand\t\n"]
+    path.write_text(head + "".join(rows), encoding="utf-8")
+    gone = disputed.stale_units(path.read_text(encoding="utf-8"), {("B99", "XX-02")})
+    assert gone == [("B99", "XX-BBB")]
+    disputed.drop_units(path, set(gone))
+    assert path.read_text(encoding="utf-8") == head + rows[0] + rows[2]
+
+
 def test_the_second_levels_cards_are_measured_for_the_claimed_ground_list(monkeypatch):
     monkeypatch.setattr(secondlevel, "units", lambda: {"XX-CCC": _unit("XX-CCC")})
     assert claimedground.tier_codes("XXX") == {"XX-CCC"} and claimedground.tier_codes("YYY") == set()

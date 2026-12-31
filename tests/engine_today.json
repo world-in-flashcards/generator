@@ -97,7 +97,7 @@
     "width": 1626
    },
    "locator": {
-    "crs": "+proj=laea +lat_0=0.041272 +lon_0=-176.494697 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs",
+    "crs": "+proj=laea +lat_0=-0.232725 +lon_0=-177.978455 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs",
     "extent": [
      -6000000.0,
      -6000000.0,
@@ -105,8 +105,8 @@
      6000000.0
     ],
     "reach": [
-     -176.4946971526668,
-     0.0412715017187475,
+     -177.97845514123256,
+     -0.23272508641990003,
      8909.5454429505
     ]
    },
@@ -125,8 +125,8 @@
   "has_inset": true,
   "has_marker": false,
   "height": 768,
-  "parts_framed": 35,
-  "parts_total": 35,
+  "parts_framed": 109,
+  "parts_total": 109,
   "uses_eez": true,
   "width": 1626
  },

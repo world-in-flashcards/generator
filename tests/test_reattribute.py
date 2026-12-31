@@ -204,3 +204,49 @@ def test_a_file_page_names_its_author_as_attribution_or_in_its_own_template(monk
     # The wikitext is asked for only where neither `Artist` nor `Attribution` answered.
     assert [(prop, titles) for _, prop, titles in wiki.asked] == [
         ("imageinfo", "File:Arms.svg|File:Flag.svg|File:Seal.svg"), ("revisions", "File:Arms.svg")]
+
+
+# --- the renders the comparison uses ----------------------------------------------------
+
+
+def test_the_renders_are_asked_of_the_file_server_at_its_pace_and_only_where_it_allows(monkeypatch, tmp_path):
+    from src import commons, pace
+
+    class Answer:
+        status_code, headers = 200, {}
+
+        def __init__(self, content=b"", data=None):
+            self.content, self.data = content, data
+
+        def json(self):
+            return self.data
+
+        def raise_for_status(self):
+            pass
+
+    server = f"https://{commons.FILE_SERVER}"
+    asked, paces = [], []
+
+    class Session:
+        def get(self, url, params=None, **kwargs):
+            asked.append(url)
+            if url.endswith("/robots.txt"):
+                return Answer(b"User-agent: *\nDisallow: /barred/\n")
+            if url.endswith("/w/api.php"):
+                return Answer(data={"query": {"pages": [
+                    {"title": "File:A.svg", "imageinfo": [{"thumburl": f"{server}/thumb/A.png"}]},
+                    {"title": "File:B.svg", "imageinfo": [{"thumburl": f"{server}/barred/B.png"}]}]}})
+            return Answer(b"png")
+
+    class Counted(pace.Pace):
+        def ask(self, send, seconds):
+            paces.append(seconds)
+            return send()
+
+    monkeypatch.setattr(commons, "FILE_PACE", Counted(commons.FILE_SERVER))
+    monkeypatch.setattr(r.time, "sleep", lambda seconds: None)
+    said = []
+    got = r.thumbnails(["A.svg", "B.svg"], tmp_path, Session(), log=said.append)
+    assert set(got) == {"A.svg"} and got["A.svg"].read_bytes() == b"png"
+    assert f"{server}/barred/B.png" not in asked and any("robots.txt disallows" in s for s in said)
+    assert paces == [commons.FILE_PAUSE_SECONDS] * 2, "robots.txt and one render, each at the server's pace"

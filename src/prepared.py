@@ -39,7 +39,7 @@ Every geometry comes through the methods a render calls (`countries`, `lakes`, `
                 `RunConfig.fingerprint` (the waters, the frame and the fallback it stores depend on it), and
                 per card the components of `SUPPLY_PARTS` it carries); beside it, outside the digest, each card's
                 framing component, without which a stored frame is not current (`supply_is_current`)
-    disputed = H(DISPUTED_ENTRY_VERSION, each listed card's `datastamp.disputed_component`)
+    disputed = H(DISPUTED_ENTRY_VERSION, the country entry's digest, each listed card's `datastamp.disputed_component`)
     panel    = H(PANEL_ENTRY_VERSION, the country, supply and disputed digests, the run's fingerprint, and the
                 card's `PANEL_PARTS` - its `panel_zoom.tsv` and `panel_water.tsv` components)
 
@@ -56,7 +56,9 @@ component in none of them is refused. A defunct card (`defunct.tsv`, three, rend
 its own, `country/<CODE>` and `supply/<CODE>` (`defunct_entries`): built from the dataset `defunct_drawn_by` names
 (`country_key`'s ``source``), its siblings those its country has in that dataset, so no live card's entry moves.
 So has a second tier's card (`boundaries.TIER_UNITS`, an other-area card, ruled 2026-11-16 by Jens Nordmark
-(@nordmarj): drawn without the subdivisions inside it, as a country card is): `apart_entries` lists both.
+(@nordmarj): drawn without the subdivisions inside it, as a country card is): `apart_entries` lists both. The cards of
+such a tier that lie side by side as subdivisions do (`boundaries.TIER_JOINED`, England's ceremonial counties and
+Bavaria's districts) share one a country, `country/GBR-a` (`tier_entry`).
 
 **Every map is the engine's** (ruled 2026-11-02 by Jens Nordmark (@nordmarj): "port the 34 to the engine"), and
 a run without the maritime zones is refused (`workers.NO_ZONES`).
@@ -412,10 +414,12 @@ def build_supply(store, cfg, lakes: Lakes, pc: Country, codes: list, key: dict) 
         }
         part = mapparts.ground(store, code)
         if part is not None:
-            # A second-level card of a country drawn in parts: framed on its part (`engine.Card.decide`).
+            # A card of a country drawn in parts: framed on its part (`engine.Card.decide`).
             cards[code.value]["part_frame"] = part
-            # The lakes only its country's tap map draws (`mapparts.country_stem`), read live where an entry lacks them.
-            added_names.update(store.added_lakes_for(mapparts.country_stem(code.country)))
+            # The lakes only its country's tap map draws (`mapparts.tap_map_of`), read live where an entry lacks them.
+            tap_map = mapparts.tap_map_of(code)
+            if tap_map is not None:
+                added_names.update(store.added_lakes_for(tap_map))
         if code.value in outlying:
             cards[code.value]["outlying_zones"] = store.outlying_zones(code)
             cards[code.value]["reefs"] = store.reefs_for(code)
@@ -535,10 +539,11 @@ def build_panel(store, cfg, code, key: dict) -> dict:
 
 # --- the keys -----------------------------------------------------------------------------------------------
 # Which `datastamp.DatasetStamp.parts` component a store entry holds, and which stays in the map's own key.
-STAGE1_PARTS = frozenset({"base", "level0", "subdivision_water", "subdivision_trim", "subdivision_land",
+STAGE1_PARTS = frozenset({"base", "level0", "outline_islands", "subdivision_water", "subdivision_trim", "subdivision_land",
                           "held_claimants", "claimant", "ice_shelf"})
 SUPPLY_PARTS = frozenset({"added_lakes", "held_ground", "outlying", "territorial_sea", "off_canvas", "sea_land",
-                          "archipelago_sea"})
+                          "archipelago_sea",
+                          "tap_lakes"})      # the lakes of a divided country's tap map, stored beside the cards' own
 MAP_PARTS = frozenset({"frame_span", "framing", "disputed", "panel_zoom", "panel_ring", "panel_water",
                        "lake_replaced", "frame_clip", "gap_lakes", "locator_floor",
                        "claimed_ground",    # claimed-but-not-held ground grey, 2026-11-20 (`src/claimedground.py`)
@@ -546,6 +551,11 @@ MAP_PARTS = frozenset({"frame_span", "framing", "disputed", "panel_zoom", "panel
                        "weak_panel",                                        # weak panels declined, 2026-11-21
                        "sea_tint",                                          # the tint left off, 2026-12-19
                        "zone_borders",                                      # the unheld zones' borders, 2026-12-27
+                       "zone_coast",                                        # the zones' copied coast left out, 2026-12-28
+                       "gap_ground", "gap_ground_panel",                    # gap parts kept as ground, 2026-12-28
+                       "gap_rim",                                           # a card's own rim left out, 2026-12-31
+                       "gap_strips", "gap_strips_panel",                    # strips in the sibling fill, 2026-12-28
+                       "own_regions",                                       # a detached card's siblings, 2026-12-28
                        "panel_lake_edge",                                   # lake-edge points, 2026-11-22
                        "part_rings", "frame_growth", "lake_open",           # the map rules, 2026-11-29
                        "map_part"})                                         # a country in parts (`src/mapparts.py`)
@@ -554,7 +564,8 @@ MAP_PARTS = frozenset({"frame_span", "framing", "disputed", "panel_zoom", "panel
 # a question map are keyed on, so listing a frame's first card moves no base (ruled 2026-11-20). A card's part of its
 # country (``map_part``) is among them: a base's key names its canvas, and the question maps stay on the country.
 OVERLAY_ONLY_PARTS = frozenset({"frame_ring", "overlay_above", "panel_own_water", "weak_panel",
-                                "panel_lake_edge", "part_rings", "map_part"})
+                                "panel_lake_edge", "part_rings", "map_part", "gap_ground_panel",
+                                "gap_strips_panel", "own_regions"})
 
 
 def _digest(payload) -> str:
@@ -586,18 +597,19 @@ def country_key(store, cfg, iso3: str, codes: list, geometry_keys: dict, source:
     """``source`` is the dataset of a card drawn from entries of its own (`apart_entries`: a defunct card's
     `defunct_drawn_by`, a second tier's `TIER_UNITS`), ``kind`` which: the country component then names that dataset,
     as `DatasetStamp.parts` keys the card."""
-    from . import boundaries, datastamp
+    from . import boundaries, datastamp, secondlevel
 
     subs = [c for c in codes if not c.is_country]
     parts = {"spec": level_spec(), "world": datastamp.world_component(store, cfg),
              "backfill_table": backfill_constants()}
     if source is not None:
-        parts[kind] = {"cards": [c.value for c in subs], "drawn_by": source}
+        parts[kind] = {"cards": [c.value for c in subs], "drawn_by": store.source_in_key(iso3, source)}
     if subs:
         parts["coverage"] = coverage_component()
         parts["country"] = datastamp.country_component(store, cfg, iso3, source)
-        if any(row.get("country") == iso3 for row in (getattr(store, "subdivision_water", None) or {}).values()):
-            parts["subdivision_water"] = datastamp.subdivision_water_component(store, iso3)
+        second = any(secondlevel.is_unit(c) for c in subs)
+        if datastamp.subdivision_water_rows(store, iso3, second):
+            parts["subdivision_water"] = datastamp.subdivision_water_component(store, iso3, second)
         if iso3 in (getattr(store, "subdivision_trim", None) or {}):
             parts["subdivision_trim"] = datastamp.subdivision_trim_component(store, iso3)
         if iso3 in (getattr(store, "subdivision_land", None) or {}):
@@ -610,6 +622,8 @@ def country_key(store, cfg, iso3: str, codes: list, geometry_keys: dict, source:
     table = getattr(store, "level0", None)
     if table is not None and iso3 in table.rows:
         parts["level0"] = datastamp.level0_component(store, iso3)
+    if iso3 in (getattr(store, "outline_island_countries", None) or {}):
+        parts["outline_islands"] = datastamp.outline_islands_component(store, cfg, iso3)
     if getattr(cfg, "eez_path", None) is not None and getattr(store, "disputed_seas", None) \
             and store.held_sea_rows(iso3):
         # The contested and joint seas the country holds, in its own waters (`disputed_seas.tsv`).
@@ -655,10 +669,12 @@ def panel_key(cfg, entries: dict, parts: list) -> dict:
                    "card": {n: v for n, v in parts if n in PANEL_PARTS}})
 
 
-def disputed_key(card_parts: dict) -> dict | None:
-    """None for a country with no listed card: it has no disputed entry."""
+def disputed_key(card_parts: dict, country_digest: str) -> dict | None:
+    """None for a country with no listed card: it has no disputed entry. ``country_digest`` is the country entry's: the
+    line changes are computed on the world layer (`BoundaryStore.disputed_lines`), whose component that key holds, and
+    the areas a card holds are clipped to its own outline (`disputed_overlays`), whose geometry key it holds."""
     comps = {code: dict(parts)["disputed"] for code, parts in sorted(card_parts.items()) if "disputed" in dict(parts)}
-    return _keyed({"version": DISPUTED_ENTRY_VERSION, "cards": comps}) if comps else None
+    return _keyed({"version": DISPUTED_ENTRY_VERSION, "country_entry": country_digest, "cards": comps}) if comps else None
 
 
 # --- the plan, the build ------------------------------------------------------------------------------------
@@ -748,6 +764,16 @@ def tier_entries(store, iso3: str) -> list:
             for value, dataset in sorted(TIER_UNITS.items()) if country_of(value) == iso3]
 
 
+def tier_entry(code: str, iso3: str) -> str:
+    """The entry an other-area card is drawn from: its own, named after it, or for a card that is a dataset's units
+    taken as one (`boundaries.TIER_JOINED`) the one entry its country's such cards share, ``GBR-a`` (`media.tier_stem`),
+    as a second level's cards share theirs: each is the others' sibling."""
+    from . import media
+    from .boundaries import TIER_JOINED
+
+    return media.tier_stem(iso3, "other-area") if code in TIER_JOINED else code
+
+
 def second_level_entry(iso3: str) -> str:
     """``"BEL"`` -> ``BEL-l2``: the one entry a country's second-level cards are drawn from (`second_level_entries`),
     named so no card code or alpha-3 can be it."""
@@ -776,15 +802,29 @@ def apart_entries(store, iso3: str) -> list:
             + [(c, s, "second_level") for c, s in second_level_entries(store, iso3)])
 
 
-def plan(store, cfg, countries, stamp=None, root: Path | None = None) -> Plan:
+def plan(store, cfg, countries, stamp=None, root: Path | None = None, parts: dict | None = None) -> Plan:
     """Every entry's key for these countries - and for their defunct cards' own entries, and each wrapped panel's
-    - and which are stale on disk. Keys only; nothing is built."""
-    from . import codes as codes_mod, datastamp, media
+    - and which are stale on disk. Keys only; nothing is built. ``parts``: a country's `plan_country` made in another
+    process from the same data (`startup.warm`), taken where it is given."""
+    from . import datastamp
 
     root = Path(root) if root is not None else store_dir(cfg)
     stamp = stamp if stamp is not None else datastamp.dataset_stamp(store, cfg)
     wk = world_key(store, cfg)
     sk = sea_key(store, cfg, wk["digest"])
+    out, card_parts, defunct = {}, {}, {}
+    for iso3 in sorted(set(countries)):
+        made = (parts or {}).get(iso3) or plan_country(store, cfg, iso3, stamp, root)
+        for whole, own in zip((out, card_parts, defunct), made):
+            whole.update(own)
+    return Plan(root, wk, sk, built_digest(entry_path(root, "world")) != wk["digest"],
+                built_digest(entry_path(root, "sea")) != sk["digest"], out, card_parts, defunct)
+
+
+def plan_country(store, cfg, iso3: str, stamp, root: Path) -> tuple[dict, dict, dict]:
+    """One country's share of a :class:`Plan`: its ``countries``, ``card_parts`` and ``defunct``."""
+    from . import codes as codes_mod, datastamp, media
+
     world_comp = datastamp.world_component(store, cfg)
     out, card_parts, defunct = {}, {}, {}
 
@@ -804,7 +844,7 @@ def plan(store, cfg, countries, stamp=None, root: Path | None = None) -> Plan:
         drawn_here = [c for c in codes if cards is None or c.value in cards]
         card_parts.update({c.value: parts[c.value] for c in drawn_here})
         su = supply_key(cfg, ck["digest"], world_comp, parts)
-        dk = disputed_key(parts)
+        dk = disputed_key(parts, ck["digest"])
         stale = []
         if built_digest(entry_path(root, "country", name)) != ck["digest"]:
             stale.append("country")
@@ -823,25 +863,30 @@ def plan(store, cfg, countries, stamp=None, root: Path | None = None) -> Plan:
                     stale.append(f"panel:{c.value}")
         out[name] = CountryPlan(iso3, codes, ck, su, dk, stale, weight, name, source, panels)
 
-    for iso3 in sorted(set(countries)):
-        one(iso3, card_codes(store, iso3), iso3)
-        country = None
-        for code, source, kind in apart_entries(store, iso3):
-            country = country or codes_mod.parse_one(iso3, store.alpha2_to_alpha3())
-            if kind == "second_level":
-                continue
-            one(iso3, [country, code], code.value, source, cards={code.value}, kind=kind)
-            defunct[code.value] = code.value
-        # The second level: one entry for all of a country's second-level cards (`second_level_entry`).
-        tier = [code for code, _ in second_level_entries(store, iso3)]
-        if tier:
-            from . import secondlevel
+    one(iso3, card_codes(store, iso3), iso3)
+    country = None
+    shared: dict = {}
+    for code, source, kind in apart_entries(store, iso3):
+        country = country or codes_mod.parse_one(iso3, store.alpha2_to_alpha3())
+        if kind == "second_level":
+            continue
+        name = tier_entry(code.value, iso3) if kind == "tier" else code.value
+        defunct[code.value] = name
+        if name != code.value:
+            shared.setdefault((name, source, kind), []).append(code)
+            continue
+        one(iso3, [country, code], code.value, source, cards={code.value}, kind=kind)
+    for (name, source, kind), group in shared.items():
+        one(iso3, [country, *group], name, source, cards={c.value for c in group}, kind=kind)
+    # The second level: one entry for all of a country's second-level cards (`second_level_entry`).
+    tier = [code for code, _ in second_level_entries(store, iso3)]
+    if tier:
+        from . import secondlevel
 
-            name = second_level_entry(iso3)
-            one(iso3, [country, *tier], name, secondlevel.SOURCE, cards={c.value for c in tier}, kind="second_level")
-            defunct.update({c.value: name for c in tier})
-    return Plan(root, wk, sk, built_digest(entry_path(root, "world")) != wk["digest"],
-                built_digest(entry_path(root, "sea")) != sk["digest"], out, card_parts, defunct)
+        name = second_level_entry(iso3)
+        one(iso3, [country, *tier], name, secondlevel.SOURCE, cards={c.value for c in tier}, kind="second_level")
+        defunct.update({c.value: name for c in tier})
+    return out, card_parts, defunct
 
 
 def map_key(plan_: Plan, code, base: bool = False) -> str:
@@ -940,14 +985,19 @@ def build_country_entries(cfg, root: str, iso3: str, codes: list[str], keys: dic
 def _cost(root: Path, cp: CountryPlan) -> float:
     """How long a country's entries took last time (largest first), else its cards' vertices: on the first build
     of 2026-11-02 the card count put Canada (13 cards, 875 s) 276th of 276 and the run waited 9 minutes on it."""
-    total = 0.0
+    return sum(1e-4 * cp.weight if seconds is None else seconds for seconds in entry_seconds(root, cp.entry))
+
+
+def entry_seconds(root: Path, name: str) -> list[float | None]:
+    """How long the country and the supply entry named ``name`` took to build; None for one not on disk."""
+    out: list[float | None] = []
     for kind in ("country", "supply"):
-        meta = entry_path(root, kind, cp.entry).with_suffix(".json")
+        meta = entry_path(root, kind, name).with_suffix(".json")
         try:
-            total += float(json.loads(meta.read_text(encoding="utf-8"))["seconds"]["total"])
+            out.append(float(json.loads(meta.read_text(encoding="utf-8"))["seconds"]["total"]))
         except (OSError, ValueError, KeyError, TypeError):
-            total += 1e-4 * cp.weight
-    return total
+            out.append(None)
+    return out
 
 
 def ensure(store, cfg, countries, stamp=None, jobs: int | None = None, log=print, root: Path | None = None) -> Plan:
@@ -1073,8 +1123,14 @@ def own_card_parts(store, cfg, code) -> list:
     `SUPPLY_PARTS`: the stored card's ``eez`` flag moves), ``sea_tint`` on a card `sea_tint_cards.tsv` lists
     (`MAP_PARTS`), ``zone_borders`` on a card `zone_border_maps.tsv` lists (`MAP_PARTS`; its frame's base draws them,
     so the base's key holds it too), ``map_part`` on a second-level card framed on its part of the country (`mapparts.component`,
-    `MAP_PARTS`). Empty on every other card, whose key is unchanged."""
-    from . import mapparts, seatint, workers, zoneborders
+    `MAP_PARTS`), ``zone_coast`` on a card `zone_coast_maps.tsv` lists (`MAP_PARTS`, its base too), ``gap_ground`` and
+    ``gap_ground_panel`` on a card `gap_ground_cards.tsv` lists for its main map or its detail panel
+    (`gapground.component`, `MAP_PARTS`), ``gap_rim`` on one it lists for its own rim (`MAP_PARTS`), ``tap_lakes`` on a card of a country drawn in parts whose tap map
+    `added_lakes.tsv` lists (`SUPPLY_PARTS`: the entry stores those lakes too), ``gap_strips`` and ``gap_strips_panel``
+    on a card `gap_strip_cards.tsv` lists
+    for them (`gapstrips.component`, `MAP_PARTS`), ``own_regions`` on a card `own_region_cards.tsv` lists (`MAP_PARTS`).
+    Empty on every other card, whose key is unchanged."""
+    from . import gapground, gapstrips, mapparts, ownregions, seatint, workers, zoneborders, zonecoast
 
     out = []
     if code.value in locator_floor_cards(cfg):
@@ -1094,10 +1150,42 @@ def own_card_parts(store, cfg, code) -> list:
         out.append(("sea_tint", {"algorithm": seatint.ALGORITHM_VERSION}))
     if code.value in zoneborders.cards(cfg):
         out.append(("zone_borders", zoneborders.component()))
+    if code.value in zonecoast.cards(cfg):
+        out.append(("zone_coast", zonecoast.component(cfg)))
+    ground = gapground.cards(cfg).get(code.value)
+    if ground is not None:
+        # The parts of the gap kept as ground (`src/gapground.py`): the main map's in its frame's base too.
+        if ground["main"]:
+            out.append(("gap_ground", gapground.component(ground["main"])))
+        if ground["panel"]:
+            out.append(("gap_ground_panel", gapground.component(ground["panel"])))
+        if ground["rim"]:                   # left out of the main map, so of its frame's base, and of the panel
+            out.append(("gap_rim", gapground.component(ground["rim"])))
+    strips = gapstrips.cards(cfg).get(code.value, ())
+    # The strips no unit holds in the sibling fill (`src/gapstrips.py`): the main map's in its frame's base too.
+    if "main" in strips:
+        out.append(("gap_strips", gapstrips.component(cfg, code.country)))
+    if "panel" in strips:
+        out.append(("gap_strips_panel", gapstrips.component(cfg, code.country)))
+    if code.value in ownregions.cards(cfg):
+        out.append(("own_regions", ownregions.component()))
     part = mapparts.component(store, code)
     if part is not None:
         out.append(("map_part", part))
+        lakes = _tap_lakes_component(store, mapparts.country_stem(code.country))
+        if lakes is not None:
+            out.append(("tap_lakes", lakes))
     return out
+
+
+def _tap_lakes_component(store, stem: str) -> str | None:
+    """`datastamp.added_lakes_component` of a divided country's tap map, once per store; None where it lists no lake."""
+    from . import datastamp
+
+    memo = store.__dict__.setdefault("_tap_lakes_keys", {})
+    if stem not in memo:
+        memo[stem] = datastamp.added_lakes_component(store, stem) if store.added_lakes_for(stem) else None
+    return memo[stem]
 
 
 # --- the command --------------------------------------------------------------------------------------------

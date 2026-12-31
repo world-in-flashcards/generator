@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import geopandas as gpd
+import pandas as pd
 import pytest
 from shapely.geometry import Point, box
 
@@ -30,6 +31,7 @@ HEADER = "lake\tpoints\tcards\treason\tevidence\n"
 LAKE = box(30.0, -13.0, 30.4, -12.6)            # about 44 x 44 km
 OTHER = box(31.0, -13.0, 31.2, -12.8)
 INNER = box(30.1, -12.9, 30.2, -12.8)            # an Overture polygon nested in LAKE
+AGAIN = box(30.002, -13.0, 30.4, -12.6)          # LAKE traced a second time, a little off
 
 
 def _write(tmp_path, text):
@@ -112,6 +114,36 @@ def test_a_point_in_two_polygons_stops_the_card(tmp_path):
     store = _store(tmp_path, point=(30.15, -12.85), water=(LAKE, INNER))
     with pytest.raises(LookupError, match="lies in 2 Overture water polygons"):
         store.added_lake("the lake")
+
+
+@pytest.mark.parametrize("water", [(LAKE, AGAIN), (AGAIN, LAKE), (LAKE, AGAIN, AGAIN)])
+def test_a_lake_held_twice_is_the_outline_with_the_lower_id(tmp_path, water):
+    """Overture has some lakes as a lake and again as a reservoir: one lake, not two (ruled 2026-12-30 by Jens Nordmark
+    (@nordmarj))."""
+    got = _store(tmp_path, water=water).added_lake("the lake")
+    assert list(got["id"]) == ["w0"] and got.geometry.iloc[0].equals(water[0])
+
+
+def test_a_pool_inside_a_lake_held_twice_still_stops_the_card(tmp_path):
+    store = _store(tmp_path, point=(30.15, -12.85), water=(LAKE, AGAIN, INNER))
+    with pytest.raises(LookupError, match="lies in 2 Overture water polygons"):
+        store.added_lake("the lake")
+
+
+def test_near_identical_is_a_share_of_the_joint_ground():
+    def shifted(by):                                  # two unit squares ``by`` apart share (1 - by) of (1 + by)
+        return boundaries.near_identical(box(0, 0, 1, 1), box(by, 0, 1 + by, 1))
+
+    assert shifted(0) and shifted(0.05) and not shifted(0.06)
+    assert not boundaries.near_identical(LAKE, INNER) and not boundaries.near_identical(LAKE, OTHER)
+    assert not boundaries.near_identical(box(0, 0, 1, 1), box(5, 0, 6, 1))        # of one size, elsewhere
+
+
+def test_water_with_no_lake_held_twice_is_the_very_same_frame():
+    frame = gpd.GeoDataFrame({"id": ["b", "a", "c"]}, geometry=[LAKE, INNER, OTHER], crs=WGS84)
+    assert boundaries.without_twins(frame) is frame
+    twice = gpd.GeoDataFrame({"id": ["b", "a", "c"]}, geometry=[LAKE, AGAIN, OTHER], crs=WGS84)
+    assert list(boundaries.without_twins(twice)["id"]) == ["a", "c"]
 
 
 def test_an_unlisted_card_gets_the_very_same_frame(tmp_path):
@@ -349,12 +381,13 @@ def test_no_added_lake_is_one_natural_earth_already_draws_nor_another_row():
 
     store = _live_store()
     ne = store.lakes().to_crs(WGS84)
-    seen = {}
+    seen, drawn = {}, []
     for lake in sorted(store.added_lakes):
         got = store.added_lake(lake)
         for oid in got["id"]:
             assert oid not in seen, (lake, seen.get(oid))
             seen[oid] = lake
+        drawn.append(got)
         whole = got.geometry.union_all()
         near = ne[ne.intersects(whole)]
         under = 0.0
@@ -363,6 +396,9 @@ def test_no_added_lake_is_one_natural_earth_already_draws_nor_another_row():
             under = area(whole.intersection(near.geometry.union_all())) / area(whole)
         limit = MAX_NE_SHARE if RULE_MARK in store.added_lakes[lake]["reason"] else 0.05
         assert under < limit, (lake, round(under, 3))
+    # Nor the second outline of a lake another row draws.
+    drawn = pd.concat(drawn, ignore_index=True)
+    assert len(boundaries.without_twins(drawn)) == len(drawn)
 
 
 def test_natural_earths_lago_di_como_is_lake_maggiore_and_the_added_como_is_como():

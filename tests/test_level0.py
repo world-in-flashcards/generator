@@ -54,7 +54,11 @@ def test_the_committed_table_follows_the_rulings():
     assert set(table.held["ruled"]) == {"TKM"}
     assert "Jens Nordmark (@nordmarj)" in table.held["ruled"]["TKM"]["reason"]
     assert table.source("TKM") == "ne"
-    assert len(table.rows) == 67
+    assert len(table.rows) == 69
+    # Ruled 2026-12-28 by Jens Nordmark (@nordmarj): Spain and Fiji, which Natural Earth passes, take the outline that
+    # follows their units: Natural Earth draws Ceuta at twice its size and Fiji's islands a kilometre or more off.
+    assert table.source("ESP") == "gb" and table.source("FJI") == "ovt"
+    assert all(table.rows[c]["reason"].startswith("ruled 2026-12-28 by Jens Nordmark (@nordmarj)") for c in ("ESP", "FJI"))
     # Ruled 2026-10-27 by Jens Nordmark (@nordmarj): the Congo, which Natural Earth passes, takes the
     # World Bank, the line Overture's subdivisions follow since 2026-09-23.1.
     assert table.source("COG") == "wb" and table.key("COG") == "COG"

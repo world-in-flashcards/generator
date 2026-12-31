@@ -6,15 +6,19 @@ here launches, contacts or imports into a running Anki.
 
 import base64
 import hashlib
+import html
 import json
+import re
 import sqlite3
 import zipfile
+from pathlib import Path
 
+import pytest
 from shapely.geometry import Point
 
 from src.boundaries import RegionRecord
 from src.codes import parse_one
-from src.deck import write_manifest, write_package
+from src.deck import ACKNOWLEDGEMENT, LICENCE_NOTE, SOURCES_LIST, write_manifest, write_package
 from wif_deck.package import deck_id_for
 from wif_deck.region import MODEL_ID, _templates
 from src.notes import build_note
@@ -410,6 +414,22 @@ def test_the_top_level_deck_is_packaged_with_the_sources(tmp_path):
     assert {did for (did,) in read_collection(apkg, "select did from cards")} == {DEFAULT_DECK_ID}
 
 
+def test_the_websites_credits_page_names_every_source_the_deck_does():
+    # Every capitalised word and address of the deck's statement, less its headings and what it says of its own cards
+    # ("Sources").
+    repo = Path(__file__).resolve().parents[1]
+    page = repo.with_name(repo.name.replace("generator", "website")) / "src/pages/About.svelte"
+    if not page.exists():
+        pytest.skip("no website checkout beside this one")
+    text = page.read_text(encoding="utf-8")
+    ours = html.unescape(re.sub(r"<b>.*?</b>|<[^>]+>", " ", SOURCES_LIST + LICENCE_NOTE + ACKNOWLEDGEMENT))
+    links = set(re.findall(r"https?://[^\s,;)]+", ours))
+    names = set(re.findall(r"\b[A-Z][\w-]*", re.sub(r'https?://\S+|"[^"]*"', " ", ours)))
+    assert len(links) > 5 and len(names) > 50
+    assert {link for link in links if link not in text} == set()
+    assert {name for name in names if not re.search(rf"\b{re.escape(name)}\b", text)} == set()
+
+
 def test_question_maps_drop_the_sea_tint():
     """No question map shows the sea tint (ruled 2026-11-20 by Jens Nordmark (@nordmarj)): both sides of the click card
     remove the group stroked in the renderer's zone-edge colour from the map they read in, and only that group carries
@@ -639,6 +659,31 @@ def test_the_parts_names_and_ids_never_change():
     assert all(deck_id_for(p.name) == p.deck_id for p in PARTS)
 
 
+def test_the_second_level_shared_first_stays_on_its_continent_and_the_rest_is_a_part_of_its_own(tmp_path):
+    """Ruled 2026-12-30 and 2026-12-31 by Jens Nordmark (@nordmarj): the world deck holds every card; a second level the three
+    parts held when they were first shared stays in them, and every other country's goes into one more part. An area within a
+    country that is no second-level unit stays on its continent."""
+    from src.deck import PARTS, SECOND_LEVEL_ON_CONTINENT, SECOND_LEVEL_PART, part_of, write_parts
+
+    assert SECOND_LEVEL_ON_CONTINENT == {"BEL", "BGD", "BIH", "CIV", "ESP", "FJI", "FRA", "ITA", "LKA", "MAR", "PHL"}
+    notes, media = make_notes(tmp_path, codes=("FIN", "ITA", "GBR", "JPN"))
+    by = {n.code.value: n for n in notes}
+    for code, level in (("ITA", "second-level-subdivision"), ("GBR", "other-area"), ("JPN", "second-level-subdivision")):
+        by[code].tags = [t for t in by[code].tags if "::level::" not in t] + [f"WiF::level::{level}"]
+    assert {c: part_of(n).suffix for c, n in by.items()} == {
+        "FIN": "Europe", "GBR": "Europe", "ITA": "Europe", "JPN": "More_Second_Level_Subdivisions"}
+    world = tmp_path / "World.apkg"
+    write_package(notes, media, world)
+    written = write_parts(notes, media, world)
+    query = "select guid, flds, tags, mid from notes"
+    rows = {part: read_collection(path, query) for part, path, _ in written}
+    assert sorted(r for part in rows.values() for r in part) == sorted(read_collection(world, query))
+    assert {r[0] for r in rows[SECOND_LEVEL_PART]} == {by["JPN"].guid}
+    assert {r[0] for part in PARTS for r in rows.get(part, []) if "second-level" in r[2]} == {by["ITA"].guid}
+    assert (SECOND_LEVEL_PART.name, SECOND_LEVEL_PART.deck_id) == ("World in Flashcards: More Second-Level Subdivisions", 1640320613)
+    assert deck_id_for(SECOND_LEVEL_PART.name) == SECOND_LEVEL_PART.deck_id
+
+
 def test_a_note_in_no_part_is_refused_and_a_partial_build_is_not_the_world(tmp_path):
     import pytest
 
@@ -730,6 +775,53 @@ def test_the_currencies_never_go_under_another_top_level_deck(tmp_path):
     notes, media = make_notes(tmp_path, codes=("FIN",))
     with pytest.raises(ValueError, match="not a subdeck of 'T'"):
         write_package(notes, media, tmp_path / "x.apkg", deck_name="T::Test", currencies=_currency_set(tmp_path))
+
+
+def _feature_set(tmp_path):
+    """Two Physical Feature notes, as `src.physical.build` gives them."""
+    from wif_deck.physical import FIELD_NAMES
+
+    from src import physical
+
+    notes = []
+    for key, name in (("P000001", "A Sea"), ("P000002", "A Lake")):
+        drawn = tmp_path / f"{key}-m.svg"
+        drawn.write_text("<svg/>", encoding="utf-8")
+        fields = dict.fromkeys(FIELD_NAMES, "") | {"placeEng": name, "map": f'<img src="{drawn.name}">'}
+        assert set(fields) == set(FIELD_NAMES)
+        notes.append(physical.FeatureNote(key=key, guid=f"guid-{key}", fields=fields, tags=[], media=[drawn]))
+    return physical.FeatureSet(notes)
+
+
+def test_the_world_deck_carries_the_physical_features_after_the_currencies_and_in_a_part_of_their_own(tmp_path):
+    from wif_deck.package import PHYSICAL_DECK_ID, PHYSICAL_DECK_NAME
+
+    from src.deck import CURRENCY_PART, PARTS, PHYSICAL_PART, write_parts
+
+    notes, media = make_notes(tmp_path, codes=("FIN", "NOR"))
+    money, waters = _currency_set(tmp_path), _feature_set(tmp_path)
+    world = tmp_path / "World.apkg"
+    write_package(notes, media, world, currencies=money, features=waters)
+    decks = {d["id"]: d["name"] for d in json.loads(read_collection(world, "select decks from col")[0][0]).values()}
+    assert decks[PHYSICAL_DECK_ID] == PHYSICAL_DECK_NAME
+    cards = read_collection(world, "select n.guid, c.did, c.due from cards c join notes n on n.id = c.nid")
+    water = [due for guid, did, due in cards if did == PHYSICAL_DECK_ID]
+    assert {g for g, did, _ in cards if did == PHYSICAL_DECK_ID} == {"guid-P000001", "guid-P000002"}
+    assert min(water) > max(due for guid, did, due in cards if did != PHYSICAL_DECK_ID)
+    with zipfile.ZipFile(world) as zf:
+        assert {"P000001-m.svg", "P000002-m.svg"} <= set(json.loads(zf.read("media")).values())
+
+    written = write_parts(notes, media, world, currencies=money, features=waters)
+    assert [p for p, _, _ in written] == [*PARTS, CURRENCY_PART, PHYSICAL_PART]
+    _, path, count = written[-1]
+    assert path.name == "World_Physical_Geography.apkg" and count == 2
+    assert {did for (did,) in read_collection(path, "select did from cards")} == {PHYSICAL_PART.deck_id}
+    assert len({p.deck_id for p, _, _ in written} | {PHYSICAL_DECK_ID}) == len(written) + 1
+
+    plain = json.loads(write_manifest(notes, tmp_path / "a.json", "World in Flashcards::Regions", "fp").read_text(encoding="utf-8"))
+    full = json.loads(write_manifest(notes, tmp_path / "b.json", "World in Flashcards::Regions", "fp",
+                                     features=waters).read_text(encoding="utf-8"))
+    assert "features" not in plain and [n["key"] for n in full["features"]["notes"]] == ["P000001", "P000002"]
 
 
 def test_the_currency_parts_name_and_id_never_change():

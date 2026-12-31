@@ -287,6 +287,57 @@ def test_a_host_that_refuses_is_not_asked_again(home, gif):
     assert f"{UPLOAD}/2/Norway.png" not in web.asked
 
 
+def refusing(home, gif, *answers, backoff=(0, 0, 0)):
+    """A run for the pictures whose first Wikimedia file gets ``answers``: its result, the web and what was slept."""
+    slept, web = [], Web({**everything(gif), f"{UPLOAD}/1/Sweden.svg": list(answers)})
+    hosts = government.Hosts(web, sleep=slept.append, clock=lambda: sum(slept), backoff=backoff, log=lambda _t: None)
+    code, missing = run(home, fetch.Net(hosts, lambda wanted: {}), "--pictures")
+    return code, missing, web, slept
+
+
+def test_a_host_that_says_not_now_is_asked_again_after_the_pause_it_asks_for(home, gif):
+    code, missing, web, slept = refusing(home, gif, Response(b"", 429, {"Retry-After": "90"}), Response(SWE))
+    assert (code, missing) == (0, []) and 90 in slept
+    assert min(s for s in slept if s) == fetch.WIKIMEDIA_DELAY
+
+
+@pytest.mark.parametrize("answers", (
+    [Response(b"", 429, {"Retry-After": "121"})], [Response(b"", 503, {"Retry-After": "soon"})],
+    [Response(b"", 429, {"Retry-After": "5"}), Response(b"", 503)]))
+def test_a_long_pause_or_a_second_refusal_leaves_that_host_and_the_others_are_asked(home, gif, answers):
+    count = len(answers)
+    code, missing, web, _ = refusing(home, gif, *answers)
+    assert code == 1 and web.asked.count(f"{UPLOAD}/1/Sweden.svg") == count
+    assert {r["file"] for r in missing} == {"assets/media/SWE-f1.svg", "data/commons/NOR-f1.png"}
+    assert all("not asked again in this run" in r["reason"] for r in missing)
+    assert f"{UPLOAD}/2/Norway.png" not in web.asked and GIF in web.asked
+
+
+def test_a_robots_txt_refused_for_now_is_not_a_file_for_a_person_to_download(home, gif):
+    client, web = net({**everything(gif), "https://upload.wikimedia.org/robots.txt": Response(b"", 429)})
+    _code, missing = run(home, client, "--pictures")
+    assert {r["file"] for r in missing} == {"assets/media/SWE-f1.svg", "data/commons/NOR-f1.png"}
+    assert all("robots.txt was not read (HTTP 429)" in r["reason"] and "a person" not in r["reason"] for r in missing)
+
+
+def test_a_wiki_that_asks_for_a_long_pause_is_not_asked_for_another_history(home, gif):
+    from src import pace
+
+    asked = []
+
+    def versions(wanted):
+        asked.append(wanted)
+        raise pace.ServerStop("commons.wikimedia.org answered 429 (Retry-After: 600)")
+
+    pages = {**everything(gif), f"{UPLOAD}/1/Sweden.svg": b"another", f"{UPLOAD}/2/Norway.png": b"another"}
+    table = home[0] / "tables/pictures.tsv"
+    table.write_text(table.read_text(encoding="utf-8").replace("Norway.png\t\t", "Norway.png\tV\t"), encoding="utf-8")
+    client, web = net(pages, versions)
+    code, missing = run(home, client, "--pictures")
+    assert code == 1 and len(asked) == 1 and GIF in web.asked
+    assert len(missing) == 2 and all("Retry-After: 600" in r["reason"] for r in missing)
+
+
 def test_robots_txt_is_obeyed(home, gif):
     robots = b"User-agent: *\nDisallow: /"
     client, web = net({**everything(gif), "https://gadm.example/robots.txt": robots})

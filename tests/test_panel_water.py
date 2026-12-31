@@ -110,7 +110,7 @@ def test_the_wrapped_detail_panel_is_handed_the_cards_reader(monkeypatch):
               "eez_geometry": None, "panel_water": reader, "ice_shelves": None, "panel_rings": None,
               "panel_zoom": None}
     card = SimpleNamespace(panel_inputs=lambda detached: inputs, overlays=None, border_lines=None,
-                           spec=DEFAULT_SPEC, code="AAA",
+                           spec=DEFAULT_SPEC, code="AAA", card={},
                            eng=SimpleNamespace(lists=SimpleNamespace(panel_own_water_cards=frozenset(),
                                                                      panel_lake_edge_cards=frozenset())))
     plan = {"detached": False, "reefs": None, "detail_subject": (ISLAND, None, (0.0, 0.0, 1000.0, 1000.0))}

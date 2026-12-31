@@ -48,7 +48,7 @@ import sys
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, unquote, urljoin, urlparse, urlsplit
 
 from . import mirror
 from . import datasets
@@ -893,9 +893,11 @@ BATCH_SETTLED = ("stored", "held", "already", "robots", "social", "skipped-host"
 class Robots:
     """One robots.txt as RFC 9309 reads it, for one product token: the groups naming the token, else the `*`
     groups; of the rules that match a path the longest decides, `Allow` winning a tie; `*` matches any run of
-    characters and a closing `$` the end. No rule, no robots.txt: allowed."""
+    characters and a closing `$` the end. No rule, no robots.txt: allowed. ``unread`` says why a robots.txt that is
+    there could not be read: then nothing is allowed."""
 
-    def __init__(self, text: str, agent: str) -> None:
+    def __init__(self, text: str, agent: str, unread: str = "") -> None:
+        self.unread = unread
         token = agent.split("/")[0].strip().lower()
         groups: list[tuple[list[str], list[tuple[str, str]], list[float]]] = []
         naming = False
@@ -933,7 +935,9 @@ class Robots:
         return re.match(body + ("$" if anchored else ""), unquote(target), re.S) is not None
 
     def allowed(self, url: str) -> bool:
-        parts = urlparse(url)
+        if self.unread:
+            return False
+        parts = urlsplit(url)                          # `;parameters` stay in the path, where a rule may name them
         target = (parts.path or "/") + ("?" + parts.query if parts.query else "")
         if target == "/robots.txt":
             return True
@@ -942,6 +946,22 @@ class Robots:
             if self._matches(pattern, target) and (len(pattern) > best or (len(pattern) == best and kind == "allow")):
                 best, verdict = len(pattern), kind == "allow"
         return verdict
+
+
+def robots_rules(status: int, raw: bytes, agent: str) -> Robots:
+    """The rules a host's answer for its robots.txt states. One that is not there (404, 410) states none; any other
+    answer but a 200, and a bot check in the file's place, is never permission. A longer file is read as far as
+    :data:`ROBOTS_MAX_BYTES`."""
+    if status in (404, 410):
+        return Robots("", agent)
+    if status != 200:
+        return Robots("", agent, unread=f"HTTP {status}")
+    raw = raw[:ROBOTS_MAX_BYTES]
+    if raw.lstrip()[:1] == b"<":
+        title, words = html_text(raw)
+        if wall(title, words, raw, "", ""):
+            return Robots("", agent, unread="a bot check in its place")
+    return Robots(raw.decode("utf-8-sig", errors="replace"), agent)
 
 
 def wall(title: str, text: str, raw: bytes, asked: str, final: str) -> str:
@@ -1112,20 +1132,14 @@ class Batch:
             if status in (301, 302, 303, 307, 308) and response.headers.get("Location"):
                 where = urljoin(where, response.headers["Location"])
                 continue
-            if status in (404, 410):
-                return Robots("", self.agent)
-            if status != 200:
-                return f"robots.txt unreadable: HTTP {status}"
-            try:
-                raw = self._body(response, ROBOTS_MAX_BYTES, where, cut=True)   # a longer file is read so far
-            except Exception as exc:                   # noqa: BLE001
-                return f"robots.txt unreadable: {type(exc).__name__}"
-            text = raw.decode("utf-8", errors="replace")
-            if raw.lstrip()[:1] == b"<":
-                title, words = html_text(raw)
-                if wall(title, words, raw, where, where):
-                    return "robots.txt unreadable: a bot check in its place"
-            return Robots(text, self.agent)
+            raw = b""
+            if status == 200:
+                try:
+                    raw = self._body(response, ROBOTS_MAX_BYTES, where, cut=True)   # a longer file is read so far
+                except Exception as exc:               # noqa: BLE001
+                    return f"robots.txt unreadable: {type(exc).__name__}"
+            rules = robots_rules(status, raw, self.agent)
+            return f"robots.txt unreadable: {rules.unread}" if rules.unread else rules
         return "robots.txt unreadable: too many redirects"
 
     # ---- what is never asked, and what may be

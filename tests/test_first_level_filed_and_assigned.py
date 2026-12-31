@@ -218,6 +218,9 @@ class _Store:
     def alpha3_to_alpha2(self):
         return {"HKG": "HK", "NIU": "NU", "BRA": "BR", "EST": "EE"}
 
+    def overture_base_digest(self, which, bbox):
+        return [[which, list(bbox)]]
+
 
 def _components(tmp_path, monkeypatch, **tables):
     for name, value in tables.items():

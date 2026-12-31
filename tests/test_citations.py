@@ -43,6 +43,23 @@ def test_a_cite_is_listed_once_and_what_a_learner_cannot_open_is_left_out_and_co
     assert r.unresolved == {"web": 1, "private": 2}
 
 
+def test_a_page_is_linked_once_at_its_newest_revision():
+    r = Resolver(titles={("en", "5"): "Euro", ("fr", "6"): "Euro"})
+    assert r.links("https://en.wikipedia.org/wiki/Euro, wiki:en:5@99 (Euro), then wiki:en:5@100; wiki:en:5@7; "
+                   "wiki:fr:6@8") == [
+        ("Euro (en.wikipedia)", "https://en.wikipedia.org/w/index.php?oldid=100"),
+        ("Euro (fr.wikipedia)", "https://fr.wikipedia.org/w/index.php?oldid=8")]
+
+
+def test_one_address_spelled_in_two_ways_is_one_link_and_two_pages_of_a_site_read_apart():
+    r = resolver()
+    assert r.links("https://a.example/caf%C3%A9/ http://www.a.example/caf\u00e9") == [
+        ("a.example", "https://a.example/caf%C3%A9/")]
+    assert r.links("https://www.b.example/x_1.html https://c.example/ https://b.example/caf%C3%A9?p=2") == [
+        ("b.example/x_1.html", "https://www.b.example/x_1.html"), ("c.example", "https://c.example/"),
+        ("b.example/caf\u00e9?p=2", "https://b.example/caf%C3%A9?p=2")]
+
+
 def test_only_fields_on_the_card_are_listed_and_fields_sharing_links_go_together():
     reasons = attribution.parse("placeEng, category: per wiki:de:13@270 ;; placeOri: wiki:de:13@270 ;; "
                                 "capitalEng: no cite at all ;; mem: wiki:de:13@270 ;; "

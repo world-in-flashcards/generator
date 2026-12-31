@@ -145,8 +145,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
-from urllib.robotparser import RobotFileParser
-from . import safewrite
+from . import safewrite, snapshot
 from . import judgements as _judgements
 from . import datasets, inputs
 
@@ -1624,7 +1623,7 @@ class Polite:
         self.http, self.delay, self.sleep, self.clock = http, delay, sleep, clock
         self.backoff, self.log, self.agent = backoff, log, USER_AGENT
         self.web_root = web_root                # the web store, whose snapshot of a page is filed, not asked again
-        self.robots: RobotFileParser | None = None
+        self.robots: snapshot.Robots | None = None
         self._last: float | None = None
         self.requests = 0
 
@@ -1666,24 +1665,19 @@ class Polite:
 
     def check_robots(self) -> None:
         response = self.get(ROBOTS)
-        parser = RobotFileParser()
-        if response.status_code == 200:
-            parser.parse(response.text.splitlines())
-        elif response.status_code in (401, 403):
-            parser.disallow_all = True
-        else:
-            parser.allow_all = True
-        self.robots = parser
-        if not parser.can_fetch(self.agent, page_url(COUNTRY_INDEX)):
+        self.robots = snapshot.robots_rules(response.status_code, response.content, self.agent)
+        if self.robots.unread:
+            raise PermissionError(f"{ROBOTS} was not read ({self.robots.unread}), so not taken as permission - stopping")
+        if not self.robots.allowed(page_url(COUNTRY_INDEX)):
             raise PermissionError(f"{ROBOTS} disallows {PATH_PREFIX} for this User-Agent - stopping")
-        crawl_delay = parser.crawl_delay(self.agent)
-        if crawl_delay and float(crawl_delay) > self.delay:
-            self.delay = float(crawl_delay)
+        crawl_delay = self.robots.crawl_delay
+        if crawl_delay and crawl_delay > self.delay:
+            self.delay = crawl_delay
         self.log(f"robots.txt allows {PATH_PREFIX}; Crawl-delay {crawl_delay or 'none'}; "
                  f"requesting every {self.delay:g} s")
 
     def allowed(self, url: str) -> bool:
-        return self.robots is None or self.robots.can_fetch(self.agent, url)
+        return self.robots is None or self.robots.allowed(url)
 
 
 class Offline:

@@ -47,13 +47,15 @@ def test_a_row_drawn_from_overture_parses_and_has_one_level():
 
 
 def test_each_dataset_and_level_has_one_reader():
-    store = SimpleNamespace(adm2=lambda c: ("adm2", c), adm3=lambda c: ("adm3", c), admin2_ovt=lambda c: ("ovt", c))
+    store = SimpleNamespace(adm1=lambda c: ("adm1", c), adm2=lambda c: ("adm2", c), adm3=lambda c: ("adm3", c),
+                            admin2_ovt=lambda c: ("ovt", c))
+    assert secondlevel.dataset_frame(store, "LKA", "gadm", 1) == ("adm1", "LKA")
     assert secondlevel.dataset_frame(store, "BEL", "gadm", 2) == ("adm2", "BEL")
     assert secondlevel.dataset_frame(store, "BEL", "gadm", 3) == ("adm3", "BEL")
     assert secondlevel.dataset_frame(store, "ITA", "ovt", 2) == ("ovt", "ITA")
     with pytest.raises(LookupError, match="drawn from gb level 2, which has no reader"):
         secondlevel.dataset_frame(store, "ITA", "gb", 2)
-    assert secondlevel.DATASETS == {"gadm": (2, 3), "ovt": (2,), "cod": (2,)}
+    assert secondlevel.DATASETS == {"gadm": (1, 2, 3), "ovt": (2,), "cod": (2,)}
     assert all(hasattr(boundaries.BoundaryStore, reader) for reader in secondlevel.READERS.values())
 
 

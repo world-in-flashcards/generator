@@ -30,8 +30,12 @@ so no card draws it as land beside one that draws it as water. The card test is 
 the lake's whole area at least `lake_min_px` pixels squared, and the lake meeting the canvas.
 
 **A rule row is recognised by :data:`RULE_MARK` in its reason**; `--rule --apply` replaces exactly
-those rows and never touches a hand row, which the rule also never re-adds (their polygons are
-taken out of the survey). The rule rows go after the hand rows, largest on a card first.
+those rows, and the rule never re-adds a hand row's lake (their polygons are taken out of the
+survey). The rule rows go after the hand rows, largest on a card first. **A hand row's lake is
+chosen by a person, its cards are measured** (:func:`hand_cards`): `--rule --apply` writes each hand
+row's `cards`, and the counts in its evidence, from the same survey the rule rows come from, so a
+card or a whole tier added later draws the hand rows' lakes as it draws the rule's. Its name, points
+and reason are never touched.
 
 **An added lake replaces Natural Earth's own copy of it** (ruled 2026-11-08 by Jens Nordmark (@nordmarj):
 "Overture's replaces NE's"): a Natural Earth lake at least `prepared.LAKE_REPLACED_MIN_SHARE` inside a row's
@@ -385,15 +389,25 @@ def survey(store, canvases: list[dict], t0: float):
 def group(polys, drawn: dict, hand_ids: set[str]):
     """The polygons as lakes: touching or overlapping ones, and ones of one name close together.
 
-    Polygons that are mostly sea (:data:`MIN_LAND_SHARE`) and the polygons a hand row already adds
-    are left out first. Returns ``(lakes, at_sea)``: a list of dicts, largest on a card first, and the
-    number of polygons dropped as sea.
+    Polygons that are mostly sea (:data:`MIN_LAND_SHARE`) and the polygons a hand row already adds, with any second
+    outline of one of those, are left out first. **A lake Overture holds twice is measured once**
+    (`boundaries.without_twins`): its second outline lends its names and its salt and seasonal marks, and is written in
+    `twins`; the area, the shares and the cards are the counted outline's. Returns ``(lakes, at_sea)``: a list of
+    dicts, largest on a card first, and the number of polygons dropped as sea.
     """
-    import numpy as np
     import shapely
 
+    from .boundaries import near_identical, without_twins
+
     at_sea = int((polys.land_share < MIN_LAND_SHARE).sum())
-    polys = polys[(polys.land_share >= MIN_LAND_SHARE) & ~polys.id.isin(hand_ids)].reset_index(drop=True)
+    by_hand = polys[polys.id.isin(hand_ids)].geometry.values
+    polys = polys[(polys.land_share >= MIN_LAND_SHARE) & ~polys.id.isin(hand_ids)]
+    if len(by_hand):
+        again = {int(i) for i, j in zip(*shapely.STRtree(by_hand).query(polys.geometry.values, predicate="intersects"))
+                 if near_identical(polys.geometry.values[i], by_hand[j])}
+        polys = polys[[i not in again for i in range(len(polys))]]
+    polys = polys.reset_index(drop=True)
+    counted = set(without_twins(polys)["id"])
     geoms = polys.geometry.values
     tree = shapely.STRtree(geoms)
     parent = list(range(len(polys)))
@@ -419,7 +433,8 @@ def group(polys, drawn: dict, hand_ids: set[str]):
     polys = polys.assign(group=[find(i) for i in range(len(polys))])
     lakes = []
     for _, members in polys.groupby("group"):
-        members = members.sort_values(["km2", "id"], ascending=[False, True])
+        outlines = members.sort_values(["km2", "id"], ascending=[False, True])      # a second outline among them
+        members = outlines[outlines.id.isin(counted)]
         big = members.iloc[0]
         cards: dict[str, float] = {}
         roles: dict[str, set] = {}
@@ -428,20 +443,21 @@ def group(polys, drawn: dict, hand_ids: set[str]):
                 cards[card] = max(cards.get(card, 0.0), px)
                 roles.setdefault(role, set()).add(card)
         best = max(cards.items(), key=lambda kv: (kv[1], kv[0]))
-        names_all = sorted({n for n in members["name"].dropna() if n} | {n for n in members["name_en"].dropna() if n})
-        label = big["name_en"] if isinstance(big["name_en"], str) and big["name_en"] else big["name"]
+        names_all = sorted({n for n in outlines["name"].dropna() if n} | {n for n in outlines["name_en"].dropna() if n})
+        again = [r for _, r in outlines[~outlines.id.isin(counted)].iterrows() if near_identical(big.geometry, r.geometry)]
+        label = next((n for r in (big, *again) for n in (r["name_en"], r["name"]) if isinstance(n, str) and n), "")
         km2 = float(members.km2.sum())
         lakes.append({
-            "key": big["id"], "label": label if isinstance(label, str) and label else "",
+            "key": big["id"], "label": label,
             "names": names_all, "country": big["country"], "km2": round(km2, 2),
-            "ids": list(members.id), "kinds": sorted(set(members.kind)),
-            "salt": bool(members.is_salt.fillna(False).any()),
-            "intermittent": bool(members.is_intermittent.fillna(False).any()),
+            "ids": list(members.id), "twins": sorted(set(outlines.id) - counted), "kinds": sorted(set(members.kind)),
+            "salt": bool(outlines.is_salt.fillna(False).any()),
+            "intermittent": bool(outlines.is_intermittent.fillna(False).any()),
             "ne_share": round(float((members.ne_share * members.km2).sum() / km2), 3),
             "land_share": round(float((members.land_share * members.km2).sum() / km2), 3),
             "max_px": round(best[1], 1), "best_card": best[0],
             "cards": sorted(cards), "main": len(roles.get("main", ())), "detail": len(roles.get("detail", ())),
-            "wikidata": sorted({w for w in members.wikidata.dropna() if w}),
+            "wikidata": sorted({w for w in outlines.wikidata.dropna() if w}),
         })
     lakes.sort(key=lambda r: (-r["max_px"], r["key"]))
     return lakes, at_sea
@@ -494,8 +510,9 @@ def channel(lake_geoms) -> tuple[float, float, int]:
 def verdict(lake: dict) -> str | None:
     """Why the rule refuses this lake, or None when it adds it. ``lake`` as :func:`group` gives it,
     with `elongation` and `uniformity` filled for a lake that passes (a) and (b)."""
-    if lake["key"] in EXCLUDED:
-        return f"excluded: {EXCLUDED[lake['key']][1]}"
+    for oid in (lake["key"], *lake.get("twins", ())):           # an exclusion may name either outline of a lake held twice
+        if oid in EXCLUDED:
+            return f"excluded: {EXCLUDED[oid][1]}"
     if lake["max_px"] < MIN_PX:
         return f"(a) {lake['max_px']:g} px at most, under {MIN_PX:g}"
     if lake["salt"] or lake["intermittent"]:
@@ -516,17 +533,21 @@ def verdict(lake: dict) -> str | None:
 
 
 def _point_in_one(store, geom, oid: str):
-    """A lon/lat point inside ``geom`` that lies in exactly one Overture water polygon of the lake
-    kinds - this one - rounded to five places, or None where no such point exists (the polygon is
-    covered by others)."""
+    """``(point, id)``: a lon/lat point inside ``geom`` that lies in exactly one Overture water polygon of the lake
+    kinds - this one - rounded to five places, and the id of the polygon it draws; or None where no such point exists
+    (the polygon is covered by others). A second outline of this lake (`boundaries.near_identical`) is not another
+    polygon: `BoundaryStore.added_lake` reads the point the same way, and the id is the counted outline's."""
     import shapely
     from shapely.geometry import Point
+
+    from .boundaries import near_identical, without_twins
 
     geom = shapely.make_valid(geom)
     x0, y0, x1, y1 = geom.bounds
     near = store.overture_water((x0, y0, x1, y1))
     others = near[near["id"] != oid]
     others = others[others.geometry.intersects(geom)]
+    others = others[[not near_identical(geom, g) for g in others.geometry.values]]
     free = geom if others.empty else geom.difference(shapely.union_all(list(others.geometry.values)))
     if free.is_empty or free.area < INSIDE_ANOTHER * geom.area:
         # Mostly inside another water polygon - Lake Zurich's Obersee inside the whole lake, a bay of
@@ -536,9 +557,9 @@ def _point_in_one(store, geom, oid: str):
     for part in parts[:5]:
         for candidate in (part.representative_point(), part.centroid):
             p = Point(round(candidate.x, 5), round(candidate.y, 5))
-            hit = near[near.geometry.covers(p)]
-            if len(hit) == 1 and hit["id"].iloc[0] == oid:
-                return p
+            hit = without_twins(near[near.geometry.covers(p)])
+            if len(hit) == 1 and (hit["id"].iloc[0] == oid or near_identical(geom, hit.geometry.iloc[0])):
+                return p, hit["id"].iloc[0]
     return None
 
 
@@ -551,11 +572,12 @@ def rows_for(store, lakes: list[dict], polys, taken: set[str], t0: float) -> tup
     for lake in lakes:
         points, kept = [], []
         for oid in lake["ids"]:
-            p = _point_in_one(store, by_id.loc[oid].geometry, oid)
-            if p is None:
+            found = _point_in_one(store, by_id.loc[oid].geometry, oid)
+            if found is None or found[1] in kept:
                 continue
+            p, drawn_id = found
             points.append(f"{p.x!r} {p.y!r}")
-            kept.append(oid)
+            kept.append(drawn_id)
         if not points:
             problems.append(f"{lake['label'] or lake['key']}: inside another water polygon, so it adds "
                             f"no lake of its own - not written")
@@ -575,6 +597,9 @@ def rows_for(store, lakes: list[dict], polys, taken: set[str], t0: float) -> tup
             f"widest on a card {lake['max_px']:g} px ({lake['best_card']}); river test: {lake['elongation']:g} "
             f"widths long, mean width {lake['uniformity']:.2f} of its greatest ({lake['width_m']:,} m); drawn by the lake rule on {len(lake['cards'])} cards: "
             f"{lake['main']} main maps, {lake['detail']} detail panels")
+        if lake["twins"]:
+            evidence += (f"; Overture holds a second outline of nearly the same shore ({', '.join(lake['twins'])}), and the "
+                         f"one with the lower id counts (ruled 2026-12-30 by Jens Nordmark (@nordmarj))")
         rows.append({
             "lake": name, "points": "; ".join(points), "cards": " ".join(lake["cards"]),
             "reason": REASON.format(ne=ne), "evidence": evidence,
@@ -586,9 +611,53 @@ def rows_for(store, lakes: list[dict], polys, taken: set[str], t0: float) -> tup
     return rows, problems
 
 
-def write_table(path: Path, rule_rows: list[dict]) -> tuple[int, int]:
-    """Rewrite the table: every hand row as it stands, in place, then the rule rows. Returns
-    ``(hand rows kept, rule rows written)``."""
+# The card count in a hand row's evidence, rewritten with its cards; a count's source in brackets goes with it.
+HAND_COUNT = re.compile(r"drawn by the lake rule on [\d,]+ cards?(?:: [\d,]+ main maps?, [\d,]+ detail panels?)?"
+                        r"(?: \([^()]*\))?")
+HAND_NOTE = "the cards measured again, with the rule's rows, from the survey of every card's canvases"
+
+
+def hand_cards(ids_of: dict[str, list[str]], drawn: dict) -> tuple[dict[str, dict], list[str]]:
+    """``(lake -> {"cards", "main", "detail"}, problems)``: the cards the lake rule draws each hand row's lake on, from
+    the survey's own record (``drawn``, `reports/lake_survey_drawn.json`). ``ids_of`` is each hand row's Overture ids.
+    A lake one of whose polygons the survey records on no card - it lies half under Natural Earth's lakes, or no
+    canvas draws it - is a problem and keeps the cards it has: an absence says nothing of which cards draw it."""
+    measured, problems = {}, []
+    for lake, ids in ids_of.items():
+        absent = [oid for oid in ids if oid not in drawn]
+        if absent or not ids:
+            problems.append(f"{lake}: a hand row the survey records on no card ({', '.join(absent) or 'no polygon'}) "
+                            f"- its cards are left as they stand")
+            continue
+        roles: dict[str, set] = {"main": set(), "detail": set()}
+        for oid in ids:
+            for card, role, _ in drawn[oid]:
+                roles[role].add(card)
+        measured[lake] = {"cards": sorted(roles["main"] | roles["detail"]), "main": len(roles["main"]),
+                          "detail": len(roles["detail"])}
+    return measured, problems
+
+
+def _hand_line(line: str, header: list[str], measured: dict[str, dict]) -> str:
+    """One hand row's line with its measured cards; the line itself where nothing was measured or nothing moved."""
+    cells = line.split("\t")
+    cells += [""] * (len(header) - len(cells))
+    got = measured.get(cells[header.index("lake")])
+    if got is None or set(cells[header.index("cards")].split()) == set(got["cards"]):
+        return line
+    cells[header.index("cards")] = " ".join(got["cards"])
+    count = (f"drawn by the lake rule on {len(got['cards'])} cards: {got['main']} main maps, "
+             f"{got['detail']} detail panels")
+    cells[header.index("evidence")] = HAND_COUNT.sub(lambda _: count, cells[header.index("evidence")])
+    if "#note" in header and HAND_NOTE not in cells[header.index("#note")]:
+        note = cells[header.index("#note")]
+        cells[header.index("#note")] = f"{note}; {HAND_NOTE}" if note else HAND_NOTE
+    return "\t".join(cells)
+
+
+def write_table(path: Path, rule_rows: list[dict], hand: dict[str, dict] | None = None) -> tuple[int, int]:
+    """Rewrite the table: every hand row in place, its cards as ``hand`` measured them (:func:`hand_cards`; a row it
+    does not name stays as it stands), then the rule rows. Returns ``(hand rows kept, rule rows written)``."""
     from .boundaries import ADDED_LAKES_COLUMNS
 
     text = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -597,22 +666,22 @@ def write_table(path: Path, rule_rows: list[dict]) -> tuple[int, int]:
     bom = "﻿" if text.startswith("﻿") else ""
     lines = text[len(bom):].splitlines()
     header = lines[0].split("\t") if lines else [*ADDED_LAKES_COLUMNS, "#note"]
-    hand = [line for line in lines[1:] if line.strip() and RULE_MARK not in line]
-    out = ["\t".join(header), *hand]
+    kept = [_hand_line(line, header, hand or {}) for line in lines[1:] if line.strip() and RULE_MARK not in line]
+    out = ["\t".join(header), *kept]
     for row in rule_rows:
         cells = [str(row.get(c, "")) for c in header]
         if any("\t" in cell or "\n" in cell for cell in cells):
             raise ValueError(f"{row['lake']}: a cell holds a tab or a newline")
         out.append("\t".join(cells))
     safewrite.write_text(path, bom + "\n".join(out) + "\n", encoding="utf-8", newline="\n")
-    return len(hand), len(rule_rows)
+    return len(kept), len(rule_rows)
 
 
 # --- the survey's files --------------------------------------------------------------------------
 
 SURVEY_COLUMNS = ("key", "label", "names", "country", "km2", "max_px", "best_card", "n_cards", "main",
                   "detail", "kinds", "salt", "intermittent", "ne_share", "land_share", "elongation",
-                  "uniformity", "width_m", "ids", "wikidata", "cards")
+                  "uniformity", "width_m", "ids", "twins", "wikidata", "cards")
 
 
 def write_survey(lakes: list[dict], drawn: dict) -> None:
@@ -621,7 +690,7 @@ def write_survey(lakes: list[dict], drawn: dict) -> None:
     lines = ["\t".join(SURVEY_COLUMNS)]
     for lake in lakes:
         cells = {**lake, "names": json.dumps(lake["names"], ensure_ascii=False), "kinds": ",".join(lake["kinds"]),
-                 "ids": " ".join(lake["ids"]), "wikidata": ",".join(lake["wikidata"]),
+                 "ids": " ".join(lake["ids"]), "twins": " ".join(lake["twins"]), "wikidata": ",".join(lake["wikidata"]),
                  "cards": " ".join(lake["cards"]), "n_cards": len(lake["cards"])}
         lines.append("\t".join(_clean(cells.get(c)) for c in SURVEY_COLUMNS))
     (REPORTS / SURVEY_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
@@ -647,6 +716,7 @@ def read_survey() -> list[dict]:
             "best_card": r["best_card"], "main": int(r["main"]), "detail": int(r["detail"]),
             "kinds": r["kinds"].split(","), "salt": r["salt"] == "True", "intermittent": r["intermittent"] == "True",
             "ne_share": float(r["ne_share"]), "land_share": float(r["land_share"]), "ids": r["ids"].split(),
+            "twins": r.get("twins", "").split(),
             "wikidata": [w for w in r["wikidata"].split(",") if w], "cards": r["cards"].split(),
         }
         if r.get("elongation"):
@@ -710,7 +780,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lakesurvey", description=__doc__.split("\n")[0])
     ap.add_argument("--canvases", action="store_true", help="record every card's canvases")
     ap.add_argument("--survey", action="store_true", help="measure every lake a card would draw")
-    ap.add_argument("--rule", action="store_true", help="the rows the rule adds (dry run unless --apply)")
+    ap.add_argument("--rule", action="store_true",
+                    help="the rows the rule adds, and every hand row's cards (dry run unless --apply)")
     ap.add_argument("--replaced", action="store_true",
                     help=f"the Natural Earth lakes each added lake replaces -> reports/{REPLACED_FILE}")
     ap.add_argument("--apply", action="store_true")
@@ -780,13 +851,20 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 refused[why.split(" ")[0]] = refused.get(why.split(" ")[0], 0) + 1
         _log(t0, f"{len(lakes)} lakes in the survey; the rule adds {len(chosen)}; refused: {refused}")
-        hand = {lake for lake, row in load_added_lakes(table).items() if RULE_MARK not in row.get("reason", "")}
+        standing = {lake: row for lake, row in load_added_lakes(table).items()
+                    if RULE_MARK not in row.get("reason", "")}
         polys = lake_polygons(store, [i for lake in chosen for i in lake["ids"]])
-        rows, problems = rows_for(store, chosen, polys, hand, t0)
-        for problem in problems:
+        rows, problems = rows_for(store, chosen, polys, set(standing), t0)
+        hand, unmeasured = hand_cards({lake: list(store.added_lake(lake)["id"]) for lake in standing},
+                                      json.loads((REPORTS / DRAWN_FILE).read_text(encoding="utf-8")))
+        for problem in problems + unmeasured:
             print("  problem:", problem)
+        for lake, got in hand.items():
+            was, now = set(standing[lake]["_cards"]), set(got["cards"])
+            if was != now:
+                print(f"  {lake}: {len(was)} -> {len(now)} cards (+{len(now - was)}, -{len(was - now)})")
         if args.apply:
-            kept, written = write_table(table, rows)
+            kept, written = write_table(table, rows, hand)
             load_added_lakes(table)          # read back strictly
             _log(t0, f"{table}: {kept} hand rows kept, {written} rule rows written")
         else:

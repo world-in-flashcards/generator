@@ -233,6 +233,32 @@ def test_a_note_keeps_what_the_build_asks_for_and_nothing_of_how_the_work_was_ru
         assert [government.row_problems(name, row) for row in layer_rows] == [[]] * len(layer_rows)
 
 
+def test_the_page_published_is_the_one_on_the_pictures_own_site(home, tmp_path):
+    tables, _media = home
+    flags, council, law = "web:3333333333333333", "web:4444444444444444", "web:5555555555555555"
+    head = "sha\turl\n"
+    for path, lines in ((tmp_path / "datasets/web/index.tsv", f"{council[4:]}\thttps://www.council.example/arms\n"),
+                        (tables / "mirrors/web/index.tsv", f"{law[4:]}\thttps://law.example/1\n")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(head + lines, encoding="utf-8")
+    mirror = tables / "mirrors/fotw/index.tsv"
+    mirror.parent.mkdir(parents=True)
+    mirror.write_text(f"url\tsha16\nhttps://www.crwflags.com/fotw/flags/xx.html\t{flags[4:]}\n", encoding="utf-8")
+
+    def note(layer, source, text):
+        return picturelist.public_note(layer, {"source": source, "note": text})
+
+    terms = picturelist.fotw.TERMS_CITE
+    said = f"as on the council's site ({council}) and in the law ({law}); page xx.html ({flags}); terms ({terms})"
+    assert note("fotw_images", GIF, said) == f"page {flags}"
+    assert note("government", "https://council.example/img/arms.png", f"seen on {flags}; page ({council})") == f"page {council}"
+    capture = "https://web.archive.org/web/20131226112203id_/http://www.council.example/arms.png"
+    assert note("government", capture, f"{law}; {council}") == f"page {council}"
+    # The one page cited is the page, wherever it is; of several, none is guessed.
+    assert note("government", "https://cdn.example/arms.png", f"page ({council})") == f"page {council}"
+    assert note("government", "https://cdn.example/arms.png", f"{law}; {council}") == ""
+
+
 def test_a_known_picture_is_not_asked_about_again(home, monkeypatch):
     _tables, media = home
     written(home, monkeypatch)

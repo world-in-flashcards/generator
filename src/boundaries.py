@@ -32,12 +32,13 @@ import geopandas as gpd
 import pandas as pd
 import pyogrio
 import requests
+import shapely
 from shapely import make_valid, union_all
 from shapely.geometry.base import BaseGeometry
 
 from . import iso3166_2
 from .codes import CodeProblem, Level, RegionCode
-from .judgements import loaded as _loaded_judgements
+from .judgements import JOINED_SOURCES as _JOINED_SOURCES, loaded as _loaded_judgements
 from wif_map import readers as _readers
 # The dataset readers and repairs live in the map renderer (`wif_map.readers`); they are re-exported,
 # so every caller and test still names them here; those that take a table are wrapped below with this
@@ -383,11 +384,55 @@ def cut_county(county: BaseGeometry, clip: BaseGeometry, point: tuple[float, flo
 # touches lies in the receiver's region (`move_county_ground`), so the counties stay nested in their regions. A
 # county whose whole ground is moved (its own land area the clip) is folded into the receiver and leaves the frame:
 # Pingtan into Fuzhou and Xiong'an into Baoding, areas Overture draws as counties that the law keeps inside those
-# prefecture-level cities. **Ids and keys only, never names**; a county the release does not hold, or a move that adds no ground, refuses
-# the country. giving county division id -> ((country, receiving county division id, clip, guard point), ...).
+# prefecture-level cities. A clip ``("part", None, giving division id)`` (the row's `how` is `part`) is the giver's
+# own whole part that holds the guard point, for an exclave the law gives the county round it: no other dataset's
+# line is drawn, and where the receiver's own land already covers the part (the two counties overlap there) the
+# giver only loses it. **Ids and keys only, never names**; a county the release does not hold, or a move that adds
+# no ground, refuses the country.
+# giving county division id -> ((country, receiving county division id, clip, guard point), ...).
 # The rows: assets/notes/geometry_repairs.tsv, rows `ovt ground-moved`.
 OVERTURE_GROUND_MOVED: dict[str, tuple[tuple[str, str, tuple[str, int | None, str], tuple[float, float]], ...]] = \
     _JUDGEMENTS['OVERTURE_GROUND_MOVED']
+
+
+# Below this area, in square degrees (about a tenth of a square metre), a part of a county a move leaves is the noise of
+# cutting two outlines that share an edge, no ground (`tidy_moved`).
+MOVED_NOISE_DEG2 = 1e-11
+
+
+def tidy_moved(frame: gpd.GeoDataFrame, first: dict[str, BaseGeometry], givers, touched) -> gpd.GeoDataFrame:
+    """``frame`` (counties by division id, every move made) less what the moves' lines leave behind, ``first`` being
+    each county's ground before them: of a county in ``touched``, a part that is only noise (`MOVED_NOISE_DEG2`) is
+    dropped, and of one in ``givers``, a fragment - a part that did not exist before, is not its largest, and is cut
+    off by the clip's line running just inside Overture's - goes to the county it shares the longest edge with, as a
+    unit cut out of its region leaves none (`wif_map.readers.cut_units`)."""
+    import shapely
+
+    frame = frame.copy()
+    for county in sorted(set(touched) & set(frame.index)):
+        parts = sorted(shapely.get_parts(frame.loc[county, "geometry"]), key=lambda p: p.area)
+        old = shapely.get_parts(first[county])
+        kept = [parts[-1]]
+        for part in parts[:-1]:
+            if any(abs(part.area - q.area) <= 1e-9 * q.area and part.intersects(q) for q in old):
+                kept.append(part)
+            elif part.area <= MOVED_NOISE_DEG2:
+                continue
+            elif county in givers:
+                edges = {c: part.boundary.intersection(g.buffer(PIECE_TOUCH_DEG)).length
+                         for c, g in zip(frame.index, frame.geometry)
+                         if c != county and g.distance(part) <= PIECE_TOUCH_DEG}
+                best = max(sorted(edges), key=edges.get) if edges else None
+                if best is None:
+                    kept.append(part)
+                else:
+                    frame.loc[best, "geometry"] = _polygonal(make_valid(
+                        union_all([frame.loc[best, "geometry"], part])))
+            else:
+                kept.append(part)
+        if len(kept) < len(parts):
+            frame.loc[county, "geometry"] = union_all(kept)
+    return frame
 
 
 def move_county_ground(frame: gpd.GeoDataFrame, iso3: str, clip_of, moves: dict | None = None
@@ -403,7 +448,8 @@ def move_county_ground(frame: gpd.GeoDataFrame, iso3: str, clip_of, moves: dict 
     that also touches other counties goes too where all of them lie in the receiver's region**: a clip's line never
     follows Overture's, and what lies between them along the receiver's region's other counties would otherwise
     stay an enclave of the giver's region (measured 2026-12-23 on Tanggula: 51 fragments of Nagqu, 65 km2 in all,
-    each touching Haixi and Yushu). Raises LookupError for a county the frame does not hold and where the guard
+    each touching Haixi and Yushu). A move by the giver's own part takes that part whole and cuts no other line; the
+    counties it does not touch keep their geometry as it was. Raises LookupError for a county the frame does not hold and where the guard
     point does not lie where the row says, before or after."""
     from shapely.geometry import Point
 
@@ -422,6 +468,22 @@ def move_county_ground(frame: gpd.GeoDataFrame, iso3: str, clip_of, moves: dict 
             raise LookupError(f"boundaries.OVERTURE_GROUND_MOVED: {giver} or {receiver} was folded by an earlier row")
         label = f"boundaries.OVERTURE_GROUND_MOVED {giver} to {receiver} by {' '.join(map(str, clip))}"
         guard = Point(*point)
+        if clip[0] == "part":
+            held = [p for p in shapely.get_parts(frame.loc[giver, "geometry"]) if p.covers(guard)]
+            if len(held) != 1 or shapely.get_num_geometries(frame.loc[giver, "geometry"]) < 2:
+                raise LookupError(f"{label}: no part of its own of the giver holds the guard point {point}")
+            piece, rest = held[0], [p for p in shapely.get_parts(frame.loc[giver, "geometry"]) if not p.covers(guard)]
+            frame = frame.copy()
+            frame.loc[giver, "geometry"] = union_all(rest)
+            for county in frame.index.difference([giver, receiver]):    # only the counties the part overlaps are cut
+                if frame.loc[county, "geometry"].intersection(piece).area > 0:
+                    frame.loc[county, "geometry"] = make_valid(frame.loc[county, "geometry"].difference(piece))
+            if not frame.loc[receiver, "geometry"].covers(piece):
+                frame.loc[receiver, "geometry"] = close_seams(
+                    make_valid(union_all([frame.loc[receiver, "geometry"], piece])))
+            if not frame.loc[receiver, "geometry"].covers(guard):
+                raise LookupError(f"{label}: the receiver does not hold the guard point {point} after the move")
+            continue
         piece = make_valid(frame.loc[giver, "geometry"].intersection(make_valid(clip_of(clip))))
         if not frame.loc[giver, "geometry"].covers(guard) or not piece.covers(guard):
             raise LookupError(f"{label}: the giver's ground in the clip no longer holds the guard point {point}")
@@ -458,6 +520,8 @@ def move_county_ground(frame: gpd.GeoDataFrame, iso3: str, clip_of, moves: dict 
             frame.loc[receiver, "geometry"] = union_all([frame.loc[receiver, "geometry"], *taken])
         if not frame.loc[receiver, "geometry"].covers(guard):
             raise LookupError(f"{label}: the receiver does not hold the guard point {point} after the move")
+    frame = tidy_moved(frame, first, {giver for giver, *_ in mine},
+                       {c for giver, receiver, *_ in mine for c in (giver, receiver)})
     changed = sorted({regions[c] for c, g in first.items()
                       if c not in frame.index or not g.equals(frame.loc[c, "geometry"])})
     changes = {}
@@ -484,12 +548,255 @@ OVERTURE_CLIPPED_TO_REGION: dict[str, tuple[str, str, tuple[float, float]]] = \
     _JUDGEMENTS['OVERTURE_CLIPPED_TO_REGION']
 
 
+# Islands Overture draws in no county and no region, added to the county that holds them, and so to its region, from
+# GADM's unit (`BoundaryStore.admin2_ovt`, `BoundaryStore.admin1_ovt`): Peru's guano islands, Sangayán, Lobos de
+# Tierra and 56 more, which GADM and OpenStreetMap's own coast draw and Overture's divisions leave out. Each point names
+# one island: the polygon part of the named GADM unit that covers it, whole as GADM draws it. The receiver is the row's
+# county, never a nearest one. The part must touch no county of Overture's: one that does is a stretch of coast the two
+# datasets draw apart, no island. A point already in a county (Overture has drawn the island: remove the point), or in
+# no part of the unit (the data moved under the row), refuses the country. Read after the ground moved and before any
+# county becomes a first-level card (`OVERTURE_COUNTY_UNITS`), so an island is its county's at both levels. **Ids and
+# GIDs only, never names.** county division id -> ((country, ("gadm", level, GID), ((lon, lat) one point an island,
+# ...)), ...). The rows: assets/notes/geometry_repairs.tsv, rows `ovt islands-from-gadm`.
+OVERTURE_ISLANDS_FROM_GADM: dict[str, tuple[tuple[str, tuple[str, int, str], tuple[tuple[float, float], ...]], ...]] = \
+    _JUDGEMENTS['OVERTURE_ISLANDS_FROM_GADM']
+OVERTURE_ISLANDS_ALGORITHM_VERSION = 1
+
+
+def add_county_islands(frame: gpd.GeoDataFrame, iso3: str, unit_of, rows: dict | None = None
+                       ) -> tuple[gpd.GeoDataFrame, dict[str, BaseGeometry]]:
+    """``(frame with every island :data:`OVERTURE_ISLANDS_FROM_GADM` (or ``rows``) gives the country's counties added,
+    {region code: the islands its counties gained})``. ``frame`` is a country's Overture counties by division id, with
+    each county's `region`; ``unit_of(source)`` reads the GADM unit a row names. Raises LookupError for a county the
+    frame does not hold, a point in a county already, a point in no part of the unit, and a part that touches a
+    county, every problem at once."""
+    import shapely
+    from shapely.geometry import Point
+
+    rows = OVERTURE_ISLANDS_FROM_GADM if rows is None else rows
+    mine = [(county, source, points) for county, entries in sorted(rows.items())
+            for country, source, points in entries if country == iso3]
+    if not mine:
+        return frame, {}
+    frame, problems, gained = frame.copy(), [], {}
+    held = shapely.STRtree(list(frame.geometry))
+    for county, source, points in mine:
+        label = f"{county} from {' '.join(map(str, source))}"
+        if county not in frame.index:
+            problems.append(f"{label}: Overture draws no such county")
+            continue
+        parts, islands = list(shapely.get_parts(make_valid(unit_of(source)))), {}
+        for lon, lat in points:
+            point = Point(lon, lat)
+            if len(held.query(point, predicate="intersects")):
+                problems.append(f"{label}: {lon:g} {lat:g} already lies in a county (Overture has drawn the island: "
+                                "remove the point)")
+                continue
+            hit = next((i for i, part in enumerate(parts)
+                        if part.geom_type == "Polygon" and part.covers(point)), None)
+            if hit is None:
+                problems.append(f"{label}: no part of the unit covers {lon:g} {lat:g} (the data moved under the row)")
+            elif hit in islands:
+                problems.append(f"{label}: {lon:g} {lat:g} names an island another point names")
+            elif len(held.query(parts[hit], predicate="intersects")):
+                problems.append(f"{label}: the part at {lon:g} {lat:g} touches a county: it is no island")
+            else:
+                islands[hit] = parts[hit]
+        if islands:
+            region = frame.loc[county, "region"]
+            frame.loc[county, "geometry"] = union_all([frame.loc[county, "geometry"], *islands.values()])
+            gained[region] = union_all([*([gained[region]] if region in gained else []), *islands.values()])
+    if problems:
+        raise LookupError("boundaries.OVERTURE_ISLANDS_FROM_GADM: " + "; ".join(problems))
+    return frame, gained
+
+
+# Parts of an Overture county that are no ground of its, each named by a point, dropped from the county and so from its
+# region (`BoundaryStore.admin2_ovt`, `BoundaryStore.admin1_ovt`), as `GADM_PARTS_DROPPED` drops a GADM unit's: a piece
+# with straight edges laid over a lake, say. A row that names a water of Overture's base theme drops the ground of the
+# parts the water covers and keeps what it leaves of them, their islands; one that names none drops the parts whole.
+# Each dropped point must lie in a part of the county (else Overture has redrawn it: remove the point), each kept point
+# in ground the row keeps, and something must be left. Read after the ground moved and the islands came. **Ids only,
+# never names.** county division id -> (country, ((lon, lat) points in dropped parts, ...), ((lon, lat) points in kept
+# ground, ...), the water's id or ""). The rows: assets/notes/geometry_repairs.tsv, rows `ovt parts-dropped`.
+OVERTURE_PARTS_DROPPED: dict[str, tuple[str, tuple[tuple[float, float], ...], tuple[tuple[float, float], ...], str]] = \
+    _JUDGEMENTS['OVERTURE_PARTS_DROPPED']
+OVERTURE_PARTS_DROPPED_ALGORITHM_VERSION = 1
+
+
+def drop_county_parts(frame: gpd.GeoDataFrame, iso3: str, water_of, rows: dict | None = None
+                      ) -> tuple[gpd.GeoDataFrame, dict[str, BaseGeometry]]:
+    """``(frame less the parts :data:`OVERTURE_PARTS_DROPPED` (or ``rows``) names of the country's counties, {region
+    code: the ground its counties lost})``. ``frame`` is a country's Overture counties by division id, with each county's
+    `region`; ``water_of(id, bounds)`` reads the water a row names, which meets the parts' bounds. **Raises LookupError**
+    for a county the frame does not hold, a dropped point in no part of it, a kept point in no ground the row keeps, a
+    water that covers none of the parts, or a county nothing would be left of, every problem at once."""
+    import shapely
+    from shapely.geometry import Point
+
+    mine = {county: entry for county, entry in sorted((OVERTURE_PARTS_DROPPED if rows is None else rows).items())
+            if entry[0] == iso3}
+    if not mine:
+        return frame, {}
+    frame, problems, lost = frame.copy(), [], {}
+    for county, (_country, dropped_points, kept_points, water) in mine.items():
+        if county not in frame.index:
+            problems.append(f"Overture draws no county {county}")
+            continue
+        parts = [p for p in shapely.get_parts(make_valid(frame.loc[county, "geometry"])) if p.geom_type == "Polygon"]
+        dropped = set()
+        for lon, lat in dropped_points:
+            hit = [i for i, part in enumerate(parts) if part.covers(Point(lon, lat))]
+            if not hit:
+                problems.append(f"{lon:g} {lat:g} is in no part of {county} (Overture has redrawn it: remove the point)")
+            dropped.update(hit)
+        kept = [part for i, part in enumerate(parts) if i not in dropped]
+        gone = union_all([parts[i] for i in sorted(dropped)])
+        if water and dropped:
+            covered = shapely.intersection(gone, make_valid(water_of(water, gone.bounds)))
+            if covered.area == 0:
+                problems.append(f"the water {water} covers none of the parts of {county} the row names")
+            islands = gone.difference(covered)
+            kept, gone = kept + [p for p in shapely.get_parts(islands) if p.geom_type == "Polygon"], covered
+        for lon, lat in kept_points:
+            if not any(part.covers(Point(lon, lat)) for part in kept):
+                problems.append(f"{lon:g} {lat:g} is in no ground of {county} the row keeps")
+        if not kept:
+            problems.append(f"the row drops every part of {county}")
+        elif dropped:
+            region = frame.loc[county, "region"]
+            frame.loc[county, "geometry"] = union_all(kept)
+            lost[region] = union_all([*([lost[region]] if region in lost else []), gone])
+    if problems:
+        raise LookupError("boundaries.OVERTURE_PARTS_DROPPED: " + "; ".join(problems))
+    return frame, lost
+
+
+# Ground of a region Overture draws in none of its counties, given to the county that holds it as a second level is read
+# (`BoundaryStore.admin2_ovt`): the hole north of Huamanga in Ayacucho, which would show as ground of no province. The
+# point names it: the part of the region's ground (`admin1_ovt`'s, every repair made) less every county of the country
+# that covers the point, whole. The region is the receiving county's own and does not change. The point must lie in the
+# region and in no county (else Overture has drawn the ground: remove the row), and the part must share an edge with the
+# receiver, so nothing is given to a county it does not touch. **Ids only, never names.** receiving county division id ->
+# (country, (lon, lat) a point in the ground). The rows: assets/notes/geometry_repairs.tsv, rows `ovt gap-filled`.
+OVERTURE_GAPS_FILLED: dict[str, tuple[str, tuple[float, float]]] = _JUDGEMENTS['OVERTURE_GAPS_FILLED']
+OVERTURE_GAPS_FILLED_ALGORITHM_VERSION = 1
+
+
+def fill_county_gaps(frame: gpd.GeoDataFrame, iso3: str, region_of, rows: dict | None = None) -> gpd.GeoDataFrame:
+    """``frame`` (a country's Overture counties by division id, with each county's `region`) with the ground of no
+    county :data:`OVERTURE_GAPS_FILLED` (or ``rows``) gives the country's counties added; ``frame`` itself where no row
+    names the country. ``region_of(code)`` is a region's ground. **Raises LookupError** for a county the frame does not
+    hold, a point outside the county's region or in a county, and ground that shares no edge with its county, every
+    problem at once."""
+    import shapely
+    from shapely.geometry import Point
+
+    mine = {county: entry for county, entry in sorted((OVERTURE_GAPS_FILLED if rows is None else rows).items())
+            if entry[0] == iso3}
+    if not mine:
+        return frame
+    first, frame, problems = frame, frame.copy(), []
+    held = shapely.STRtree(list(first.geometry))
+    for county, (_country, (lon, lat)) in mine.items():
+        if county not in first.index:
+            problems.append(f"Overture draws no county {county}")
+            continue
+        point, region = Point(lon, lat), region_of(first.loc[county, "region"])
+        if len(held.query(point, predicate="intersects")):
+            problems.append(f"{county}: {lon:g} {lat:g} lies in a county (Overture has drawn the ground: remove the row)")
+            continue
+        near = [first.geometry.iloc[i] for i in held.query(region, predicate="intersects")]
+        ground = next((p for p in shapely.get_parts(make_valid(region).difference(union_all(near)))
+                       if p.geom_type == "Polygon" and p.covers(point)), None)
+        if ground is None:
+            problems.append(f"{county}: {lon:g} {lat:g} lies outside the county's region")
+        elif not shapely.length(shapely.intersection(ground.boundary, first.loc[county, "geometry"].boundary)) > 0:
+            problems.append(f"{county}: the ground at {lon:g} {lat:g} shares no edge with the county")
+        else:
+            frame.loc[county, "geometry"] = union_all([first.loc[county, "geometry"], ground])
+    if problems:
+        raise LookupError("boundaries.OVERTURE_GAPS_FILLED: " + "; ".join(problems))
+    return frame
+
+
+# A first-level card Overture draws only as a county inside another first-level unit's region: Lima Province, a county
+# of the region PE-LIM, which the law makes no part of the department (the ISO 3166-2 register's PE-LMA). The card is the
+# county's ground as `BoundaryStore.admin2_ovt` first reads it, every repair of the counties made, and the region it is
+# taken out of keeps the rest, so the two share one line and leave no gap. A code the release draws as a region already,
+# a giver it does not draw, a county it files elsewhere, or one that leaves the giver nothing refuses the country.
+# code -> (country, English name, native name, type, Wikidata item, the region it is taken out of, the county's
+# division id). The rows: assets/notes/reorganised_units.tsv, rows `overture-county`.
+OVERTURE_COUNTY_UNITS: dict[str, tuple[str, str, str, str, str, str, str]] = _JUDGEMENTS['OVERTURE_COUNTY_UNITS']
+OVERTURE_COUNTY_UNITS_ALGORITHM_VERSION = 1
+
+
+def take_county_units(frame: gpd.GeoDataFrame, iso3: str, counties: gpd.GeoDataFrame, units: dict | None = None
+                      ) -> gpd.GeoDataFrame:
+    """``frame`` (a country's Overture regions, by code) with every county :data:`OVERTURE_COUNTY_UNITS` (or ``units``)
+    makes a first-level card added as a row of its own and taken out of its region. ``counties`` is the country's
+    counties by division id, each with its `region`. A fragment of the region the cut leaves (a part that did not exist
+    before it, and is not its largest) that touches the county goes to it where it touches no other region: the two
+    outlines need not agree to the last vertex along the coast."""
+    import shapely
+
+    units = OVERTURE_COUNTY_UNITS if units is None else units
+    for code, (country, name_en, name_local, kind, item, giver, county) in sorted(units.items()):
+        if country != iso3:
+            continue
+        label = f"boundaries.OVERTURE_COUNTY_UNITS {code}"
+        if code in frame.index:
+            raise LookupError(f"{label}: Overture draws the region already: remove the row")
+        if giver not in frame.index:
+            raise LookupError(f"{label}: Overture draws no region {giver}")
+        if county not in counties.index:
+            raise LookupError(f"{label}: Overture's counties of {iso3} hold no {county}")
+        if counties.loc[county, "region"] != giver:
+            raise LookupError(f"{label}: Overture files {county} under {counties.loc[county, 'region']}, not {giver}")
+        ground, before = make_valid(counties.loc[county, "geometry"]), frame.loc[giver, "geometry"]
+        rest = _polygonal(make_valid(before.difference(ground)))
+        if rest.is_empty or not rest.area < before.area:
+            raise LookupError(f"{label}: the county takes no ground of {giver}, or all of it")
+        parts = sorted(shapely.get_parts(rest), key=lambda p: p.area)
+        old = shapely.get_parts(before)
+        kept, taken = [parts[-1]], []
+        for part in parts[:-1]:
+            existed = any(abs(part.area - q.area) <= 1e-9 * q.area and part.intersects(q) for q in old)
+            near = any(part.distance(g) <= PIECE_TOUCH_DEG
+                       for c, g in zip(frame.index, frame.geometry) if c != giver)
+            (kept if existed or near or part.distance(ground) > PIECE_TOUCH_DEG else taken).append(part)
+        frame = frame.copy()
+        frame.loc[giver, "geometry"] = union_all(kept)
+        row = {column: "" for column in frame.columns if column != "geometry"}
+        row.update({"code": code, "name_en": name_en, "name_local": name_local, "local_type": kind, "wikidata": item})
+        added = gpd.GeoDataFrame([row], geometry=[union_all([ground, *taken])], crs=frame.crs)
+        added.index = pd.Index([code], name=frame.index.name)
+        frame = pd.concat([frame, added]).sort_index()
+    return frame
+
+
 def _polygonal(geometry: BaseGeometry) -> BaseGeometry:
     """``geometry``'s polygons only: an intersection's lines and points where two outlines share an edge dropped."""
     import shapely
 
     parts = [p for p in shapely.get_parts(geometry) if p.geom_type in ("Polygon", "MultiPolygon")]
     return union_all(parts) if parts else shapely.Polygon()
+
+
+def close_seams(region: BaseGeometry) -> BaseGeometry:
+    """``region`` without its seams: a hole whose mean width, twice its area over its outline's length, is under
+    `PIECE_TOUCH_DEG` (a centimetre) is no ground but the rounding of two lines laid on each other, and is filled.
+    Each ground moved between regions is cut and joined along lines computed apart, which leaves such holes
+    kilometres long and under a millimetre wide on both sides' edge (sixteen in Qinghai, along the line of the
+    fragments that came with Tanggula, 2 m2 in all); drawn, each is a border line across the region. A hole that is
+    ground, however small, is kept."""
+    def closed(part):
+        rings = [r for r in part.interiors if 2 * shapely.Polygon(r).area / r.length >= PIECE_TOUCH_DEG]
+        return part if len(rings) == len(part.interiors) else shapely.Polygon(part.exterior, rings)
+
+    parts = shapely.get_parts(region)
+    now = [closed(p) if p.geom_type == "Polygon" else p for p in parts]
+    return region if all(a is b for a, b in zip(parts, now)) else union_all(now)
 
 
 def clip_counties_to_regions(frame: gpd.GeoDataFrame, iso3: str, region_of, clips: dict | None = None
@@ -556,6 +863,32 @@ WORLDBANK_ITEMS: dict[str, str] = _JUDGEMENTS['WORLDBANK_ITEMS']
 GADM_CARVED: dict[str, tuple[str, str, str, tuple[str, ...]]] = _JUDGEMENTS['GADM_CARVED']
 # 2 (2026-10-21): a carved unit may take a third-level GADM unit (Kouankan into Beyla Region).
 GADM_CARVED_ALGORITHM_VERSION = 2
+
+# A unit of a GADM country made by dividing one GADM unit along another dataset's line: the part of the GADM unit
+# inside an Overture division's land becomes the new unit, the rest stays the GADM unit's, and no ground outside the
+# GADM unit is read, so its outer outline does not move. Each piece the line cuts off either unit goes to the one it
+# lies against (`divide_gadm`), so neither card has crumbs.
+# code -> (country, English name, English type, the GADM unit divided, the Overture division's id).
+# The rows: assets/notes/reorganised_units.tsv, rows `gadm-divided`.
+GADM_DIVIDED: dict[str, tuple[str, str, str, str, str]] = _JUDGEMENTS['GADM_DIVIDED']
+GADM_DIVIDED_ALGORITHM_VERSION = 1
+
+# A first-level unit GADM lacks altogether, added to its country's frame from an Overture region: the region's whole
+# area, land and sea, cut to Overture's base land (`overture_land_cut`), as the atoll countries
+# `subdivision_overture_land.tsv` lists are drawn. It takes no ground from a GADM unit, and one it meets is refused.
+# code -> (country, English name, English type, the Overture region's division id).
+# The rows: assets/notes/reorganised_units.tsv, rows `gadm-added`.
+GADM_ADDED: dict[str, tuple[str, str, str, str]] = _JUDGEMENTS['GADM_ADDED']
+GADM_ADDED_ALGORITHM_VERSION = 1
+
+# A first-level card that is several whole first-level units of GADM taken as one, for a country whose first level GADM
+# does not hold: GADM's units are the tier below it. `adm1` keeps GADM's own units; the card frame has the union in
+# their place (`join_gadm`, `adm1_cards`), and a second level may be drawn from the units themselves
+# (`secondlevel.READERS`, GADM level 1), so the two levels share every line.
+# code -> (country, English name, English type, (GADM GID_1, ...)).
+# The rows: assets/notes/reorganised_units.tsv, rows `gadm-joined`.
+GADM_JOINED: dict[str, tuple[str, str, str, tuple[str, ...]]] = _JUDGEMENTS['GADM_JOINED']
+GADM_JOINED_ALGORITHM_VERSION = 1
 
 # Ground a law moved between two of a GADM country's units, which GADM still files under the giver: the
 # part of the giver inside another dataset's polygon of the receiver goes to the receiver, a thin strip
@@ -629,6 +962,81 @@ def add_gadm_ground(adm1: gpd.GeoDataFrame, additions: dict[str, BaseGeometry], 
     return _readers.add_gadm_ground(adm1, additions, outline, iso3,
                                     {receiver: entry[1] for receiver, entry in GADM_GROUND_ADDED.items()},
                                     label="boundaries.GADM_GROUND_ADDED")
+
+
+def _new_gadm_rows(adm1: gpd.GeoDataFrame, units: dict[str, tuple[str, str, BaseGeometry]]) -> gpd.GeoDataFrame:
+    """``adm1`` with a row for each of ``units`` (code -> (English name, English type, ground)), its country columns
+    its neighbours' and every other column empty."""
+    first = adm1.iloc[0]
+    rows = []
+    for code, (name, engtype, _ground) in units.items():
+        row = {column: "" for column in adm1.columns if column != "geometry"}
+        row.update({column: first[column] for column in ("GID_0", "COUNTRY") if column in row})
+        row.update({"GID_1": code, "NAME_1": name, "ENGTYPE_1": engtype})
+        rows.append(row)
+    added = gpd.GeoDataFrame(rows, geometry=[ground for *_, ground in units.values()], crs=adm1.crs,
+                             index=pd.Index(list(units), name=adm1.index.name))
+    return pd.concat([adm1, added])
+
+
+def divide_gadm(adm1: gpd.GeoDataFrame, units: dict[str, tuple[str, str, str, BaseGeometry]]) -> gpd.GeoDataFrame:
+    """``adm1`` (indexed by GID_1) with each unit of ``units`` (code -> (English name, English type, the GADM unit
+    divided, the clip)) cut out of that GADM unit by the clip (`GADM_DIVIDED`). The two together are the old unit.
+
+    **No crumbs**: every piece of either but its largest goes to the other where the two share an edge - the GADM
+    unit's pieces first, so an exclave the clip covers in part goes whole to the new unit; a whole part of the old unit
+    that the line does not touch goes with the unit nearer to it. **Raises LookupError** where the code is drawn
+    already, the GADM unit is missing, or the clip leaves either without ground."""
+    adm1 = adm1.copy()
+    rows = {}
+    for code, (name, engtype, gid, clip) in units.items():
+        label = f"boundaries.GADM_DIVIDED {code}"
+        if code in adm1.index:
+            raise LookupError(f"{label}: GADM already draws {code} - remove the entry")
+        if gid not in adm1.index:
+            raise LookupError(f"{label}: GADM has no unit {gid}")
+        old = make_valid(adm1.loc[gid, "geometry"])
+        ground = {code: _polygonal(old.intersection(clip)), gid: _polygonal(old.difference(clip))}
+        for unit, side in (("the new unit", code), (gid, gid)):
+            if ground[side] is None or ground[side].is_empty:
+                raise LookupError(f"{label}: the clip leaves {unit} no ground")
+        for side, other in ((gid, code), (code, gid)):
+            *pieces, main = sorted(_parts_of(ground[side]), key=lambda p: p.area)
+            reach = ground[other].buffer(PIECE_TOUCH_DEG)
+            theirs = [p for p in pieces if p.boundary.intersection(reach).length > PIECE_TOUCH_DEG * 10
+                      or p.distance(ground[other]) < p.distance(main)]
+            if theirs:
+                ground[other] = _polygonal(make_valid(union_all([ground[other], *theirs])))
+                ground[side] = _polygonal(union_all([main, *(p for p in pieces if p not in theirs)]))
+        adm1.loc[gid, "geometry"] = ground[gid]
+        rows[code] = (name, engtype, ground[code])
+    return _new_gadm_rows(adm1, rows)
+
+
+def add_gadm_units(adm1: gpd.GeoDataFrame, units: dict[str, tuple[str, str, BaseGeometry]]) -> gpd.GeoDataFrame:
+    """``adm1`` with each unit GADM lacks (`GADM_ADDED`: code -> (English name, English type, ground)) added. **Raises
+    LookupError** where GADM draws the code or a unit on the ground: it has the unit now - remove the entry."""
+    for code, (_name, _engtype, ground) in units.items():
+        met = [str(g) for g, geometry in zip(adm1.index, adm1.geometry) if geometry.intersects(ground)]
+        if code in adm1.index or met:
+            raise LookupError(f"boundaries.GADM_ADDED {code}: GADM already draws {code if code in adm1.index else met}")
+    return _new_gadm_rows(adm1, units)
+
+
+def join_gadm(adm1: gpd.GeoDataFrame, units: dict[str, tuple[str, str, tuple[str, ...]]]) -> gpd.GeoDataFrame:
+    """``adm1`` (indexed by GID_1) with the units each of ``units`` lists (`GADM_JOINED`: code -> (English name, English
+    type, the GADM units)) replaced by one row, their ground taken as one, so no border between them is left; every
+    other row as it was, and the joined rows last, in the table's order. **Raises LookupError** where GADM draws the
+    code or lacks a unit, or where a unit is listed twice."""
+    members = [gid for _name, _engtype, gids in units.values() for gid in gids]
+    problems = [f"GADM already draws {code}" for code in units if code in adm1.index]
+    problems += [f"GADM has no unit {gid}" for gid in sorted(set(members)) if gid not in adm1.index]
+    problems += [f"{gid} is listed twice" for gid in sorted({g for g in members if members.count(g) > 1})]
+    if problems:
+        raise LookupError("boundaries.GADM_JOINED: " + "; ".join(problems))
+    ground = {code: (name, engtype, make_valid(union_all([make_valid(adm1.loc[gid, "geometry"]) for gid in gids])))
+              for code, (name, engtype, gids) in units.items()}
+    return _new_gadm_rows(adm1, ground).drop(index=members)
 
 
 def carved_levels(iso3: str) -> set[int]:
@@ -738,6 +1146,13 @@ ADDED_LAKES_ALGORITHM_VERSION = 3
 # About 20 m: under a third of the finest pixel any canvas draws a lake at (about 70 m).
 ADDED_LAKES_READ_SIMPLIFY_DEG = 0.0002
 
+# **A lake Overture holds twice** - once as a lake and once as a reservoir or plain water, traced to nearly the same
+# shore - is one lake (ruled 2026-12-30 by Jens Nordmark (@nordmarj)): two outlines are the same lake where the ground
+# both cover is at least this share of the ground either covers (`near_identical`). Of the two, the one with the lower
+# Overture id counts: an id is kept from release to release, while a shore, an area or a name may be edited. A pool
+# inside a larger lake shares far less with it (Obersee and Lake Zurich, 0.23) and stays another polygon.
+TWIN_MIN_SHARE = 0.9
+
 # A subdivision whose dataset draws a lagoon or lake as land, where its country's card tints the
 # same water as internal water: GADM's Balkan holds the whole Garabogazkol lagoon, so the
 # lagoon was red on Balkan's card and grey on its siblings' while Turkmenistan's card drew it as
@@ -766,6 +1181,27 @@ SUBDIVISION_WATER_MIN_KM2 = 100.0
 # 54 km2, South Holland 80 km2) is the first case.
 SUBDIVISION_WATER_FLOOR = re.compile(
     r"(?P<km2>\d+(?:\.\d+)?)\s*:\s*(?P<ruling>.*\bruled \d{4}-\d{2}-\d{2} by [^()]+ \(@[\w-]+\).*)")
+# **Marine Regions draws some zones up to the inner shore of a lagoon** - Venice, Marano-Grado, Songkhla
+# Lake, the Etang de Berre, Aby Lagoon - so the country's card tints that lagoon as its zone and
+# `BoundaryStore.internal_water`, which is what lies between the land and the zone, holds none of it.
+# A row whose optional `within` cell reads `zone` measures its pieces on the whole water the country's
+# card tints, the zone with the internal waters, less the country card's own land, which it draws over
+# them (`BoundaryStore.tinted_water`: the zone runs up the Rhone and the Po, where the card draws
+# land). The rule is the same: the subdivision loses exactly what its country's card draws as water.
+# An empty cell is the internal waters alone, as every row measured before the column was.
+SUBDIVISION_WATER_WITHIN = ("", "zone")
+# Which water a row's pieces are taken from: its optional `from` column. Empty is the country card's internal waters,
+# above. `sea` is what the released cards draw as sea: the card's polygon less its country card's land and, for a
+# second-level card, less its first-level card's land too. A sea loch is no internal water, since it opens on the
+# country's own zone, so no row could name one: Overture draws Strangford Lough as land in two of Northern Ireland's
+# districts, where the United Kingdom's card and Northern Ireland's both have sea (ruled 2026-12-29 by Jens Nordmark
+# (@nordmarj): cut from the councils' outlines, with three lochs of Scotland's west coast). Ground that either released
+# card draws as land is never cut.
+SUBDIVISION_WATER_SEA = "sea"
+SUBDIVISION_WATER_FROM = ("", SUBDIVISION_WATER_SEA)
+# How far a piece of the sea is widened before it is cut, in degrees: about a metre. The piece ends on the polygon's own
+# coast, and rounding would leave a hair of land there, which a map draws as a line across the water.
+SUBDIVISION_WATER_SEA_JOIN = 1e-5
 # Bumped by hand when `BoundaryStore.drawn_geometry` changes what it cuts. In the data key of the
 # listed countries' subdivision cards only (`datastamp.subdivision_water_component`), so neither
 # `BOUNDARY_ALGORITHM_VERSION` nor `render.RENDER_ALGORITHM_VERSION` moves for it.
@@ -1460,6 +1896,40 @@ TIER_UNITS: dict[str, str] = _JUDGEMENTS['TIER_UNITS']
 #   card code: (name, category, (member card code, ...))
 # The rows: assets/notes/level0_units.tsv, rows `tier` whose source is `union`, the members in `ref`.
 TIER_UNIONS: dict[str, tuple[str, str, tuple[str, ...]]] = _JUDGEMENTS['TIER_UNIONS']
+# An other-area card drawn as one Overture division of any subtype, by its id (`TIER_UNITS` value `ovt-division`): an
+# area no country's first level holds as a unit. Framed as a union card is (`division_frame`): its siblings its
+# country's other such cards and the rest of the country.
+#   card code: (name, category, division id)
+# The rows: assets/notes/level0_units.tsv, rows `tier` whose source is `ovt-division`, the id in `ref`.
+TIER_DIVISIONS: dict[str, tuple[str, str, str]] = _JUDGEMENTS['TIER_DIVISIONS']
+# An other-area card that is a claim: the shape of one area of `disputed_areas.tsv` as Natural Earth draws it
+# (`TIER_UNITS` value `ne-disputed`), by its `BRK_A3` and a point it must cover, so the card's fill and the dashed line
+# drawn round the claim are one outline (ruled 2026-12-29 by Jens Nordmark (@nordmarj): "Fill to the line"). Framed as a
+# division's card is (`claim_frame`). The area as other cards draw it, and the lines, are not touched.
+#   card code: (name, category, `BRK_A3`, lon, lat)
+# The rows: assets/notes/level0_units.tsv, rows `tier` whose source is `ne-disputed`, the `BRK_A3` in `ref`.
+TIER_CLAIMS: dict[str, tuple[str, str, str, float, float]] = _JUDGEMENTS['TIER_CLAIMS']
+# An other-area card that is several of a dataset's units taken as one, or one of them (`TIER_UNITS` value in
+# `JOINED_SOURCES`, which says whose units they are): England's ceremonial counties, each its councils' ground among
+# Overture's counties (`ovt-union`, ruled 2026-12-29 by Jens Nordmark (@nordmarj)), and Bavaria's districts, each its
+# rural districts and cities in GADM's second level (`gadm-union`, ruled 2026-12-31 by Jens Nordmark (@nordmarj)). A
+# row names the dataset whose units fit: for Bavaria's districts the one Germany's states are drawn from, so that a
+# district's edge along Bavaria's border is the state's own line. It names them by id, of any level: an Overture county
+# or municipality, a GADM unit of the first, second or third level. Such cards cover their part of a country side by
+# side, so they are drawn as a tier is: each other's siblings, with the rest of the country as one plain row
+# (`joined_frame`), from one store entry (`prepared.tier_entry`).
+#   card code: (name, category, (unit id, ...), lon, lat)
+# The rows: assets/notes/level0_units.tsv, rows `tier` whose source is one of `JOINED_SOURCES`, the ids in `ref`.
+JOINED_SOURCES: dict[str, str] = _JOINED_SOURCES
+# The first-level sources that draw a country from the same dataset as a joined card's units: the rest of the country is
+# theirs where the units are of no one level that covers it (`joined_frame`).
+JOINED_FIRST_LEVEL: dict[str, tuple[str, ...]] = {"ovt": ("ovt", "ovt2"), "gadm": ("gadm",)}
+# Moves the key of every joined card, and of no other, when how the rest of its country is drawn changes (1: grey,
+# `engine.Card.rest_apart`; 2: the gap beside it and beside other countries grey too, `engine.Card.gap_beside_land`).
+JOINED_REST_VERSION = 2
+# Two joined cards may share this much ground, in square degrees (0.01 km2 or less), before their rows are refused.
+JOINED_OVERLAP_DEG2 = 1e-6
+TIER_JOINED: dict[str, tuple[str, str, tuple[str, ...], float, float]] = _JUDGEMENTS['TIER_JOINED']
 # The row of a union tier's frame (`BoundaryStore.union_frame`) holding the rest of its country: a sibling, no card.
 UNION_REST_SUFFIX = "-rest"
 # Moves the key of every card drawn by `union` where the frame's rows change (`datastamp.country_component`).
@@ -1865,9 +2335,18 @@ def add_gb_islands(gdf: gpd.GeoDataFrame, iso3: str, overture_dir: Path) -> gpd.
 # For ground a unit draws in pieces scattered among the other country's, where no reach from one point divides the
 # kept from the dropped (`GADM_GROUND_DROPPED` cannot): fill follows the ground (ruled 2026-10-08 by Jens Nordmark
 # (@nordmarj)). Keyed on the unit's GID, of either level: a first-level card's unit and its second-level units carry
-# a row each, so both tiers draw the same ground. Each dropped point is a point inside a part lying wholly outside
+# a row each, so both tiers draw the same ground; a country card `level0_sources.toml` draws from GADM is keyed on
+# its file's code (`level0_geometry`). Each dropped point is a point inside a part lying wholly outside
 # the country as a dataset independent of GADM draws it, and must lie in a part of the unit (else GADM has redrawn
-# it: remove the entry, or the data moved under it); each kept point must lie in a part the entry keeps.
+# it: remove the entry, or the data moved under it); each kept point must lie in a part the entry keeps. A row acts
+# after the ground moves above, so it names the unit that then holds the part.
+#
+#   Whole-degree squares: GADM draws a square one arc-second wide, about 0.0009 km2 (a few twice that), at points
+#   where a whole meridian crosses a whole parallel, in the sea or a lake. No other dataset has an islet there, less
+#   those whose file repeats the square. Each is dropped by its point, never by its size: an islet as small may be real.
+#
+#   Walpole, Matthew and Hunter: GADM files them in New Caledonia's Loyalty Islands Province; the organic law puts them
+#   in no province, so no card of a province draws them.
 #
 #   Bangladesh's former enclaves (ruled 2026-12-15 by Jens Nordmark (@nordmarj)): GADM still draws the Bangladeshi
 #   enclaves inside India's Cooch Behar, India's since the exchange of 2015-08-01, in Lalmonirhat and Kurigram and so
@@ -1922,7 +2401,9 @@ def drop_gadm_parts(gdf: gpd.GeoDataFrame, iso3: str, level: int) -> gpd.GeoData
 # Islands GADM draws in no unit, added to the unit that holds them from Overture's land. Each point names one island:
 # the polygon part of the country's Overture county land areas (`BoundaryStore.admin2_ovt`, the source `ovt county`)
 # that covers it, less GADM's units; the receiver is the row's, never Overture's county, which may file the island
-# elsewhere. Not clipped to the country card's outline, which may lack the island too. Keyed on the receiver's GID, of
+# elsewhere. With the source `ovt land` it is the part of Overture's `base` land there instead, the coast as
+# `read_overture_coast` reads it: for islets and rocks a division's land area leaves out (off Chichijima; Saint Peter and
+# Saint Paul). Not clipped to the country card's outline, which may lack the island too. Keyed on the receiver's GID, of
 # either level, as `GADM_PARTS_DROPPED`; each point must lie in no unit of GADM's frame (else GADM has drawn the
 # island: remove the entry) and in a part of Overture's land (else the data moved under the entry).
 #
@@ -1935,7 +2416,9 @@ def drop_gadm_parts(gdf: gpd.GeoDataFrame, iso3: str, level: int) -> gpd.GeoData
 # The rows: assets/notes/geometry_repairs.tsv, rows `gadm islands-from-overture`.
 GADM_ISLANDS_FROM_OVERTURE: dict[str, tuple[str, tuple[tuple[float, float], ...]]] = \
     _JUDGEMENTS['GADM_ISLANDS_FROM_OVERTURE']
-GADM_ISLANDS_SOURCES = ("ovt county",)
+GADM_ISLANDS_LAND = "ovt land"
+GADM_ISLANDS_SOURCES = ("ovt county", GADM_ISLANDS_LAND)
+GADM_ISLANDS_LAND_BOX = 0.01     # degrees round a point: a row of `base` land covering the point meets the box
 GADM_ISLANDS_ALGORITHM_VERSION = 1
 
 
@@ -1943,6 +2426,29 @@ def gadm_island_entries(iso3: str, level: int) -> dict[str, tuple[str, tuple[tup
     """The `GADM_ISLANDS_FROM_OVERTURE` entries of ``iso3`` whose receiver is a unit of ``level``."""
     return {gid: entry for gid, entry in GADM_ISLANDS_FROM_OVERTURE.items()
             if gid.split(".")[0] == iso3 and _readers.gadm_gid_level(gid) == level}
+
+
+def gadm_overture_credits(iso3: str) -> list[str]:
+    """The credits of what Overture draws among ``iso3``'s first-level GADM units: a line moved (`GADM_GROUND_MOVED`),
+    a unit divided or added (`GADM_DIVIDED`, `GADM_ADDED`, a unit added being cut to its `base` land), border ground
+    (`GADM_BORDER_FROM_OVERTURE`) or an island (`GADM_ISLANDS_FROM_OVERTURE`), its divisions and its `base` land each
+    under its own credit."""
+    sources = {source for source, _points in gadm_island_entries(iso3, 1).values()}
+    added = any(entry[0] == iso3 for entry in GADM_ADDED.values())
+    divisions = (added or any(r.split(".")[0] == iso3 for r in GADM_GROUND_MOVED)
+                 or any(entry[0] == iso3 for entry in GADM_DIVIDED.values())
+                 or bool(gadm_border_entries(iso3, 1))
+                 or any(source != GADM_ISLANDS_LAND for source in sources))
+    return ([OVERTURE_ATTRIBUTION] if divisions else []) + ([OVERTURE_LAND_ATTRIBUTION]
+                                                            if added or GADM_ISLANDS_LAND in sources else [])
+
+
+def island_land_boxes(entries: dict) -> list[tuple[float, float, float, float]]:
+    """The lon/lat box round each point of the ``entries`` whose source is Overture's `base` land, in the entries' order:
+    what the islands are read from (`BoundaryStore._gadm_part_repairs`) and what the key holds the rows of."""
+    pad = GADM_ISLANDS_LAND_BOX
+    return [(lon - pad, lat - pad, lon + pad, lat + pad) for _gid, (source, points) in sorted(entries.items())
+            if source == GADM_ISLANDS_LAND for lon, lat in points]
 
 
 def add_gadm_islands(gdf: gpd.GeoDataFrame, iso3: str, entries: dict, land) -> gpd.GeoDataFrame:
@@ -1983,6 +2489,75 @@ def add_gadm_islands(gdf: gpd.GeoDataFrame, iso3: str, entries: dict, land) -> g
             gdf.at[gid, column] = _readers._polygonal(make_valid(union_all([gdf.at[gid, column], *islands])))
     if problems:
         raise LookupError(f"GADM's {iso3} file no longer matches boundaries.GADM_ISLANDS_FROM_OVERTURE: "
+                          + "; ".join(problems))
+    return gdf
+
+
+# Ground along a country's border that GADM leaves outside every unit of the country, added to the unit that holds it
+# from Overture's counties. Each point names one piece: of the county land area (`BoundaryStore.admin2_ovt`, the source
+# `ovt county`) that covers it, what no unit of GADM's frame holds, and of that the part covering the point. Never the
+# whole difference of the two lines, which is noise along every border. Not clipped to the country card's outline, which
+# another dataset draws. Keyed on the receiver's GID, of either level, as `GADM_ISLANDS_FROM_OVERTURE`: a district's
+# points stand in its province's row too, so the province gains the same ground and stays its districts' union. Each
+# point must lie in no unit of GADM's frame (else GADM has drawn the ground: remove the point) and in a county (else the
+# data moved under the entry). Its neighbours in the frame keep their ground: a piece is what no unit holds.
+#
+#   Rwanda (ruled 2026-12-29 by Jens Nordmark (@nordmarj): "Repair both levels"): GADM gives 42.1 km2 along the borders
+#   with the Democratic Republic of the Congo, Tanzania and Burundi to them, which geoBoundaries, the World Bank and
+#   Overture all draw in Rwanda; the pieces of 0.2 km2 or more are named.
+#
+#   GID: (source, ((lon, lat) one point per piece, ...))
+# The rows: assets/notes/geometry_repairs.tsv, rows `gadm border-from-overture`.
+GADM_BORDER_FROM_OVERTURE: dict[str, tuple[str, tuple[tuple[float, float], ...]]] = \
+    _JUDGEMENTS['GADM_BORDER_FROM_OVERTURE']
+GADM_BORDER_SOURCES = ("ovt county",)
+GADM_BORDER_ALGORITHM_VERSION = 1
+
+
+def gadm_border_entries(iso3: str, level: int) -> dict[str, tuple[str, tuple[tuple[float, float], ...]]]:
+    """The `GADM_BORDER_FROM_OVERTURE` entries of ``iso3`` whose receiver is a unit of ``level``."""
+    return {gid: entry for gid, entry in GADM_BORDER_FROM_OVERTURE.items()
+            if gid.split(".")[0] == iso3 and _readers.gadm_gid_level(gid) == level}
+
+
+def add_gadm_border(gdf: gpd.GeoDataFrame, iso3: str, entries: dict, counties) -> gpd.GeoDataFrame:
+    """``gdf`` (GADM's units of ``iso3`` at one level, indexed by GID) with each entry's pieces of border ground added
+    to its receiver: for each point, the part covering it of what the one of ``counties`` (the country's Overture
+    county land areas) that holds it has outside the frame's units. ``gdf`` itself where ``entries`` is empty.
+    **Raises** ValueError for a source not in `GADM_BORDER_SOURCES`, and LookupError where a receiver is missing, a
+    point already lies in a GADM unit, or no county covers it - every problem at once."""
+    if not entries:
+        return gdf
+    from shapely.geometry import Point
+
+    unknown = sorted({source for source, _points in entries.values()} - set(GADM_BORDER_SOURCES))
+    if unknown:
+        raise ValueError(f"boundaries.GADM_BORDER_FROM_OVERTURE: no reader for {', '.join(unknown)}")
+    column = gdf.geometry.name
+    units = make_valid(union_all([make_valid(g) for g in gdf.geometry if g is not None]))
+    land = [make_valid(g) for g in counties if g is not None]
+    gdf = gdf.copy()
+    problems = []
+    for gid, (_source, points) in sorted(entries.items()):
+        if gid not in gdf.index:
+            problems.append(f"GADM's {iso3} file has no {gid}")
+            continue
+        pieces = []
+        for lon, lat in points:
+            point = Point(lon, lat)
+            if units.covers(point):
+                problems.append(f"{lon:g} {lat:g} already lies in a GADM unit of {iso3} (GADM has drawn the ground: "
+                                f"remove the point)")
+                continue
+            county = next((g for g in land if g.covers(point)), None)
+            if county is None:
+                problems.append(f"no Overture county covers {lon:g} {lat:g} (the data moved under the entry)")
+                continue
+            pieces.append(next(q for q in _readers._parts_of(make_valid(county.difference(units))) if q.covers(point)))
+        if pieces:
+            gdf.at[gid, column] = _readers._polygonal(make_valid(union_all([gdf.at[gid, column], *pieces])))
+    if problems:
+        raise LookupError(f"GADM's {iso3} file no longer matches boundaries.GADM_BORDER_FROM_OVERTURE: "
                           + "; ".join(problems))
     return gdf
 
@@ -2078,6 +2653,8 @@ class BoundaryStore:
         subdivision_water: dict[str, dict[str, str]] | None = None,
         added_lakes: dict[str, dict] | None = None,
         zone_hole_countries: dict[str, dict[str, str]] | None = None,
+        outline_island_countries: dict[str, dict[str, str]] | None = None,
+        neighbour_outlines: dict[str, dict[str, str]] | None = None,
         subdivision_trim: dict[str, dict[str, str]] | None = None,
         defunct: dict[str, str] | None = None,
         subdivision_land: dict[str, dict[str, str]] | None = None,
@@ -2126,9 +2703,18 @@ class BoundaryStore:
         # published - what `src/agreement.py`, the crosswalk and every report want.
         self.subdivision_water: dict[str, dict[str, str]] = dict(subdivision_water or {})
         self._internal_water: dict[str, BaseGeometry | None] = {}
+        self._tinted_water: dict[str, BaseGeometry | None] = {}
         # alpha-3 -> its row in `zone_hole_countries.tsv`: the countries whose internal waters take the holes of their
         # zone within a territorial sea of the land (`ZONE_HOLE_REACH_NM`). Empty for a bare store.
         self.zone_hole_countries: dict[str, dict[str, str]] = dict(zone_hole_countries or {})
+        # alpha-3 -> its row in `outline_island_countries.tsv`: the countries whose outline gains the islands only their
+        # own units draw (`src/outlineislands.py`).
+        self.outline_island_countries: dict[str, dict[str, str]] = dict(outline_island_countries or {})
+        self._outlines_with_islands: dict[str, BaseGeometry] = {}
+        # alpha-3 -> its row in `neighbour_outlines.tsv`: the countries whose row of the world layer is drawn from their
+        # own card's outline (`src/neighbouroutlines.py`). Empty for a bare store, whose rows are Natural Earth's.
+        self.neighbour_outlines: dict[str, dict[str, str]] = dict(neighbour_outlines or {})
+        self._natural_earth_rows: gpd.GeoDataFrame | None = None
         # lake -> its row in `added_lakes.tsv`: lakes Natural Earth omits, drawn from Overture on
         # the cards the row lists. Empty for a bare store.
         self.added_lakes: dict[str, dict] = dict(added_lakes or {})
@@ -2262,6 +2848,8 @@ class BoundaryStore:
             subdivision_water=load_subdivision_water(subdivision_water_path(cfg)),
             added_lakes=load_added_lakes(added_lakes_path(cfg)),
             zone_hole_countries=_zone_hole_countries(cfg),
+            outline_island_countries=_outline_island_countries(cfg),
+            neighbour_outlines=_neighbour_outlines(cfg),
             subdivision_trim=load_subdivision_trim(subdivision_trim_path(cfg)),
             subdivision_land=load_subdivision_land(subdivision_land_path(cfg)),
             disputed_seas=load_disputed_seas(disputed_seas_path(cfg)),
@@ -2430,7 +3018,8 @@ class BoundaryStore:
         return tuple(sorted(lake for lake, row in self.added_lakes.items() if value in row["_cards"]))
 
     def added_lake(self, lake: str) -> gpd.GeoDataFrame:
-        """One row's lake: for each of its points, the one Overture water polygon covering it.
+        """One row's lake: for each of its points, the one Overture water polygon covering it, a lake Overture holds
+        twice counted once (:func:`without_twins`).
 
         Selected exactly as :func:`read_overture_water` selects a panel's water - by geometry and
         kind, from the pinned mirror - and then by the point, never by name. **Raises** where a
@@ -2446,7 +3035,7 @@ class BoundaryStore:
             for lon, lat in row["_points"]:
                 point = Point(lon, lat)
                 near = self.overture_water((lon, lat, lon, lat))
-                hit = near[near.geometry.covers(point)]
+                hit = without_twins(near[near.geometry.covers(point)])
                 if len(hit) != 1:
                     problems.append(f"{lon:g} {lat:g} lies in {len(hit)} Overture water polygons "
                                     f"({', '.join(hit['id']) or 'none'}), not one")
@@ -2892,22 +3481,66 @@ class BoundaryStore:
     def countries(self) -> gpd.GeoDataFrame:
         """World countries, indexed by ISO3. Downloaded once, then cached.
 
-        Antarctica's row holds its ice shelves (`NE_ICE_SHELVES`, ruled 2026-10-13): the land every
-        card draws for it. The layer as published is `countries_as_published`."""
+        Natural Earth's rows, those `neighbour_outlines.tsv` lists drawn from their own card's outline
+        (`src/neighbouroutlines.py`), and Antarctica's with its ice shelves (`NE_ICE_SHELVES`, ruled 2026-10-13): the
+        land every card draws for it. The layer before the shelves is `countries_as_published`."""
         if self._countries is None:
-            published = self._load_ne_layer(
-                "ne_10m_admin_0_countries", NE_COUNTRIES_URL, NE_COUNTRIES_MIRROR
-            )
+            published = self._with_neighbour_outlines(self.natural_earth_rows())
             self._countries_published = published
             self._countries = self._with_ice_shelves(published)
         return self._countries
 
     def countries_as_published(self) -> gpd.GeoDataFrame:
-        """The countries layer as `_load_ne_layer` assembles it, before Antarctica's ice shelves are
-        joined to its row: what the world component of every map's cache key hashes
+        """The countries layer as assembled, the rows `neighbour_outlines.tsv` lists in place, before Antarctica's ice
+        shelves are joined to its row: what the world component of every map's cache key hashes
         (`datastamp.countries_digest`), the shelves being keyed on the cards that draw them."""
         countries = self.countries()
         return self._countries_published if self._countries_published is not None else countries
+
+    def natural_earth_rows(self) -> gpd.GeoDataFrame:
+        """The countries layer as `_load_ne_layer` assembles it: every row Natural Earth's own."""
+        if self._natural_earth_rows is None:
+            self._natural_earth_rows = self._load_ne_layer(
+                "ne_10m_admin_0_countries", NE_COUNTRIES_URL, NE_COUNTRIES_MIRROR)
+        return self._natural_earth_rows
+
+    def neighbour_reader(self, iso3: str):
+        """``outline_for(neighbour, stage)`` for `level0.gap_fills`: a neighbour as the dataset of the card ``iso3``
+        draws it (stage 0), then as GADM does (stage 1); None where that dataset does not draw it."""
+        from . import level0 as level0_mod
+
+        source = self.level0.source(iso3)
+        try:
+            alpha2 = self.alpha3_to_alpha2()
+        except (FileNotFoundError, LookupError, RuntimeError):
+            alpha2 = {}
+
+        def outline_for(neighbour: str, stage: int):
+            if stage == 0:
+                return self._level0_outline(
+                    source, level0_mod.neighbour_key(source, neighbour, alpha2.get(neighbour, "")))
+            if source == "gadm":
+                return None
+            return self._level0_outline("gadm", level0_mod.neighbour_key("gadm", neighbour))
+
+        return outline_for
+
+    def _with_neighbour_outlines(self, rows: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+        """``rows``, Natural Earth's, with each row `neighbour_outlines.tsv` lists drawn from its own card's outline."""
+        if not self.neighbour_outlines:
+            return rows
+        from . import neighbouroutlines
+
+        # What reads the layer while a listed outline is assembled reads Natural Earth's rows.
+        self._countries = self._countries_published = rows
+        try:
+            out = rows
+            for iso3, row in sorted(self.neighbour_outlines.items()):
+                out = neighbouroutlines.replaced(out, iso3, self.country_geometry(iso3),
+                                                 neighbouroutlines.points(row["border_parts"]), self.neighbour_reader(iso3))
+        finally:
+            self._countries = self._countries_published = None
+        return out
 
     def ice_shelves(self) -> BaseGeometry | None:
         """Antarctica's ice shelves alone, in lon/lat - the part of its row `countries` joined - for
@@ -3171,12 +3804,12 @@ class BoundaryStore:
         return self.apart_source(code) or self.subdivision_source(code.country)
 
     def _gadm_iso_card(self, value: str) -> bool:
-        """An ISO-shaped card code GADM's frame holds: a unit carved out of GADM's ground (`GADM_CARVED`), or a
-        GADM unit `gadm_iso.tsv` keys on its ISO 3166-2 code (ruled 2026-10-21 by Jens Nordmark (@nordmarj)).
-        Every place that told a GADM card from an ISO-keyed one by the code's shape asks this instead."""
+        """An ISO-shaped card code GADM's frame holds: a unit carved out of GADM's ground (`GADM_CARVED`), several of
+        its units taken as one (`GADM_JOINED`), or a GADM unit `gadm_iso.tsv` keys on its ISO 3166-2 code (ruled
+        2026-10-21 by Jens Nordmark (@nordmarj)). Every place that told a GADM card from an ISO-keyed one by the code's shape asks this instead."""
         from . import gadmiso
 
-        return value in GADM_CARVED or gadmiso.is_rekeyed(value)
+        return value in GADM_CARVED or value in GADM_JOINED or gadmiso.is_rekeyed(value)
 
     def defunct_codes(self, iso3: str) -> list[RegionCode]:
         """The units `defunct.tsv` lists for a country, in table order: rendered from the dataset
@@ -3198,6 +3831,12 @@ class BoundaryStore:
             return self.second_level_frame(iso3)
         if source == "union":
             return self.union_frame(iso3)
+        if source == "ovt-division":
+            return self.division_frame(iso3)
+        if source == "ne-disputed":
+            return self.claim_frame(iso3)
+        if source in JOINED_SOURCES:
+            return self.joined_frame(iso3)
         readers = self._iso_readers()
         return readers[source](iso3) if source in readers else self.adm1_cards(iso3)
 
@@ -3213,24 +3852,171 @@ class BoundaryStore:
             codes = sorted(c for c in TIER_UNIONS if self._country_of(c) == iso3)
             if not codes:
                 raise LookupError(f"{iso3} has no card drawn as a union of cards (TIER_UNIONS)")
-            records = [self._union_record(RegionCode(value=c, level=Level.ADM1, country=iso3)) for c in codes]
-            rows, names, geoms = list(codes), [r.name_en for r in records], [r.geometry for r in records]
-            parent = self.country_geometry(iso3)
-            if parent is not None and not parent.is_empty:
-                rest = make_valid(parent).difference(union_all([make_valid(g) for g in geoms]))
-                if not rest.is_empty:
-                    rows.append(iso3 + UNION_REST_SUFFIX)
-                    names.append("")
-                    geoms.append(rest)
-            cache[iso3] = gpd.GeoDataFrame(
-                {"GID_1": rows, "name_en": names}, geometry=geoms, crs="EPSG:4326",
-                index=pd.Index(rows, name="code"))
+            cache[iso3] = self._frame_with_rest(
+                iso3, [self._union_record(RegionCode(value=c, level=Level.ADM1, country=iso3)) for c in codes])
         return cache[iso3]
+
+    def _frame_with_rest(self, iso3: str, records: list[RegionRecord]) -> gpd.GeoDataFrame:
+        """The cards of ``records`` and the rest of their country's outline as a sibling row that is no card."""
+        rows, names, geoms = [r.code.value for r in records], [r.name_en for r in records], [r.geometry for r in records]
+        parent = self.country_geometry(iso3)
+        if parent is not None and not parent.is_empty:
+            rest = make_valid(parent).difference(union_all([make_valid(g) for g in geoms]))
+            if not rest.is_empty:
+                rows.append(iso3 + UNION_REST_SUFFIX)
+                names.append("")
+                geoms.append(rest)
+        return gpd.GeoDataFrame({"GID_1": rows, "name_en": names}, geometry=geoms, crs="EPSG:4326",
+                                index=pd.Index(rows, name="code"))
+
+    def division_frame(self, iso3: str) -> gpd.GeoDataFrame:
+        """A country's other-area cards drawn as Overture divisions (`TIER_DIVISIONS`), with the rest of the country as
+        `union_frame` has it: none of the country's subdivisions is drawn on them."""
+        cache = self.__dict__.setdefault("_division_frames", {})
+        if iso3 not in cache:
+            codes = sorted(c for c in TIER_DIVISIONS if self._country_of(c) == iso3)
+            if not codes:
+                raise LookupError(f"{iso3} has no card drawn as an Overture division (TIER_DIVISIONS)")
+            cache[iso3] = self._frame_with_rest(
+                iso3, [self._division_record(RegionCode(value=c, level=Level.ADM1, country=iso3)) for c in codes])
+        return cache[iso3]
+
+    def claim_frame(self, iso3: str) -> gpd.GeoDataFrame:
+        """A country's other-area cards that are claims (`TIER_CLAIMS`), with the rest of the country as `union_frame`
+        has it: none of the country's subdivisions is drawn on them."""
+        cache = self.__dict__.setdefault("_claim_frames", {})
+        if iso3 not in cache:
+            codes = sorted(c for c in TIER_CLAIMS if self._country_of(c) == iso3)
+            if not codes:
+                raise LookupError(f"{iso3} has no card drawn as a disputed area (TIER_CLAIMS)")
+            cache[iso3] = self._frame_with_rest(
+                iso3, [self._disputed_area_record(RegionCode(value=c, level=Level.ADM1, country=iso3)) for c in codes])
+        return cache[iso3]
+
+    def joined_frame(self, iso3: str) -> gpd.GeoDataFrame:
+        """A country's other-area cards that are one dataset's units taken as one (`TIER_JOINED`), indexed by card code,
+        `GID_1` the card code too: each other's siblings, no line between the units of one card; and one row more,
+        ``<ISO3>-rest``, the ground no such card holds, a sibling row that is no card. The rest is the same dataset's,
+        not the country's outline less the cards: two datasets' coasts would leave a grey sliver along every shore.
+        Where every listed unit is of one level that covers the country (`joined_level`), it is that level's other
+        units, one that is a second-level card as that card draws it (`drawn_geometry`); else the country's first
+        level as that dataset draws it, less the cards (`_joined_by_id`).
+        **Raises LookupError** where the cards name units of two datasets, whose borders would cross, where a listed unit
+        is missing from the dataset, where two cards hold the same ground, or where a card's ground no longer covers its
+        point (the units were renumbered or redrawn), every such row at once; and where the rest of the country would be
+        a first level another dataset draws."""
+        from shapely.geometry import Point
+
+        from . import secondlevel
+
+        cache = self.__dict__.setdefault("_joined_frames", {})
+        if iso3 in cache:
+            return cache[iso3]
+        dataset, level = self.joined_level(iso3)
+        listed = self._joined_cards(iso3)
+        units_of = (secondlevel.dataset_frame(self, iso3, dataset, level) if level is not None
+                    else self._joined_by_id(iso3, dataset, [u for entry in listed.values() for u in entry[2]]))
+        where = dataset if level is None else f"{dataset} level {level}"
+        problems, grounds = [], {}
+        for code, (_name, _category, units, lon, lat) in listed.items():
+            lost = [unit for unit in units if unit not in units_of.index]
+            if lost:
+                problems.append(f"{code}: {where} has no unit {', '.join(lost)}")
+                continue
+            ground = make_valid(union_all([make_valid(g) for g in units_of.loc[list(units)].geometry]))
+            if not ground.covers(Point(lon, lat)):
+                problems.append(f"{code}: its units no longer cover its point {lon:g} {lat:g}")
+            if level is None:            # units of several levels may lie in one another
+                problems += [f"{code} and {other} hold the same ground" for other, g in grounds.items()
+                             if g.intersects(ground) and g.intersection(ground).area > JOINED_OVERLAP_DEG2]
+            grounds[code] = ground
+        if problems:
+            raise LookupError(f"level0_units.tsv does not match {where}: " + "; ".join(problems))
+        geoms = list(grounds.values())
+        if level is None:
+            first = self.subdivision_source(iso3)
+            if first not in JOINED_FIRST_LEVEL[dataset]:
+                raise LookupError(f"{iso3}'s joined cards name {dataset} units of no one level, and its first level is "
+                                  f"drawn from {first}: the rest of the country would have another dataset's coast")
+            ground = union_all([make_valid(g) for g in self._source_frame(iso3, first).geometry])
+            rest = [make_valid(ground).difference(union_all(geoms))]
+        else:
+            held = {unit for entry in listed.values() for unit in entry[2]}
+            by_unit = {unit: g for unit, g in zip(units_of.index, units_of.geometry) if unit not in held}
+            for unit in secondlevel.of_country(iso3):
+                if (unit.dataset, unit.level) == (dataset, level) and unit.unit in by_unit:
+                    code = RegionCode(value=unit.code, level=Level.ADM1, country=iso3)
+                    by_unit[unit.unit] = self.drawn_geometry(code, self.record(code).geometry)
+            rest = list(by_unit.values())
+        rows, names = list(listed), [entry[0] for entry in listed.values()]
+        if rest:
+            rows.append(iso3 + UNION_REST_SUFFIX)
+            names.append("")
+            geoms.append(make_valid(union_all([make_valid(g) for g in rest])))
+        cache[iso3] = gpd.GeoDataFrame({"GID_1": rows, "name_en": names}, geometry=geoms, crs="EPSG:4326",
+                                       index=pd.Index(rows, name="code"))
+        return cache[iso3]
+
+    def _joined_cards(self, iso3: str) -> dict[str, tuple[str, str, tuple[str, ...], float, float]]:
+        """A country's rows of `TIER_JOINED`, by card code. Raises LookupError where it has none."""
+        listed = {c: TIER_JOINED[c] for c in sorted(TIER_JOINED) if self._country_of(c) == iso3}
+        if not listed:
+            raise LookupError(f"{iso3} has no card drawn as a dataset's units taken as one (TIER_JOINED)")
+        return listed
+
+    def joined_level(self, iso3: str) -> tuple[str, int | None]:
+        """The dataset a country's joined cards name units of (`TIER_JOINED`), and the level that holds every one of
+        them and covers the country: the one GADM's ids say, Overture's counties; None where they are of several levels
+        or of Overture's municipalities, which cover no country alone. Raises LookupError for units of two datasets."""
+        listed = self._joined_cards(iso3)
+        drawn_by = {JOINED_SOURCES[TIER_UNITS[c]] for c in listed}
+        if len(drawn_by) > 1:
+            raise LookupError(f"level0_units.tsv draws {iso3}'s joined cards from two datasets: "
+                              + ", ".join(sorted({TIER_UNITS[c] for c in listed})))
+        dataset, = drawn_by
+        units = {unit for entry in listed.values() for unit in entry[2]}
+        if dataset == "gadm":
+            levels = {gadm_level(unit) for unit in units}
+            return dataset, (levels.pop() if len(levels) == 1 else None)
+        try:
+            return dataset, 2 if units <= set(self.admin2_ovt(iso3).index) else None
+        except LookupError:              # Overture has no county there
+            return dataset, None
+
+    def source_in_key(self, iso3: str, source: str) -> str:
+        """A source as a cache key names it: a joined tier's with the level the rest of its country is read from
+        (`joined_level`: ``ovt2-union``), so that a row naming a unit of another level moves the tier's cards; any other
+        as it is."""
+        if source not in JOINED_SOURCES:
+            return source
+        dataset, level = self.joined_level(iso3)
+        return f"{dataset}{level or ''}-union"
+
+    def _joined_by_id(self, iso3: str, dataset: str, units: list[str]) -> gpd.GeoDataFrame:
+        """The named units of a dataset, of whatever level, by id: an Overture county as `admin2_ovt` repairs it and any
+        other division as stored, a GADM unit from its own level's frame. A unit the dataset has not is left out."""
+        from shapely import wkb
+
+        from . import secondlevel
+
+        if dataset == "gadm":
+            frames = [secondlevel.dataset_frame(self, iso3, dataset, n) for n in sorted({gadm_level(u) for u in units})]
+            found = {u: frame.geometry[u] for frame in frames for u in units if u in frame.index}
+        else:
+            try:
+                counties = dict(self.admin2_ovt(iso3).geometry)
+            except LookupError:          # Overture has no county there
+                counties = {}
+            found = {u: counties[u] for u in units if u in counties}
+            stored = read_division_rows([u for u in units if u not in found], self.overture_dir)
+            found |= {u: union_all([wkb.loads(blob) for blob in blobs]) for u, blobs in sorted(stored.items())}
+        return gpd.GeoDataFrame(geometry=list(found.values()), index=list(found), crs="EPSG:4326")
 
     def second_level_frame(self, iso3: str) -> gpd.GeoDataFrame:
         """A country's second-level cards as their dataset draws them (`second_level_units.tsv`), indexed by card
         code, `GID_1` the card code too and the dataset's own id kept in its column: the tier's siblings and the
-        ground its gap is cut from. **Raises LookupError** where a listed unit is missing from the dataset or no longer
+        ground its gap is cut from; a card whose row lists several units is their ground taken as one
+        (`secondlevel.joined`). **Raises LookupError** where a listed unit is missing from the dataset or no longer
         covers its point (the dataset renumbered or redrew it), every such row at once."""
         from shapely.geometry import Point
 
@@ -3244,9 +4030,11 @@ class BoundaryStore:
         dataset, level = units[0].dataset, units[0].level
         frame = secondlevel.dataset_frame(self, iso3, dataset, level)
         problems, rows = [], []
+        lost = {unit.code: [u for u in unit.units if u not in frame.index] for unit in units}
+        frame = secondlevel.joined(frame, [unit.unit for unit in units if not lost[unit.code]])
         for unit in units:
-            if unit.unit not in frame.index:
-                problems.append(f"{unit.code}: {dataset} level {level} has no unit {unit.unit}")
+            if lost[unit.code]:
+                problems.append(f"{unit.code}: {dataset} level {level} has no unit {', '.join(lost[unit.code])}")
                 continue
             row = frame.loc[unit.unit]
             if row.geometry is None or not row.geometry.covers(Point(*unit.point)):
@@ -3255,8 +4043,17 @@ class BoundaryStore:
             rows.append(unit.unit)
         if problems:
             raise LookupError(f"{secondlevel.TABLE} no longer matches {dataset} level {level}: " + "; ".join(problems))
+        if (dataset, level) == ("gadm", 1) and self.subdivision_source(iso3) == "gadm":
+            # GADM's first level is the tier below the cards' first level only where a joined card holds its units.
+            joined = {gid for *_, gids in GADM_JOINED.values() for gid in gids}
+            alone = sorted({gid for unit in rows for gid in unit.split()} - joined)
+            if alone:
+                raise LookupError(f"{secondlevel.TABLE}: {', '.join(alone)} are first-level cards of {iso3} too - no row "
+                                  "`gadm-joined` of reorganised_units.tsv takes them")
         out = frame.loc[rows].copy()
         codes = [unit.code for unit in units]
+        if (dataset, level) == ("gadm", 1):
+            out["GADM_GID_1"] = rows
         out["GID_1"] = codes
         out.index = pd.Index(codes, name="code")
         self._second_level[iso3] = out
@@ -3515,21 +4312,27 @@ class BoundaryStore:
             gdf["code"] = gdf.index
         moved = self.county_ground_moved(iso3)
         if moved:
-            # A county's ground moved to another (`OVERTURE_GROUND_MOVED`) moves between their regions with it: each
-            # region loses what its counties no longer hold and gains what they hold anew, so the counties stay nested.
+            # A county's ground moved to another (`OVERTURE_GROUND_MOVED`) moves between their regions with it, and an
+            # island given to a county (`OVERTURE_ISLANDS_FROM_GADM`) is its region's too, as is a part dropped from one
+            # (`OVERTURE_PARTS_DROPPED`): each region loses what its counties no longer hold and gains what they hold
+            # anew, so the counties stay nested.
             from shapely import union_all
 
             net = dict(moved)
             missing = sorted(r for r in net if r not in gdf.index)
             if missing:
-                raise LookupError(f"boundaries.OVERTURE_GROUND_MOVED: Overture {overture.RELEASE} draws no region "
+                raise LookupError(f"boundaries.OVERTURE_GROUND_MOVED, _ISLANDS_FROM_GADM or _PARTS_DROPPED: Overture "
+                                  f"{overture.RELEASE} draws no region "
                                   f"{', '.join(missing)} of {iso3}")
             for region, (_gained, lost) in sorted(net.items()):
                 if not lost.is_empty:
                     gdf.loc[region, "geometry"] = make_valid(gdf.loc[region, "geometry"].difference(lost))
             for region, (gained, _lost) in sorted(net.items()):
                 if not gained.is_empty:
-                    gdf.loc[region, "geometry"] = make_valid(union_all([gdf.loc[region, "geometry"], gained]))
+                    gdf.loc[region, "geometry"] = close_seams(
+                        make_valid(union_all([gdf.loc[region, "geometry"], gained])))
+        if any(country == iso3 for country, *_ in OVERTURE_COUNTY_UNITS.values()):
+            gdf = take_county_units(gdf, iso3, self._admin2_ovt_moved(iso3))
         kept = {code: gid for gid, code in OVERTURE_KEPT_GADM.items() if code.split("-")[0] == alpha2}
         if kept:
             # A card kept on GADM's unit (`OVERTURE_KEPT_GADM`) takes that unit's geometry, as GADM's frame draws it.
@@ -3590,8 +4393,11 @@ class BoundaryStore:
         (`secondlevel.measure`); the frame of a second level drawn from it is `second_level_frame`'s. A county
         :data:`OVERTURE_COUNTY_CUTS` names is read less the ground the law gives no part of it (the Philippines'
         independent cities Overture draws inside their provinces), so the tier's gap holds that ground; ground
-        :data:`OVERTURE_GROUND_MOVED` names is moved to the county the law gives it; and a county
-        :data:`OVERTURE_CLIPPED_TO_REGION` names is clipped to its region's ground as `admin1_ovt` draws it.
+        :data:`OVERTURE_GROUND_MOVED` names is moved to the county the law gives it; an island Overture leaves out is
+        added to its county from GADM (:data:`OVERTURE_ISLANDS_FROM_GADM`); a part that is no ground of its county is
+        dropped (:data:`OVERTURE_PARTS_DROPPED`); a region's ground in no county is given to one
+        (:data:`OVERTURE_GAPS_FILLED`); and a county :data:`OVERTURE_CLIPPED_TO_REGION` names is clipped to its region's
+        ground as `admin1_ovt` draws it.
         Raises FileNotFoundError where the mirror is absent and LookupError where Overture
         has no county for the country, never an empty frame.
         """
@@ -3607,6 +4413,8 @@ class BoundaryStore:
                 raise LookupError(f"boundaries.OVERTURE_CLIPPED_TO_REGION: {iso3}'s regions hold no "
                                   f"{', '.join(missing)}")
             gdf = clip_counties_to_regions(gdf, iso3, lambda code: regions.loc[code, "geometry"])
+        # Read after the moves too, and after the regions: a gap is what the counties leave of their region.
+        gdf = fill_county_gaps(gdf, iso3, lambda code: self.admin1_ovt(iso3).loc[code, "geometry"])
         self._admin2_ovt[iso3] = gdf
         return gdf
 
@@ -3652,15 +4460,26 @@ class BoundaryStore:
         gdf = gdf.set_index("division", drop=False).sort_index()
         gdf = cut_counties(gdf, iso3, lambda clip: self._county_clip(iso3, clip))
         gdf, moved = move_county_ground(gdf, iso3, lambda clip: self._county_clip(iso3, clip))
+        gdf, islands = add_county_islands(gdf, iso3, lambda source: self._county_clip(iso3, source))
+        for region, ground in sorted(islands.items()):
+            gained, lost = moved.get(region, (None, ground.difference(ground)))
+            moved[region] = (ground if gained is None else union_all([gained, ground]), lost)
+        gdf, dropped = drop_county_parts(gdf, iso3, lambda water, near: overture_water_by_id(water, near, self.overture_dir))
+        for region, ground in sorted(dropped.items()):
+            gained, lost = moved.get(region, (ground.difference(ground), None))
+            moved[region] = (gained, ground if lost is None else union_all([lost, ground]))
         self.__dict__.setdefault("_county_ground_moved", {})[iso3] = moved
         cache[iso3] = gdf
         return gdf
 
     def county_ground_moved(self, iso3: str) -> dict[str, tuple[BaseGeometry, BaseGeometry]]:
         """``{region code: (ground its counties gained, ground they lost)}`` for each of the country's regions whose
-        counties :data:`OVERTURE_GROUND_MOVED` changes (`move_county_ground`); empty where no row names the country,
+        counties :data:`OVERTURE_GROUND_MOVED`, :data:`OVERTURE_ISLANDS_FROM_GADM` or :data:`OVERTURE_PARTS_DROPPED`
+        changes (`move_county_ground`, `add_county_islands`, `drop_county_parts`); empty where no row names the country,
         without reading the counties."""
-        if not any(country == iso3 for entries in OVERTURE_GROUND_MOVED.values() for country, *_ in entries):
+        if not (any(country == iso3 for table in (OVERTURE_GROUND_MOVED, OVERTURE_ISLANDS_FROM_GADM)
+                    for entries in table.values() for country, *_ in entries)
+                or any(country == iso3 for country, *_ in OVERTURE_PARTS_DROPPED.values())):
             return {}
         self._admin2_ovt_moved(iso3)
         return self.__dict__["_county_ground_moved"][iso3]
@@ -3681,8 +4500,9 @@ class BoundaryStore:
         return self._admin2_cod[iso3]
 
     def _county_clip(self, iso3: str, clip: tuple[str, int | None, str]) -> BaseGeometry:
-        """A clip of :data:`OVERTURE_COUNTY_CUTS` or :data:`OVERTURE_GROUND_MOVED`, by
-        its own key: an Overture division's land area, a COD-AB unit, or a GADM unit of level 3."""
+        """A clip of :data:`OVERTURE_COUNTY_CUTS` or :data:`OVERTURE_GROUND_MOVED`, or a source of
+        :data:`OVERTURE_ISLANDS_FROM_GADM`, by its own key: an Overture division's land area, a COD-AB unit, or a GADM
+        unit of any level."""
         dataset, level, key = clip
         if dataset == "ovt":
             return self.ovt_division_land([key])[key]
@@ -3690,17 +4510,16 @@ class BoundaryStore:
             from . import codab
 
             return codab.read_unit(iso3, level, key, self.data_dir.parent / "codab")
-        if dataset == "gadm" and level == 3:
-            units = self.adm3(iso3)
+        if dataset == "gadm" and level in (1, 2, 3):
+            units = {1: self.adm1, 2: self.adm2, 3: self.adm3}[level](iso3)
             if key not in units.index:
-                raise LookupError(f"GADM's third level of {iso3} holds no {key}")
+                raise LookupError(f"GADM's level {level} of {iso3} holds no {key}")
             return make_valid(units.loc[key].geometry)
         raise ValueError(f"no reader for clip dataset {dataset!r} at level {level!r}")
 
     def ovt_division_land(self, ids) -> dict:
         """``{division id: its land area}`` for Overture divisions of any subtype, by id, from the pinned mirror:
         the union of each division's land rows. Raises LookupError for an id the release holds no land area of."""
-        import duckdb
         from shapely import wkb
 
         from . import overture
@@ -3709,17 +4528,8 @@ class BoundaryStore:
         cache = self.__dict__.setdefault("_ovt_division_land", {})
         wanted = [i for i in ids if i not in cache]
         if wanted:
-            area = overture.parquet_glob("division_area", self.overture_dir)
-            con = duckdb.connect()
-            con.execute("SET enable_geoparquet_conversion = false")
-            rows = con.execute(f"""
-                SELECT division_id, geometry FROM read_parquet('{area}')
-                WHERE is_land AND division_id IN ({', '.join('?' for _ in wanted)})""", wanted).fetchall()
-            con.close()
-            found: dict = {}
-            for division_id, blob in rows:
-                found.setdefault(division_id, []).append(wkb.loads(bytes(blob)))
-            cache.update({i: union_all(parts) for i, parts in found.items()})
+            cache.update({i: union_all([wkb.loads(blob) for blob in blobs])
+                          for i, blobs in read_division_rows(wanted, self.overture_dir).items()})
         missing = [i for i in ids if i not in cache]
         if missing:
             raise LookupError(f"Overture {overture.RELEASE} has no land area for division(s) "
@@ -4011,6 +4821,16 @@ class BoundaryStore:
         # A unit a decree carved out of GADM's ground (`GADM_CARVED`), under its provisional code.
         if any(entry[0] == iso3 for entry in GADM_CARVED.values()):
             gdf = carve_gadm(gdf, self.adm2(iso3), iso3, self.adm3(iso3) if 3 in carved_levels(iso3) else None)
+        # A unit divided along an Overture division's line (`GADM_DIVIDED`), and one GADM lacks (`GADM_ADDED`).
+        divided = {code: entry for code, entry in GADM_DIVIDED.items() if entry[0] == iso3}
+        if divided:
+            land = self.ovt_division_land([entry[4] for entry in divided.values()])
+            gdf = divide_gadm(gdf, {code: (*entry[1:4], land[entry[4]]) for code, entry in divided.items()})
+        lacked = {code: entry for code, entry in GADM_ADDED.items() if entry[0] == iso3}
+        if lacked:
+            area = self.ovt_division_land([entry[3] for entry in lacked.values()])
+            gdf = add_gadm_units(gdf, {code: (*entry[1:3], self._division_on_land(area[entry[3]]))
+                                       for code, entry in lacked.items()})
         # Ground a law moved between two units that GADM still files under the giver (`GADM_GROUND_MOVED`).
         moves = {receiver: (giver, self._ground_clip(receiver, clip))
                  for receiver, (giver, clip) in GADM_GROUND_MOVED.items() if receiver.split(".")[0] == iso3}
@@ -4020,11 +4840,15 @@ class BoundaryStore:
         added = {receiver: self._added_ground(receiver, source)
                  for receiver, (source, _points) in GADM_GROUND_ADDED.items() if receiver.split(".")[0] == iso3}
         if added:
-            gdf = add_gadm_ground(gdf, added, self.country_geometry(iso3), iso3)
+            gdf = add_gadm_ground(gdf, added, self.published_outline(iso3), iso3)
         # Parts on another country's ground, and islands GADM lacks (`GADM_PARTS_DROPPED`, `GADM_ISLANDS_FROM_OVERTURE`).
         gdf = self._gadm_part_repairs(gdf, iso3, 1)
         self._adm1[iso3] = gdf
         return gdf
+
+    def _division_on_land(self, area: BaseGeometry) -> BaseGeometry:
+        """An Overture division's area, sea included, cut to Overture's base land (`overture_land_cut`)."""
+        return overture_land_cut({"": [area]}, read_overture_coast(area.bounds, self.overture_dir))[""]
 
     def _gadm_filed_in(self, iso3: str) -> gpd.GeoDataFrame:
         """The first level of a country GADM files inside another country's file (`GADM_FILED_IN`): the children of
@@ -4062,20 +4886,30 @@ class BoundaryStore:
         return gdf.reset_index(drop=True)
 
     def _gadm_part_repairs(self, gdf: gpd.GeoDataFrame, iso3: str, level: int) -> gpd.GeoDataFrame:
-        """``gdf`` (GADM's units of ``iso3`` at ``level``) with the rows of `GADM_PARTS_DROPPED` and
-        `GADM_ISLANDS_FROM_OVERTURE` naming a unit of that level applied: the parts dropped first, then the islands
-        added from the country's Overture counties (read only where an entry names the country)."""
+        """``gdf`` (GADM's units of ``iso3`` at ``level``) with the rows of `GADM_PARTS_DROPPED`,
+        `GADM_ISLANDS_FROM_OVERTURE` and `GADM_BORDER_FROM_OVERTURE` naming a unit of that level applied: the parts
+        dropped first, then the islands, from the country's Overture counties or from Overture's `base` land as each
+        entry's source says, then the border ground, from the counties (each read only where an entry names it)."""
         gdf = drop_gadm_parts(gdf, iso3, level)
-        islands = gadm_island_entries(iso3, level)
-        if islands:
-            gdf = add_gadm_islands(gdf, iso3, islands, list(self.admin2_ovt(iso3).geometry))
+        entries = gadm_island_entries(iso3, level)
+        land = {gid: entry for gid, entry in entries.items() if entry[0] == GADM_ISLANDS_LAND}
+        rest = {gid: entry for gid, entry in entries.items() if gid not in land}
+        if rest:
+            gdf = add_gadm_islands(gdf, iso3, rest, list(self.admin2_ovt(iso3).geometry))
+        if land:
+            coast = [g for bbox in island_land_boxes(land) for g in self.overture_coast(bbox)]
+            gdf = add_gadm_islands(gdf, iso3, land, coast)
+        border = gadm_border_entries(iso3, level)
+        if border:
+            gdf = add_gadm_border(gdf, iso3, border, list(self.admin2_ovt(iso3).geometry))
         return gdf
 
     def adm1_cards(self, iso3: str) -> gpd.GeoDataFrame:
         """`adm1`, keyed on the **card codes**: a unit `gadm_iso.tsv` re-keys (ruled 2026-10-21 by Jens
         Nordmark (@nordmarj)) under its ISO 3166-2 code, every other under its GID; index and ``GID_1``
         alike, the GID kept in ``GADM_GID_1``. Rows, columns and geometry are `adm1`'s, in its order, so a
-        map draws the same pixels; only the keys a card is looked up by differ.
+        map draws the same pixels; only the keys a card is looked up by differ. **The one exception is a card that is
+        several of GADM's units** (`GADM_JOINED`), which stands in their place (`join_gadm`).
 
         `adm1` stays keyed on GIDs: the agreement, the crosswalk, the carving, the refiling and the ground
         moves all act on GADM's own units. Every card path reads this one (`_adm1_record`, `context`,
@@ -4085,6 +4919,9 @@ class BoundaryStore:
             from . import gadmiso
 
             frame = self.adm1(iso3)
+            joined = {code: entry[1:] for code, entry in GADM_JOINED.items() if entry[0] == iso3}
+            if joined:
+                frame = join_gadm(frame, joined)
             to_card = gadmiso.tables()[1]
             if not any(g in to_card for g in frame.index):
                 self._adm1_cards[iso3] = frame
@@ -4522,14 +5359,27 @@ class BoundaryStore:
         self._internal_water[iso3] = water
         return water
 
+    def tinted_water(self, iso3: str) -> BaseGeometry | None:
+        """All the water a country's card shows in its own tint: its zone and its internal waters, less
+        the card's own land, which is drawn over them. None where the card tints none."""
+        if iso3 not in self._tinted_water:
+            zone = self.eez_geometry(iso3) if self.eez_path is not None else None
+            tinted = [make_valid(g) for g in (self.internal_water(iso3), zone) if g is not None and not g.is_empty]
+            land = self.record(RegionCode(value=iso3, level=Level.COUNTRY, country=iso3)).geometry if tinted else None
+            self._tinted_water[iso3] = (make_valid(make_valid(union_all(tinted)).difference(make_valid(land)))
+                                        if tinted else None)
+        return self._tinted_water[iso3]
+
     # --- subdivision water (`subdivision_water.tsv`) ------------------------
 
     def subdivision_water_pieces(self, code: RegionCode | str, geometry: BaseGeometry) -> BaseGeometry | None:
         """The pieces of a listed card's polygon that its row names, which its country's card tints
-        as internal water, unioned, in lon/lat.
+        as internal water, or draws as sea where the row says so (`from`), unioned, in lon/lat.
 
-        A piece is a connected part of (polygon intersect internal water); the row's `points` name
-        the ones that are its water body. None where no EEZ dataset defines the internal waters.
+        A piece is a connected part of (polygon intersect internal water), or of the polygon less the land
+        of the released cards above it (`_land_above`); the row's `points` name the ones that are its water
+        body. A row whose `within` is `zone` is measured on all the water its country's card tints
+        (`tinted_water`). None where no EEZ dataset defines the waters.
         **Raises** where a point lies in no piece, or in one under the row's floor (the default
         `SUBDIVISION_WATER_MIN_KM2`, else the one its `floor` column names with a person's ruling):
         the data has moved under the row, and cutting whatever the point now falls in would be a guess.
@@ -4541,10 +5391,16 @@ class BoundaryStore:
         row = self.subdivision_water.get(value)
         if row is None:
             return None
-        water = self.internal_water(row["country"])
-        if water is None or water.is_empty:
-            return None
-        inside = make_valid(make_valid(geometry).intersection(water))
+        if row.get("from") == SUBDIVISION_WATER_SEA:
+            inside, kind = make_valid(geometry), "sea"
+            for land in self._land_above(value, row["country"]):
+                inside = make_valid(inside.difference(land))
+        else:
+            water, kind = ((self.tinted_water(row["country"]), "zone") if row.get("within")
+                           else (self.internal_water(row["country"]), "internal-water"))
+            if water is None or water.is_empty:
+                return None
+            inside = make_valid(make_valid(geometry).intersection(water))
         parts = [p for p in get_parts(inside) if p.geom_type == "Polygon" and not p.is_empty]
         areas = list(gpd.GeoSeries(parts, crs="EPSG:4326").to_crs(EQUAL_AREA).area / 1e6) if parts else []
         floor = row.get("_floor", SUBDIVISION_WATER_MIN_KM2)
@@ -4553,7 +5409,7 @@ class BoundaryStore:
             point = Point(lon, lat)
             hit = [(p, a) for p, a in zip(parts, areas) if p.covers(point)]
             if not hit:
-                problems.append(f"{lon:g} {lat:g} lies in none of its internal-water pieces")
+                problems.append(f"{lon:g} {lat:g} lies in none of its {kind} pieces")
             elif hit[0][1] < floor:
                 problems.append(f"{lon:g} {lat:g} lies in a piece of {hit[0][1]:.1f} km2, under "
                                 f"{floor:g}")
@@ -4563,7 +5419,21 @@ class BoundaryStore:
             raise LookupError(
                 f"{value} in {SUBDIVISION_WATER_FILE}: " + "; ".join(problems)
                 + " - the data changed under the row; re-measure it or remove the row")
-        return make_valid(union_all(kept)) if kept else None
+        if not kept:
+            return None
+        return make_valid(union_all([p.buffer(SUBDIVISION_WATER_SEA_JOIN) for p in kept] if kind == "sea" else kept))
+
+    def _land_above(self, code: str, iso3: str) -> list[BaseGeometry]:
+        """The land of the released cards a subdivision lies inside, as they draw it: its country's card and, for a
+        second-level card, its first-level card."""
+        from . import secondlevel
+
+        out = [make_valid(self.record(RegionCode(value=iso3, level=Level.COUNTRY, country=iso3)).geometry)]
+        parent = secondlevel.region_of(code)
+        if parent is not None and parent != code:
+            above = RegionCode(value=parent, level=Level.ADM1, country=iso3)
+            out.append(make_valid(self.drawn_geometry(above, self.record(above).geometry)))
+        return out
 
     def drawn_geometry(self, code: RegionCode | str, geometry: BaseGeometry) -> BaseGeometry:
         """What a map draws of a region: its polygon, clipped to its country card's outline where
@@ -4810,6 +5680,10 @@ class BoundaryStore:
 
             geometry = self.level0_geometry(code.value)
             sources = [level0_mod.attribution(self.level0.source(code.value), code.value), NE_ATTRIBUTION]
+        if code.value in self.outline_island_countries:
+            # The islands its dataset leaves out, under the credits of the datasets that draw them too.
+            geometry = self.with_unit_islands(code.value, geometry)
+            sources = _unique([*sources, *self._island_credits(code.value)])
         return RegionRecord(
             code=code,
             name_en=name,
@@ -4903,8 +5777,8 @@ class BoundaryStore:
         )
 
     def natural_earth_geometry(self, iso3: str) -> BaseGeometry:
-        """A country card's outline as Natural Earth draws it, whatever `level0_sources.toml` says:
-        the row, plus the units `ISO_MULTI_UNIT` joins to it. Raises LookupError if absent - and for a
+        """A country card's outline as the world layer (`countries`: Natural Earth) draws it, whatever
+        `level0_sources.toml` says: the row, plus the units `ISO_MULTI_UNIT` joins to it. Raises LookupError if absent - and for a
         card drawn from Overture (`OVERTURE_LAND_UNITS`), which Natural Earth draws only inside its
         sovereign's polygon."""
         if iso3 in OVERTURE_LAND_UNITS:
@@ -4925,11 +5799,16 @@ class BoundaryStore:
 
     def level0_geometry(self, iso3: str) -> BaseGeometry:
         """A listed country's outline from its chosen source, read once per store, with the ground it holds
-        that the source leaves to nobody or to a claimant given back (`LEVEL0_HELD_GROUND`)."""
+        that the source leaves to nobody or to a claimant given back (`LEVEL0_HELD_GROUND`), and GADM's less the
+        parts a row drops (`GADM_PARTS_DROPPED`)."""
         if iso3 not in self._level0_geometry:
             from . import level0 as level0_mod
 
-            geometry = level0_mod.read(self.level0.source(iso3), self.data_dir, self.level0.key(iso3))
+            source, key = self.level0.source(iso3), self.level0.key(iso3)
+            geometry = level0_mod.read(source, self.data_dir, key)
+            if source == "gadm":
+                frame = gpd.GeoDataFrame(geometry=[geometry], index=[key], crs="EPSG:4326")
+                geometry = drop_gadm_parts(frame, key, 0).at[key, "geometry"]
             if iso3 in LEVEL0_HELD_GROUND:
                 geometry = self._with_held_ground(iso3, geometry)
             self._level0_geometry[iso3] = geometry
@@ -5089,6 +5968,12 @@ class BoundaryStore:
             return self._admin1_ovt_record(code, self.admin1_ovt2(code.country))
         if source == "union":
             return self._union_record(code)
+        if source == "ovt-division":
+            return self._division_record(code)
+        if source == "ne-disputed":
+            return self._disputed_area_record(code)
+        if source in JOINED_SOURCES:
+            return self._joined_record(code)
         if source == "cod":
             return self._admin1_cod_record(code)
         if source == "wb":
@@ -5119,11 +6004,65 @@ class BoundaryStore:
             admin=repair_truncation(row.get("COUNTRY")),
             continent=self._continent_of(code.country),
             geometry=row.geometry,
-            # Every card of a country with ground moved by an Overture region draws Overture's line among
-            # its own or its siblings', so the licence trail names it too.
-            sources=([gadm_attribution(code.country), OVERTURE_ATTRIBUTION]
-                     if any(r.split(".")[0] == code.country for r in GADM_GROUND_MOVED)
-                     else [gadm_attribution(code.country)]),
+            # Every card of a country with ground moved by an Overture region, an island or border ground added from
+            # Overture, a unit divided along an Overture division's line or a unit added from Overture draws Overture's
+            # line among its own or its siblings', so the licence trail names it too; a unit added is cut to Overture's
+            # base land.
+            sources=[gadm_attribution(code.country), *gadm_overture_credits(code.country)],
+        )
+
+    def _division_record(self, code: RegionCode) -> RegionRecord:
+        """An other-area card drawn as one Overture division (`TIER_DIVISIONS`): the division's land, the table's name
+        and category as the dataset values, which `regions.tsv` adjudicates."""
+        name, category, division = TIER_DIVISIONS[code.value]
+        return self._area_record(code, name, category, self.ovt_division_land([division])[division],
+                                 OVERTURE_ATTRIBUTION)
+
+    def _joined_record(self, code: RegionCode) -> RegionRecord:
+        """An other-area card that is a dataset's units taken as one (`TIER_JOINED`): its row of `joined_frame`, that
+        dataset's credit, the table's name and category as the dataset values, which `regions.tsv` adjudicates."""
+        name, category = TIER_JOINED[code.value][:2]
+        dataset = JOINED_SOURCES[TIER_UNITS[code.value]]
+        return self._area_record(code, name, category, self.joined_frame(code.country).loc[code.value].geometry,
+                                 GADM_ATTRIBUTION if dataset == "gadm" else OVERTURE_ATTRIBUTION)
+
+    def _disputed_area_record(self, code: RegionCode) -> RegionRecord:
+        """An other-area card that is a claim (`TIER_CLAIMS`): the disputed area's own polygon, the table's name and
+        category as the dataset values, which `regions.tsv` adjudicates."""
+        name, category = TIER_CLAIMS[code.value][:2]
+        return self._area_record(code, name, category, self.claim_area(code.value), NE_ATTRIBUTION)
+
+    def claim_area(self, value: str) -> BaseGeometry:
+        """The disputed area a `TIER_CLAIMS` card takes its shape from. **Raises LookupError** where
+        `disputed_areas.tsv` no longer draws the area, or Natural Earth's polygon of that `BRK_A3` is gone or no longer
+        covers the row's point: the claim was taken out, renamed or redrawn under the card."""
+        from shapely.geometry import Point
+
+        from . import disputed
+
+        _name, _category, key, lon, lat = TIER_CLAIMS[value]
+        listed = self.disputed_areas.get(key)
+        if listed is None or listed["case"] not in disputed.DRAWN_CASES:
+            raise LookupError(f"{value} takes the shape of disputed area {key}, which {disputed.AREAS_FILE} "
+                              + ("does not list" if listed is None else f"does not draw (case {listed['case']})"))
+        area = self.disputed_features().get(key)
+        if area is None or not area.covers(Point(lon, lat)):
+            raise LookupError(f"{value} takes the shape of disputed area {key}, but {NE_DISPUTED_AREAS} "
+                              + ("has no such area" if area is None else f"draws it without {lon:g} {lat:g}"))
+        return area
+
+    def _area_record(self, code: RegionCode, name: str, category: str, ground: BaseGeometry,
+                     credit: str) -> RegionRecord:
+        """The record of an other-area card that is one polygon of a dataset, filed under its country."""
+        parent = ""
+        try:
+            parent = _text(self._country_row(code.country).get("NAME_EN"))
+        except LookupError:  # pragma: no cover - an area without its country
+            pass
+        return RegionRecord(
+            code=code, name_en=name, name_native="", category=category, admin=parent,
+            continent=self._continent_of(code.country), geometry=make_valid(ground), sources=[credit],
+            sovereign_code=code.country,
         )
 
     def _union_record(self, code: RegionCode) -> RegionRecord:
@@ -5164,6 +6103,9 @@ class BoundaryStore:
         for gap in secondlevel.gaps_of(code.country):
             if gap.dataset != unit.dataset:
                 gap_sources.append(self._gap_attribution(code.country, gap.dataset))
+        # A card drawn as several of the dataset's units has no name there: the table's, which `regions.tsv` adjudicates.
+        several = len(unit.units) > 1
+        named = secondlevel.JOINED_UNIT_NAMES.get(code.value, "")
         if unit.dataset == "ovt":
             parent = ""
             try:
@@ -5172,13 +6114,13 @@ class BoundaryStore:
                 pass
             return RegionRecord(
                 code=code,
-                name_en=_named(code, row["name_en"], "Overture"),
-                name_native=native_name(row["name_local"], code.country, unit.unit),
+                name_en=_named(code, named if several else row["name_en"], "Overture"),
+                name_native="" if several else native_name(row["name_local"], code.country, unit.unit),
                 category=unit.category,
                 admin=parent,
                 continent=self._continent_of(code.country),
                 geometry=row.geometry,
-                sources=_unique([OVERTURE_ATTRIBUTION, *gap_sources]),
+                sources=_unique([OVERTURE_ATTRIBUTION, *self._county_repair_sources(code.country), *gap_sources]),
             )
         if unit.dataset == "cod":
             from . import codab
@@ -5190,8 +6132,8 @@ class BoundaryStore:
                 pass
             return RegionRecord(
                 code=code,
-                name_en=_named(code, row["name_en"], "COD-AB"),
-                name_native=native_name(row["name_local"], code.country, unit.unit),
+                name_en=_named(code, named if several else row["name_en"], "COD-AB"),
+                name_native="" if several else native_name(row["name_local"], code.country, unit.unit),
                 category=unit.category,
                 admin=parent,
                 continent=self._continent_of(code.country),
@@ -5201,13 +6143,16 @@ class BoundaryStore:
         n = unit.level
         return RegionRecord(
             code=code,
-            name_en=_named(code, _gadm_name(row, f"NAME_{n}", f"VARNAME_{n}"), "GADM"),
-            name_native=native_name(repair_truncation(row.get(f"NL_NAME_{n}")), code.country, unit.unit),
+            name_en=_named(code, named if several else _gadm_name(row, f"NAME_{n}", f"VARNAME_{n}"), "GADM"),
+            name_native="" if several else
+            native_name(repair_truncation(row.get(f"NL_NAME_{n}")), code.country, unit.unit),
             category=unit.category,
             admin=repair_truncation(row.get("COUNTRY")),
             continent=self._continent_of(code.country),
             geometry=row.geometry,
-            sources=_unique([gadm_attribution(code.country), *gap_sources]),
+            # Border ground from Overture draws its line on every card of the tier, as on the first level.
+            sources=_unique([gadm_attribution(code.country),
+                             *([OVERTURE_ATTRIBUTION] if gadm_border_entries(code.country, n) else []), *gap_sources]),
         )
 
     def _gap_attribution(self, iso3: str, dataset: str) -> str:
@@ -5469,6 +6414,7 @@ class BoundaryStore:
         if any(c.split("-")[0] == code.value.split("-")[0] for c in OVERTURE_KEPT_GADM.values()):
             # Every card of a country with a card kept on GADM's unit draws that unit, its own or a sibling's.
             sources.append(GADM_ATTRIBUTION)
+        sources = _unique([*sources, *self._county_repair_sources(code.country)])
         return RegionRecord(
             code=code,
             name_en=_named(code, _text(row.get("name_en")), "Overture"),
@@ -5486,6 +6432,25 @@ class BoundaryStore:
             sources=sources,
             sovereign_code=code.country,
         )
+
+    def _county_repair_sources(self, iso3: str) -> list[str]:
+        """The credits of the datasets whose ground or lines the repairs of a country's Overture counties draw: GADM's
+        where it gives them islands (`OVERTURE_ISLANDS_FROM_GADM`), GADM's or COD-AB's where ground moves by its line
+        (`OVERTURE_GROUND_MOVED`), Overture's base theme where a water of it is cut out and leaves islands
+        (`OVERTURE_PARTS_DROPPED`). Every card of the country draws them, its own or its siblings'."""
+        out = []
+        lines = {clip[0] for entries in OVERTURE_GROUND_MOVED.values() for country, _receiver, clip, _point in entries
+                 if country == iso3}
+        if "gadm" in lines or any(country == iso3 for entries in OVERTURE_ISLANDS_FROM_GADM.values()
+                                  for country, *_ in entries):
+            out.append(gadm_attribution(iso3))
+        if "cod" in lines:
+            from . import codab
+
+            out.append(codab.ATTRIBUTION)
+        if any(country == iso3 and water for country, _points, _kept, water in OVERTURE_PARTS_DROPPED.values()):
+            out.append(OVERTURE_WATER_ATTRIBUTION)
+        return out
 
     def _continent_of(self, iso3: str) -> str:
         try:
@@ -5643,23 +6608,9 @@ class BoundaryStore:
         world = cut_own_ground(world, old)
         world = cut_own_ground(world, new, min_share=0.0)
         if iso3 not in self._level0_fills:
-            source = self.level0.source(iso3)
-            try:
-                alpha2 = self.alpha3_to_alpha2()
-            except (FileNotFoundError, LookupError, RuntimeError):
-                alpha2 = {}
-
-            def outline_for(neighbour: str, stage: int):
-                if stage == 0:
-                    return self._level0_outline(
-                        source, level0_mod.neighbour_key(source, neighbour, alpha2.get(neighbour, "")))
-                if source == "gadm":
-                    return None
-                return self._level0_outline("gadm", level0_mod.neighbour_key("gadm", neighbour))
-
             gap = make_valid(old.difference(new))
-            self._level0_fills[iso3] = ({} if gap.is_empty else
-                                        level0_mod.gap_fills(gap, self.level0_neighbours(iso3), outline_for))
+            self._level0_fills[iso3] = ({} if gap.is_empty else level0_mod.gap_fills(
+                gap, self.level0_neighbours(iso3), self.neighbour_reader(iso3)))
         fills = self._level0_fills[iso3]
         if fills:
             world = world.copy()
@@ -5682,12 +6633,10 @@ class BoundaryStore:
         that reads as a neighbouring island. render.py then keeps only the part of this
         that is hairline-thin *at the scale being drawn*, which is what a repair is.
         """
-        # A defunct unit's or a second tier's gap is its own dataset's (`apart_source`), the one its siblings come from.
-        source = self.drawn_by(code) if code.level is Level.ADM1 else self.subdivision_source(code.country)
+        source = self._gap_source(code)
         try:
             parent = self.country_geometry(code.country)
-            siblings = (self._source_frame(code.country, source) if self.apart_source(code) is not None
-                        else self.subdivision_frame(code.country))
+            siblings = self.gap_siblings(code)
         except (LookupError, FileNotFoundError, RuntimeError):
             return None
         if parent is None or parent.is_empty or siblings.empty:
@@ -5699,6 +6648,15 @@ class BoundaryStore:
             self._gaps[key] = None if gap.is_empty else gap
         return self._gaps[key]
 
+    def _gap_source(self, code: RegionCode) -> str:
+        return self.drawn_by(code) if code.level is Level.ADM1 else self.subdivision_source(code.country)
+
+    def gap_siblings(self, code: RegionCode) -> gpd.GeoDataFrame:
+        """The units :meth:`subdivision_gap` takes from the country's outline. A defunct unit's or a second tier's gap is
+        its own dataset's (`apart_source`), the one its siblings come from."""
+        return (self._source_frame(code.country, self._gap_source(code)) if self.apart_source(code) is not None
+                else self.subdivision_frame(code.country))
+
     def subdivision_frame(self, iso3: str) -> gpd.GeoDataFrame:
         """A country's first-level subdivisions from whichever source it uses."""
         if self.subdivision_source(iso3) in ("gb", "gb2", "ne", "ovt", "ovt2", "cod", "wb"):
@@ -5706,8 +6664,47 @@ class BoundaryStore:
         return self.adm1_cards(iso3)
 
     def country_geometry(self, iso3: str) -> BaseGeometry | None:
-        """Whole-country outline, used to frame a subdivision on its parent: the level-0 table's
-        where it names the country, else Natural Earth's row."""
+        """Whole-country outline, used to frame a subdivision on its parent: its dataset's
+        (:meth:`published_outline`), with the islands only its own units draw where
+        `outline_island_countries.tsv` lists it."""
+        return self.with_unit_islands(iso3, self.published_outline(iso3))
+
+    def with_unit_islands(self, iso3: str, outline: BaseGeometry | None) -> BaseGeometry | None:
+        """``outline``, the country's from its dataset, joined with the islands it lacks (:meth:`outline_with_islands`),
+        read once per store; ``outline`` itself for a country not listed."""
+        if iso3 not in self.outline_island_countries or outline is None:
+            return outline
+        if iso3 not in self._outlines_with_islands:
+            self._outlines_with_islands[iso3] = self.outline_with_islands(
+                iso3, outline, self.outline_island_countries[iso3]["islands_from"])
+        return self._outlines_with_islands[iso3]
+
+    def outline_with_islands(self, iso3: str, outline: BaseGeometry, islands_from: str) -> BaseGeometry:
+        """``outline`` with the islands its first-level units draw and it lacks and, ``islands_from`` naming Overture,
+        those of Overture's land of the country neither draws (`outlineislands.with_islands`)."""
+        from . import level0 as level0_mod
+        from . import outlineislands
+
+        whole = outlineislands.with_islands(list(self.subdivision_frame(iso3).geometry), outline)
+        if islands_from == outlineislands.UNITS_AND_OVERTURE:
+            whole = outlineislands.with_islands(
+                [level0_mod.read("ovt", self.data_dir, self.alpha3_to_alpha2()[iso3])], whole)
+        return whole
+
+    def _island_credits(self, iso3: str) -> list[str]:
+        """The credits of the datasets a listed country's islands come from: its first level's, as its subdivision cards
+        carry them, and Overture's where its row names it."""
+        from . import outlineislands
+
+        codes = self.adm1_codes(iso3, self.subdivision_source(iso3))
+        credits = [s for s in self._adm1_record(codes[0]).sources if s != OVERTURE_WATER_ATTRIBUTION]
+        if self.outline_island_countries[iso3]["islands_from"] == outlineislands.UNITS_AND_OVERTURE:
+            credits.append(OVERTURE_ATTRIBUTION)
+        return _unique(credits)
+
+    def published_outline(self, iso3: str) -> BaseGeometry | None:
+        """The whole-country outline as its dataset draws it: the level-0 table's where it names the country, else
+        Natural Earth's row."""
         if iso3 in self.level0.rows:
             return self.level0_geometry(iso3)
         if iso3 in NE_DISPUTED_OUTLINES:
@@ -5947,6 +6944,20 @@ def _zone_hole_countries(cfg) -> dict[str, dict[str, str]]:
     return zoneholes.load(zoneholes.table_path(cfg))
 
 
+def _outline_island_countries(cfg) -> dict[str, dict[str, str]]:
+    """`outline_island_countries.tsv` (`src/outlineislands.py`), beside the run's notes file; empty where there is none."""
+    from . import outlineislands
+
+    return outlineislands.load(outlineislands.table_path(cfg))
+
+
+def _neighbour_outlines(cfg) -> dict[str, dict[str, str]]:
+    """`neighbour_outlines.tsv` (`src/neighbouroutlines.py`), beside the run's notes file; empty where there is none."""
+    from . import neighbouroutlines
+
+    return neighbouroutlines.load(neighbouroutlines.table_path(cfg))
+
+
 def _panel_ring_cards(cfg) -> dict[str, dict[str, str]]:
     """`panel_ring_cards.tsv` (`src/panelrings.py`), beside the run's notes file; empty where there is none."""
     from . import panelrings
@@ -6052,6 +7063,10 @@ def load_subdivision_water(path: Path) -> dict[str, dict[str, str]]:
     ruling>`, the ruling naming a date and a person (`SUBDIVISION_WATER_FLOOR`), and the number must
     be positive and under the default: a floor nobody ruled on is exactly the sliver the default
     exists to refuse.
+
+    The optional `within` column says which of the waters its country's card tints the row's pieces are
+    measured on (`SUBDIVISION_WATER_WITHIN`): the internal waters where empty, the zone with them where
+    it reads `zone`. The optional `from` column is empty or `sea` (`SUBDIVISION_WATER_SEA`).
     """
     path = Path(path)
     if not path.exists():
@@ -6094,6 +7109,8 @@ def load_subdivision_water(path: Path) -> dict[str, dict[str, str]]:
                 continue
             points.append((lon, lat))
         row["_points"] = tuple(points)
+        if row.get("within", "") not in SUBDIVISION_WATER_WITHIN:
+            problems.append(f"line {line}: {code} within {row['within']!r} is not empty or `zone`")
         row["_floor"] = SUBDIVISION_WATER_MIN_KM2
         if row.get("floor"):
             match = SUBDIVISION_WATER_FLOOR.fullmatch(row["floor"])
@@ -6105,6 +7122,9 @@ def load_subdivision_water(path: Path) -> dict[str, dict[str, str]]:
                                 f"the default {SUBDIVISION_WATER_MIN_KM2:g}")
             else:
                 row["_floor"] = float(match["km2"])
+        if row.get("from", "") not in SUBDIVISION_WATER_FROM:
+            problems.append(f"line {line}: {code} from {row['from']!r} is neither empty nor "
+                            f"`{SUBDIVISION_WATER_SEA}`")
         rows[code] = row
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
@@ -6380,6 +7400,62 @@ def read_ground_clip_rows(region: str, overture_dir: Path, table: str = "GADM_GR
 _GROUND_CLIP_DIGESTS: dict[tuple[str, str], list[str]] = {}
 
 
+def read_division_rows(ids, overture_dir: Path) -> dict[str, list[bytes]]:
+    """``{division id: the stored WKB of each of its land rows}`` for Overture divisions of any subtype, from the pinned
+    mirror; an id the release holds no land area of is left out."""
+    import duckdb
+
+    from . import overture
+
+    ids, out = list(ids), {}
+    area = overture.parquet_glob("division_area", overture_dir)
+    con = duckdb.connect()
+    try:
+        con.execute("SET enable_geoparquet_conversion = false")
+        rows = con.execute(f"""
+            SELECT division_id, geometry FROM read_parquet('{area}')
+            WHERE is_land AND division_id IN ({', '.join('?' for _ in ids)})""", ids).fetchall()
+    finally:
+        con.close()
+    for division_id, blob in rows:
+        out.setdefault(division_id, []).append(bytes(blob))
+    return out
+
+
+def gadm_level(gid: str) -> int:
+    """The level of a GADM unit's id: 1 for ``DEU.2_1``, 2 for ``DEU.2.1_1``."""
+    return gid.rpartition("_")[0].count(".")
+
+
+_DIVISION_DIGESTS: dict[tuple[str, str], list[str]] = {}
+
+
+def division_digest(division_id: str, overture_dir: Path) -> list[str]:
+    """An Overture division a table names by id (`GADM_DIVIDED`, `GADM_ADDED`, `TIER_DIVISIONS`) as a cache key holds
+    it: the sha256 of each stored WKB, sorted, never the release, as `ground_clip_digest` holds a clip; one that cannot
+    be read is held as the error."""
+    memo = (str(Path(overture_dir).resolve()), division_id)
+    if memo not in _DIVISION_DIGESTS:
+        try:
+            blobs = read_division_rows([division_id], overture_dir).get(division_id)
+            _DIVISION_DIGESTS[memo] = (sorted(hashlib.sha256(blob).hexdigest() for blob in blobs) if blobs
+                                       else ["unreadable", f"no land area for division {division_id}"])
+        except Exception as exc:  # duckdb's own errors among them: an absent mirror
+            _DIVISION_DIGESTS[memo] = ["unreadable", type(exc).__name__]
+    return _DIVISION_DIGESTS[memo]
+
+
+def division_coast_digest(division_id: str, overture_dir: Path) -> list:
+    """Overture's base land in a `GADM_ADDED` division's box, as a cache key holds it (`overture_base_digest`)."""
+    from shapely import wkb
+
+    try:
+        blobs = read_division_rows([division_id], overture_dir).get(division_id) or []
+        return overture_base_digest("coast", union_all([wkb.loads(b) for b in blobs]).bounds, overture_dir)
+    except Exception as exc:  # as `division_digest`
+        return ["unreadable", type(exc).__name__]
+
+
 def ground_clip_digest(region: str, overture_dir: Path) -> list[str]:
     """A :data:`GADM_GROUND_MOVED` clip as a cache key holds it: the sha256 of each stored WKB the clip unions,
     sorted - the polygons, never the release (ruled 2026-10-22 by Jens Nordmark (@nordmarj)). Memoised for the
@@ -6393,6 +7469,27 @@ def ground_clip_digest(region: str, overture_dir: Path) -> list[str]:
         except (FileNotFoundError, LookupError, OSError) as exc:
             _GROUND_CLIP_DIGESTS[memo] = ["unreadable", str(exc)]
     return _GROUND_CLIP_DIGESTS[memo]
+
+
+def overture_water_by_id(water: str, near: tuple[float, float, float, float], overture_dir: Path) -> BaseGeometry:
+    """One water of the pinned release's base theme, by id, whole (:data:`OVERTURE_PARTS_DROPPED`), looked for among
+    those whose box meets ``near`` (lon/lat bounds). **Raises** as :func:`check_overture_water` where the mirror is absent
+    or half pulled, and LookupError where it holds no such water there."""
+    import duckdb
+    from shapely import wkb
+
+    folder = check_overture_water(overture_dir)
+    con = duckdb.connect()
+    con.execute("SET enable_geoparquet_conversion = false")
+    x0, y0, x1, y1 = (float(v) for v in near)
+    rows = con.execute(f"""
+        SELECT geometry FROM read_parquet('{Path(folder).as_posix()}/*.parquet')
+        WHERE bbox.xmin <= ? AND bbox.xmax >= ? AND bbox.ymin <= ? AND bbox.ymax >= ? AND id = ?""",
+        [x1, x0, y1, y0, water]).fetchall()
+    con.close()
+    if not rows:
+        raise LookupError(f"Overture {_release()} has no water {water} at {x0:g} {y0:g} {x1:g} {y1:g}")
+    return union_all([wkb.loads(bytes(blob)) for blob, in rows])
 
 
 def cut_unheld(geometry, point: tuple[float, float], reach_m: float, max_km2: float, code: str = ""):
@@ -6445,6 +7542,30 @@ def read_overture_coast(bbox: tuple[float, float, float, float], overture_dir: P
     """The pinned release's coast in a lon/lat box (`wif_map.readers.read_overture_coast`)."""
     _check_base(overture_dir, "coast")
     return _readers.read_overture_coast(bbox, overture_dir, _release())
+
+
+def near_identical(a: BaseGeometry, b: BaseGeometry) -> bool:
+    """Whether two outlines are the same lake drawn twice: the ground both cover is at least :data:`TWIN_MIN_SHARE` of
+    the ground either covers. In degrees, whose scale is one over a lake."""
+    small, large = sorted((a.area, b.area))
+    if large <= 0 or small < TWIN_MIN_SHARE * large or not a.intersects(b):      # the shared ground is at most the smaller
+        return False
+    a, b = make_valid(a), make_valid(b)
+    shared = a.intersection(b).area
+    return shared >= TWIN_MIN_SHARE * (a.area + b.area - shared)
+
+
+def without_twins(water: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """``water`` less every polygon that is a :func:`near_identical` second outline of one with a lower Overture id. The
+    very same frame where there is none."""
+    import shapely
+
+    if len(water) < 2:
+        return water
+    ids, geoms = list(water["id"]), list(water.geometry.values)
+    pairs = zip(*shapely.STRtree(geoms).query(geoms, predicate="intersects"))
+    twins = {ids[i] for i, j in pairs if ids[j] < ids[i] and near_identical(geoms[i], geoms[j])}
+    return water[~water["id"].isin(twins)] if twins else water
 
 
 def read_overture_water(bbox: tuple[float, float, float, float], overture_dir: Path,

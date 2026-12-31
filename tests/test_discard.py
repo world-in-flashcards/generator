@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from src import discard, infobox, noimage
+from src import discard, infobox, noimage, safewrite
 from src import questions as questions_mod
 from src import datasets
 
@@ -157,6 +157,7 @@ def test_a_no_image_ruling_is_written_where_the_role_is_then_empty(world):
     assert (row["code"], row["role"]) == ("TLS.1_1", "emblem")
     assert row["source"] == "https://example.org/tls"
     assert discard.NO_IMAGE_MARKER in row["#note"]
+    assert safewrite.WORK_RX.search(row["#note"]) is None          # `no_image.tsv` is published
 
 
 def test_a_role_already_ruled_is_not_ruled_twice(world):
@@ -379,6 +380,20 @@ def test_unrejecting_drops_the_row_and_reopens_the_question_but_fetches_nothing(
     assert question.verdict == questions_mod.OPEN
     assert "unrejected 2026-09-18: it is the real arms" in question.note
     assert not (staging / "TLS.1_1-e1.png").exists()     # staging is the fetch's to fill
+
+
+@pytest.mark.parametrize("words", [
+    "the `reject` ruling carried out on 2026-09-17, on flag1: a.svg was removed and recorded in rejected.tsv",
+    "written by `geo-deck --reject` on 2026-09-17, carrying out the `reject` ruling on flag1: a.svg was removed"])
+def test_a_ruling_in_the_old_or_the_new_words_is_known_as_this_tools_own(world, words):
+    _, _, notes = world
+    path = noimage.table_path(notes / "regions.tsv")
+    noimage.merge(path, [{"code": "SOM.12_1", "role": "flag", "reason": "no flag of its own",
+                          "source": "https://example.org/b", "#note": words}])
+    changed = discard.unreject(discard.Ruling("SOM.12_1", "flag1", reason="reversed"),
+                               table=infobox.table_path(notes / "regions.tsv"), notes_file=notes / "regions.tsv",
+                               today="2026-09-18", apply=True, old=None)
+    assert len(changed["no_image"]) == 1 and noimage.load(path) == {}
 
 
 def test_unrejecting_leaves_a_no_image_ruling_a_person_typed(world):

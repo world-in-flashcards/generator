@@ -105,6 +105,19 @@ def test_the_live_table_gives_chinas_four_words_and_no_other_countrys_until_rule
     assert wk.less_type_word("台北市", "CHN") == ("台北", "市")         # CN-TW's capital, a card of CHN
 
 
+def test_a_second_level_countrys_type_words_are_read_for_its_own_cards(monkeypatch, tmp_path):
+    path = tmp_path / "type_words.tsv"
+    path.write_text("country\tword\t#note\nLKA\tපළාත\tseen\nRWA\tAkarere ka\tseen\nNPL\tजिल्ला\tseen\nGBR\tBwrdeistref Sirol\tseen\n",
+                    encoding="utf-8")
+    real = wk.country_type_words
+    monkeypatch.setattr(wk, "country_type_words", lambda country, p=None: real(country, path))
+    assert wk.less_type_word("ඌව පළාත", "LKA") == ("ඌව", " පළාත")
+    assert wk.less_type_word("Akarere ka Gasabo", "RWA") == ("Gasabo", "Akarere ka ")
+    assert wk.less_type_word("ताप्लेजुङ जिल्ला", "NPL")[0] == "ताप्लेजुङ"
+    assert wk.less_type_word("Bwrdeistref Sirol Conwy", "GBR") == ("Conwy", "Bwrdeistref Sirol ")
+    assert wk.less_type_word("Akarere ka Gasabo", "BDI") == ("", "")
+
+
 def test_a_type_word_is_never_inflected_away():
     # Latvian `Aizkraukles novads` less `novads` is the genitive, not the town's nominative.
     assert wk.less_type_word("Aizkraukles novads") == ("Aizkraukles", " novads")

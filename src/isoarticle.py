@@ -50,7 +50,9 @@ REDIRECT_WHY = "redirects to"
 RESOLVED = datasets.path("wikipedia/iso_links")
 
 _LINK_RE = re.compile(r"\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]")
-_MONO_RE = re.compile(r"^\{\{\s*mono\s*\|\s*([^{}|]+?)\s*\}\}$", re.IGNORECASE)
+# A code's cell, `{{mono|BD-A}}`; the first of a group of rows may open with the anchor the page's links lead to
+# (`{{Anchor|N-Ire}}{{Mono|GB-ANN}}`).
+_MONO_RE = re.compile(r"^(?:\{\{\s*anchor\s*\|[^{}]*\}\}\s*)?\{\{\s*mono\s*\|\s*([^{}|]+?)\s*\}\}$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

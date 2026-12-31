@@ -203,13 +203,24 @@ def flagged(columns: list[str], rows: list[dict], mirror: Mirror, cited: set[tup
 #: git hash (checked 2026-12-13). Its download server's robots.txt answers 403, which no tool of ours takes as leave.
 NE_TAG = "v5.1.1"
 NE_RAW = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/{tag}/{theme}/{name}"
-NE_PHYSICAL = frozenset({"ne_10m_lakes", "ne_10m_antarctic_ice_shelves_polys", "ne_10m_geography_regions_polys"})
+NE_PHYSICAL = frozenset({"ne_10m_lakes", "ne_10m_antarctic_ice_shelves_polys", "ne_10m_geography_regions_polys",
+                         "ne_10m_geography_marine_polys", "ne_10m_playas"})
 #: The commit of geoBoundaries' repository whose files ours equal, by the hash each Git LFS pointer states (checked
 #: 2026-12-13, 41 of 41).
 GEOBOUNDARIES_COMMIT = "8ce2700661a28ee944350e2b329bbabb58d2ff83"
 GEOBOUNDARIES_RAW = ("https://media.githubusercontent.com/media/wmgeolab/geoBoundaries/{commit}/releaseData/gbOpen/"
                      "{iso3}/{level}/{name}")
 EEZ_PAGE = "https://www.marineregions.org/downloads.php"
+#: The archives the waters' outlines are read from (`src.wateroutlines`), each a person's download: a form, or a closed host.
+WATER_ARCHIVES = {
+    "data/marine/iho_sea_areas/World_Seas_IHO_v3.zip": (EEZ_PAGE, "IHO Sea Areas, version 3", "CC BY-NC-SA 4.0"),
+    "data/marine/seavox/SeaVoX_sea_areas_polygons_v19.zip":
+        (EEZ_PAGE, "SeaVoX Salt and Fresh Water Body Gazetteer v19", "CC BY 4.0"),
+    "data/marine/global_oceans_seas/GOaS_v1_20211214_gpkg.zip": (EEZ_PAGE, "Global Oceans and Seas, version 1", "CC BY 4.0"),
+    "data/hydrolakes_inbox/HydroLAKES_polys_v10.gdb.zip":
+        ("https://www.hydrosheds.org/products/hydrolakes", "HydroLAKES 1.0", "CC BY 4.0"),
+}
+GAZETTEER_GEOMETRY = "https://www.marineregions.org/rest/getGazetteerGeometries.jsonld/{mrgid}/"
 #: The parts of a shapefile a reader opens beside the ``.shp`` the trace names.
 SHAPEFILE = (".shp", ".shx", ".dbf", ".prj", ".cpg")
 
@@ -245,6 +256,10 @@ def source_of(label: str, overture_rows: Callable[[str], dict] | None = None) ->
         # The site answers a tool with a bot check.
         return Source(HAND, "https://data.humdata.org/dataset/cod-ab-global", f"OCHA COD-AB {codab.EDITION}",
                       codab.LICENCE)
+    if label in WATER_ARCHIVES:
+        return Source(HAND, *WATER_ARCHIVES[label])
+    if parts[1:4] == ("marine", "gazetteer", "geometries") and (m := re.fullmatch(r"(\d+)\.jsonld", name)):
+        return Source(URL, GAZETTEER_GEOMETRY.format(mrgid=m.group(1)), "Marine Regions gazetteer", "CC BY 4.0")
     if parts[:2] != ("data", "boundaries"):
         return None
     if len(parts) == 3 and (m := re.fullmatch(r"gadm41_([A-Z]{3})\.gpkg", name)):

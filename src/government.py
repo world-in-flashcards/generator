@@ -54,8 +54,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
-from urllib.robotparser import RobotFileParser
-from . import safewrite
+from . import pace, safewrite, snapshot
 from . import datasets
 
 GOVERNMENT_DIR = datasets.path("government")
@@ -324,10 +323,12 @@ class Hosts:
 
         self.http, self.delay, self.sleep, self.clock = http, delay, sleep, clock
         self.backoff, self.log, self.agent = backoff, log, USER_AGENT
-        self.robots: dict[str, RobotFileParser] = {}
+        self.robots: dict[str, snapshot.Robots] = {}
         self.unreachable: dict[str, str] = {}
         self.delays: dict[str, float] = {}
         self._last: dict[str, float] = {}
+        self.max_refusals: int | None = None          # a host's 429s and 503s in a row before an address is given up
+        self.refusals: dict[str, int] = {}            # origin -> those since its last answer
         self.requests = 0
 
     @staticmethod
@@ -359,6 +360,13 @@ class Hosts:
                 self._last[origin] = self.clock()
                 self.requests += 1
             status = getattr(response, "status_code", None)
+            if status in pace.REFUSALS:
+                self.refusals[origin] = self.refusals.get(origin, 0) + 1
+                if self.max_refusals and self.refusals[origin] >= self.max_refusals:
+                    self.log(f"  giving up on {url}: {self.refusals[origin]} refusals in a row")
+                    return response
+            elif response is not None:
+                self.refusals.pop(origin, None)
             if response is not None and status != 429 and not 500 <= status < 600:
                 return response
             if attempt == len(self.backoff):
@@ -366,44 +374,47 @@ class Hosts:
                     return response
                 raise error
             wait = self.backoff[attempt]
-            retry_after = str((getattr(response, "headers", None) or {}).get("Retry-After", ""))
-            if retry_after.isdigit():
-                if int(retry_after) > MAX_RETRY_AFTER_SECONDS:
-                    self.log(f"  giving up on {url}: Retry-After {retry_after}s")
+            asked = pace.asked_pause(response)
+            if asked is not None:
+                if asked > MAX_RETRY_AFTER_SECONDS:
+                    self.log(f"  giving up on {url}: Retry-After {response.headers['Retry-After']}")
                     return response
-                wait = max(wait, int(retry_after))
+                wait = max(wait, asked)
             self.log(f"  backing off {wait}s after {status or type(error).__name__} on {url}")
             self.sleep(wait)
         raise RuntimeError("unreachable")
 
-    def robots_for(self, url: str) -> RobotFileParser:
+    def robots_for(self, url: str) -> snapshot.Robots:
         origin = self.origin(url)
         if origin not in self.robots:
-            parser = RobotFileParser()
+            self.robots[origin] = self._read_robots(origin)
+            crawl = self.robots[origin].crawl_delay
+            if crawl and crawl > self.delay:
+                self.delays[origin] = crawl
+        return self.robots[origin]
+
+    def _read_robots(self, origin: str) -> snapshot.Robots:
+        """The host's rules, a redirect of its robots.txt followed hop by hop. A robots.txt the host will not
+        serve is never permission (RFC 9309 §2.3.1.4: an unreachable file means complete disallow); a bot-check
+        503 is this case, as heraldry-wiki.com's challenge is."""
+        where = origin + "/robots.txt"
+        for _hop in range(MAX_REDIRECTS + 1):
+            if social_host(where):
+                return snapshot.Robots("", self.agent, unread=f"it redirects to {where}, which is not asked")
             try:
-                response = self._raw(origin + "/robots.txt", {"User-Agent": self.agent})
-                status = response.status_code
+                response = self._raw(where, {"User-Agent": self.agent})
             except Exception as exc:                   # noqa: BLE001 - the host does not answer
                 # Recorded, so no later request to the host waits out the whole backoff again.
                 self.unreachable[origin] = f"{type(exc).__name__}: {exc}"
-                status, response = None, None
-            if status == 200:
-                parser.parse(response.text.splitlines())
-            elif status in (401, 403) or (status is not None and (status == 429 or 500 <= status < 600)):
-                # A robots.txt the host will not serve is never permission (RFC 9309 §2.3.1.4: an
-                # unreachable file means complete disallow). A bot-check 503 is this case, as
-                # heraldry-wiki.com's challenge is.
-                parser.disallow_all = True
-            else:
-                parser.allow_all = True
-            self.robots[origin] = parser
-            crawl = parser.crawl_delay(self.agent)
-            if crawl and float(crawl) > self.delay:
-                self.delays[origin] = float(crawl)
-        return self.robots[origin]
+                return snapshot.Robots("", self.agent, unread="no answer")
+            if response.status_code in (301, 302, 303, 307, 308) and response.headers.get("Location"):
+                where = urljoin(where, response.headers["Location"])
+                continue
+            return snapshot.robots_rules(response.status_code, response.content, self.agent)
+        return snapshot.Robots("", self.agent, unread="too many redirects")
 
     def allowed(self, url: str) -> bool:
-        return self.robots_for(url).can_fetch(self.agent, url)
+        return self.robots_for(url).allowed(url)
 
     def get(self, url: str, headers: dict | None = None, timeout=None, stream: bool = False, **_):
         """A response for ``url``, redirects followed hop by hop; each hop must be allowed."""

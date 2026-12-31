@@ -545,7 +545,9 @@ def test_a_row_without_a_code_is_not_a_region(tmp_path):
     # GBR ships a row that is "NA" in every column; expanding --level 1 over it would
     # mint a region whose code was the literal string "NA".
     store = _store_with_adm1(tmp_path, [("GBR.2_1", "Scotland"), ("NA", "NA")])
-    assert [c.value for c in store.adm1_codes("GBR")] == ["GBR.2_1"]
+    # The country's second-level and other-area cards follow its own first level.
+    codes = [c.value for c in store.adm1_codes("GBR")]
+    assert codes[0] == "GBR.2_1" and "NA" not in codes
 
 
 def test_an_unnamed_subdivision_fails_instead_of_being_named_after_its_code(tmp_path):

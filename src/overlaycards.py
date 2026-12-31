@@ -77,13 +77,14 @@ def write(path: Path, rows: dict[str, dict[str, str]]) -> None:
 
 def world_codes(cfg, cache: Path = CODES_CACHE) -> list:
     """Every world card (`lakesurvey.world_codes`), kept in ``cache`` as (value, level, country): building the store
-    for it takes about ten minutes. A cache that lacks a second-level card the table declares was written before the
-    card was, and is rebuilt."""
+    for it takes about ten minutes. A cache that lacks a second-level card or a unit of a tier the tables declare was
+    written before the card was, and is rebuilt."""
     from . import secondlevel
+    from .boundaries import TIER_UNITS
     from .codes import Level, RegionCode
 
     rows = json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else None
-    if rows is not None and not set(secondlevel.units()) <= {row[0] for row in rows}:
+    if rows is not None and not {*secondlevel.units(), *TIER_UNITS} <= {row[0] for row in rows}:
         rows = None
     if rows is None:
         from . import lakesurvey

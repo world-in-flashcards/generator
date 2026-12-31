@@ -55,6 +55,7 @@ from . import notedata
 from . import noimage
 from . import readtrace
 from . import safewrite
+from . import startup
 from . import textmask
 from . import unitcodes
 from . import disputed as disputed_mod
@@ -63,7 +64,7 @@ from .boundaries import ANTARCTIC_SECTORS, EEZ_ATTRIBUTION, BoundaryStore, Regio
 from .codes import CodeProblem, Level, RegionCode
 from .config import RunConfig
 from .deck import write_manifest, write_package
-from .media import MediaCache, geometry_key, overlay_basename, svg_twin
+from .media import MediaCache, geometry_bytes, geometry_key, overlay_basename, svg_twin
 from .notes import FULL_SUFFIX, NoteData, admin_label, build_note, resolve_name
 from . import unittypes as unittypes_mod
 from .text import fold_tight
@@ -206,7 +207,7 @@ def plan_qualifiers(store, parsed, entered, cfg, label_country) -> dict[str, str
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="geo-deck", description="Render region maps into an Anki .apkg.")
-    p.add_argument("codes", nargs="*", help="region codes: ISO3, ISO2, or GADM GID_1 (FIN.1_1)")
+    p.add_argument("codes", nargs="*", help="region codes: ISO 3166-1 (FIN, FI), ISO 3166-2 (FI-18), or a GADM GID_1 where ISO has none (AIA.1_1)")
     p.add_argument("--config", type=datasets.resolve, help="TOML run config")
     p.add_argument("--codes-file", type=datasets.resolve, help="file with one code per line")
     p.add_argument(
@@ -741,6 +742,13 @@ def _run(argv: list[str] | None) -> int:
         problems += codes_mod.check_levels(parsed, Level.COUNTRY)
         parsed = [c for c in parsed if c.is_country]
 
+    # The outlines every code is read from and each country's plan, made one country to a process (src/startup.py): the
+    # validation below, the map keys and the notes find the outlines in the store. A list already known to be bad is
+    # refused below, and one only to be validated draws nothing: neither needs a plan.
+    from . import prepared
+
+    made = startup.warm(store, cfg, parsed, _worker_count(args.jobs, len(parsed)),
+                        planned=not (problems or args.validate_only) and prepared.applies(cfg))
     problems += store.validate(parsed)
 
     # Every card's GUID is read from the entity table, never derived: a code with no row is refused here,
@@ -832,7 +840,7 @@ def _run(argv: list[str] | None) -> int:
     # What each map draws as its own - the region, and for a subdivision its country - is part of
     # its cache key (media.geometry_key), so a boundary change re-renders it.
     records: dict[str, RegionRecord] = {code.value: store.record(code) for code in parsed}
-    country_shapes: dict[str, object] = {}
+    country_shapes: dict[str, bytes] = {}
 
     def shapes_of(code: RegionCode) -> str:
         own = records[code.value].geometry
@@ -843,9 +851,10 @@ def _run(argv: list[str] | None) -> int:
             return geometry_key(own)
         if code.country not in country_shapes:
             try:
-                country_shapes[code.country] = store.record(codes_mod.parse_one(code.country, alpha2)).geometry
+                shape = store.record(codes_mod.parse_one(code.country, alpha2)).geometry
             except (LookupError, CodeProblem):
-                country_shapes[code.country] = None
+                shape = None
+            country_shapes[code.country] = geometry_bytes(shape)
         return geometry_key(own, country_shapes[code.country])
 
     geometry_keys = {code.value: shapes_of(code) for code in parsed}
@@ -858,11 +867,10 @@ def _run(argv: list[str] | None) -> int:
     # engine's version and its entries' store digests (`prepared.map_key`) - a defunct card's own entries, a
     # wrapped panel's entry - planned here from the same stamp. A run without the zones has no engine key, and
     # renders nothing (`workers.NO_ZONES`, below).
-    from . import prepared
-
+    stamp._framing.update(made.framing)
     store_plan = None
     if prepared.applies(cfg):
-        store_plan = prepared.plan(store, cfg, sorted({c.country for c in parsed}), stamp)
+        store_plan = prepared.plan(store, cfg, sorted({c.country for c in parsed}), stamp, parts=made.plans)
     data_keys = {code.value: (prepared.map_key(store_plan, code) if store_plan is not None else stamp.key(code))
                  for code in parsed}
     # A frame's base and a question map are keyed on their cards' keys less what only a card's own overlay draws
@@ -955,11 +963,14 @@ def _run(argv: list[str] | None) -> int:
         # The click card's names (`sharedmaps.question_layer`): the master file's placeEng, else the dataset's.
         names = {c.value: (entered.for_code(c.value) or {}).get("placeEng") or records[c.value].name_en
                  for c in parsed if c.value in records}
-        shared = _share_maps(cfg, args, [c for c in parsed if c.value not in gone], cache, basenames, stats_of,
-                             render_key_of, build_store, names, base_render_key_of)
+        from . import mapparts
+
+        live = [c for c in parsed if c.value not in gone]
+        shared = _share_maps(cfg, args, live, cache, basenames, stats_of, render_key_of, build_store, names,
+                             base_render_key_of, mapparts.tier_stems(store, live))
         # The click card's question maps (src/questionmaps.py): the bases' zoomed tiles and the M49 region maps.
         question_maps = _question_maps(cfg, args, [c for c in parsed if c.value not in gone], cache,
-                                       base_render_key_of, build_store, names)
+                                       base_render_key_of, build_store, names, geometry_keys)
 
     if args.maps_only:
         for store_ in canvas_stores.values():
@@ -1035,15 +1046,13 @@ def _run(argv: list[str] | None) -> int:
     wb_line_cards = {c for c, row in disputed_mod.load_cards(disputed_mod.table_path(cfg, disputed_mod.CARDS_FILE))
                      .items() if row["lines"]}
 
-    from . import mapparts, sharedmaps
+    from . import mapparts, sealines, sharedmaps
+    # A card whose map draws a line of a sea zone draws the Flanders Marine Institute's data, so its map credits it (CC BY
+    # 4.0; ruled 2026-12-30 by Jens Nordmark (@nordmarj)), as a card that tints its own zone does.
+    sea_lines = sealines.Reader(cfg)
     base_locators: dict = {}                              # a base's path -> its globe locator, read once
     for code in parsed:
         record: RegionRecord = records[code.value]
-        if _tinted_waters(store, cfg, code) is not None:
-            record.sources.append(EEZ_ATTRIBUTION)
-        if mapparts.shows(code, wb_line_cards) and worldbank.ATTRIBUTION not in record.sources:
-            record.sources.append(worldbank.ATTRIBUTION)
-        map_sources = list(record.sources)
         basename = basenames[code.value]
         stats = fresh_stats.get(code.value) or cache_of(code).stats(basename)
         if code.value in fresh_stats:
@@ -1058,6 +1067,13 @@ def _run(argv: list[str] | None) -> int:
             map_layers = ()
         media_paths.extend(cache_of(code).path(b) for b in (map_layers or (basename,)))
         question_map = question_maps.get(code.value)
+        shown_maps = [cache_of(code).path(b) for b in (map_layers or (basename,))] + \
+            ([cache.path(question_map)] if question_map else [])
+        if _tinted_waters(store, cfg, code) is not None or sea_lines.shown(shown_maps):
+            record.sources.append(EEZ_ATTRIBUTION)
+        if mapparts.shows(code, wb_line_cards) and worldbank.ATTRIBUTION not in record.sources:
+            record.sources.append(worldbank.ATTRIBUTION)
+        map_sources = list(record.sources)
         question_locator = question_locator_map = None
         if question_map:
             media_paths.append(cache.path(question_map))
@@ -1257,10 +1273,11 @@ def _run(argv: list[str] | None) -> int:
 
     world = cfg.deck_name == deck_mod.DEFAULT_DECK_NAME and deck_mod.is_world(notes)
     currencies = _world_currencies(cfg, cite_resolver) if world else None
-    if currencies is False:
+    features = _world_features(cfg, cite_resolver, args.jobs) if world else None
+    if currencies is False or features is False:
         return 2
     write_package(notes, media_paths, cfg.apkg_path, deck_name=cfg.deck_name, description=fotw_text,
-                  timestamp=stamp, currencies=currencies)
+                  timestamp=stamp, currencies=currencies, features=features)
     formers = keys_mod.former_codes(keys_mod.load_history())
     identity = {e.code: (e.key, formers.get(e.code, [])) for e in keys_mod.load_entities()}
     write_manifest(notes, cfg.manifest_path, cfg.deck_name, cfg.fingerprint(),
@@ -1270,7 +1287,7 @@ def _run(argv: list[str] | None) -> int:
                    # The private picture repository: its commit only, never a link in a published manifest.
                    media={"commit": media_state.pinned or "-",
                           **({"state": media_state.problem} if media_state.problem else {})},
-                   currencies=currencies)
+                   currencies=currencies, features=features)
     # The capital points under the ODbL beside the deck (ruled 2026-11-15 by Jens Nordmark (@nordmarj)).
     from . import capitalcoord, capitalpick
 
@@ -1278,10 +1295,11 @@ def _run(argv: list[str] | None) -> int:
     capitalcoord.write_odbl(notes, points, cfg.manifest_path.parent)
     size_kb = cfg.apkg_path.stat().st_size / 1024
     print(f"wrote {cfg.apkg_path} ({size_kb:.0f} KB) and {cfg.manifest_path}")
-    # The whole deck is also written in parts, for AnkiWeb (`deck.PARTS`, and `deck.CURRENCY_PART`).
+    # The whole deck is also written in parts, for AnkiWeb (`deck.PARTS`, `deck.SECOND_LEVEL_PART`,
+    # `deck.CURRENCY_PART`, `deck.PHYSICAL_PART`).
     if world:
         for part, path, count in deck_mod.write_parts(notes, media_paths, cfg.apkg_path, fotw_text, stamp,
-                                                      currencies=currencies):
+                                                      currencies=currencies, features=features):
             size = path.stat().st_size
             print(f"wrote {path} ({size / 1e6:.0f} MB, {count} notes): {part.name}")
             if size > deck_mod.PART_LIMIT_BYTES:
@@ -1296,6 +1314,25 @@ def _run(argv: list[str] | None) -> int:
             print(f"{len(new)} file(s) this build read are on no fetch list ({new[0]} first): "
                   f"`python -m src.fetchlist --update --trace {datasets.label(reads)} --apply`", file=sys.stderr)
     return 0
+
+
+def _world_features(cfg, resolver, jobs: int):
+    """The Physical Feature notes of a world build (`src.physical`), None where the tables have none, False (reported) where
+    they are refused. As the currencies: in the world deck, in their own subdeck, and as a part of their own. Their maps are drawn
+    from the store and the region tap maps this build has just used."""
+    from . import keys as keys_mod
+    from . import m49, physical, prepared
+
+    if not physical.TABLE.exists():
+        return None
+    try:
+        features = physical.build(prepared.store_dir(cfg), Path(cfg.build_dir) / SHARED_MAPS_STATE,
+                                  Path(cfg.build_dir).parent / "physical", resolver=resolver, jobs=jobs)
+    except (physical.FeatureTableError, keys_mod.KeysError, m49.M49Problem) as exc:
+        print(f"the physical features: {exc}", file=sys.stderr)
+        return False
+    print(f"{len(features.notes)} Physical Feature notes in {physical.PHYSICAL_DECK_NAME}")
+    return features
 
 
 def _world_currencies(cfg, resolver):
@@ -1438,6 +1475,23 @@ class RenderFailed(Exception):
         self.finished, self.error = finished, error
 
 
+def _store_seconds(config, name: str) -> float:
+    """How long the prepared store took over the entries of this name; 0 where it has none."""
+    from . import prepared
+
+    return sum(s or 0.0 for s in prepared.entry_seconds(prepared.store_dir(config), name))
+
+
+def _batch_cost(batch: list[RenderJob]) -> tuple[float, int]:
+    """What orders the batches of maps, the largest first: how long the prepared store took over the country, which
+    measures its coast and borders, once for its canvas and once more for each card; then the cards."""
+    from . import prepared
+
+    job = batch[0]
+    drawn = sum(_store_seconds(job.config, name) for name in (job.country, prepared.second_level_entry(job.country)))
+    return drawn * (1 + len(batch)), len(batch)
+
+
 def _render_all(jobs: list[RenderJob], workers: int | None) -> dict[str, dict]:
     """Render every job, in parallel unless there is nothing to gain.
 
@@ -1467,7 +1521,8 @@ def _render_all(jobs: list[RenderJob], workers: int | None) -> dict[str, dict]:
 
     # One country to a batch, largest first: its cards share one canvas, and the
     # process that renders them keeps that canvas's work from card to card.
-    batches = plan_batches(jobs, workers)
+    batches = sorted(plan_batches(jobs, workers), key=lambda batch: _batch_cost([jobs[i] for i in batch]),
+                     reverse=True)
     print(f"rendering {total} region(s) across {workers} processes, "
           f"in {len(batches)} batch(es)...")
     finished: dict[str, dict] = {}
@@ -1519,12 +1574,14 @@ def _overlay_ready(cache: MediaCache, code: RegionCode, basename: str) -> bool:
 
 
 def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames: dict, stats_of: dict,
-                render_key_of, build_store, names: dict, base_render_key_of=None) -> dict[str, str]:
+                render_key_of, build_store, names: dict, base_render_key_of=None,
+                tier_stems: dict | None = None) -> dict[str, str]:
     """``code -> base basename`` for every card that shares its frame's base (`src/sharedmaps.py`): the frames found
     among ``codes``' stats, each stale base drawn and each unchecked member checked against its whole map, in a pool;
     the rest read from `SHARED_MAPS_STATE`. A card absent from the result shows its whole map. Each country's
     question base (`sharedmaps.question_frames`) carries the click card's layer, naming every subdivision card by
-    ``names``; how each card shows on it is kept in the state's ``questions``."""
+    ``names``; how each card shows on it is kept in the state's ``questions``, and the other-area cards that ask on
+    their part's own map (``tier_stems``: `mapparts.tier_stems`) in its ``stems``."""
     import json
 
     from . import mapparts, sharedmaps
@@ -1532,10 +1589,14 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
     base_render_key_of = base_render_key_of or render_key_of   # a base's key: `prepared.OVERLAY_ONLY_PARTS` left out
     by_code = {c.value: c for c in codes}
     subs = [c for c in codes if not c.is_country]
-    frames = sharedmaps.frames({c.value: stats_of[c.value] for c in subs}, {c.value: c.country for c in subs},
-                               sharedmaps.own_layer_cards(Path(cfg.notes_file).parent))
     state_path = cache.dir / SHARED_MAPS_STATE
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    built = {c.value for c in subs}
+    stems = dict(sorted(({c: s for c, s in state.pop("stems", {}).items() if c not in built} | (tier_stems or {})).items()))
+    if stems:
+        state["stems"] = stems
+    frames = sharedmaps.frames({c.value: stats_of[c.value] for c in subs}, {c.value: c.country for c in subs},
+                               sharedmaps.own_layer_cards(Path(cfg.notes_file).parent), stems)
     # A country whose second-level maps are drawn in parts (`src/mapparts.py`): its tap cards ask on a base of the whole
     # country, whose frame is decided once and kept under the key of the card it is drawn from.
     wholes = state.setdefault("country_frames", {})
@@ -1550,26 +1611,27 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
     frames, on_country = mapparts.with_country_bases(
         frames, sharedmaps.own_layer_cards(Path(cfg.notes_file).parent), country_signatures)
     # A tiny country's cards ask on a map of their own (`sharedmaps.COUNTRY_MAP_COUNTRIES`), so its base asks nothing.
-    asked = {f.name: f for f in {**sharedmaps.question_frames(frames), **on_country}.values()
+    asked = {f.name: f for f in {**sharedmaps.question_frames(frames, stems), **on_country}.values()
              if not (f.group == "" and f.iso3 in sharedmaps.COUNTRY_MAP_COUNTRIES)}
     question_of = {name: {c.value: names.get(c.value, c.value) for c in subs
-                          if c.country == f.iso3 and sharedmaps.group_of(c.value) == f.group}
+                          if sharedmaps.set_of(c.value, c.country, stems) == sharedmaps.set_of(f.base_code, f.iso3, stems)}
                    for name, f in asked.items()}
+    stem_of = {name: sharedmaps.question_stem(f.base_code, f.iso3, stems) for name, f in asked.items()}
     bases, checks = state.setdefault("bases", {}), state.setdefault("checks", {})
     questions = state.setdefault("questions", {})
     # The specks each question base asks (`odd_tile_maps.tsv`), drawn with no ring (`sharedmaps.SPECK_RING_CARDS`).
     from . import questionmaps
 
     odd = questionmaps.load_odd_table(questionmaps.odd_table_path(cfg))
-    no_ring_of = {name: questionmaps.listed_specks(odd, _question_stem(f.iso3, f.group)) for name, f in asked.items()}
-    answered_of = {name: _question_stem(f.iso3, f.group) in questionmaps.ANSWERED_RING_MAPS for name, f in asked.items()}
+    no_ring_of = {name: questionmaps.listed_specks(odd, stem) for name, stem in stem_of.items()}
+    answered_of = {name: stem in questionmaps.ANSWERED_RING_MAPS for name, stem in stem_of.items()}
     # The rules of 2026-11-20 (ruled by Jens Nordmark (@nordmarj)), each on the bases its list names
     # (`questionmaps.DASH_RULE_MAPS`, `EDGE_RING_MAPS`).
-    dash_of = {name: _question_stem(f.iso3, f.group) in questionmaps.DASH_RULE_MAPS for name, f in asked.items()}
-    edge_of = {name: _question_stem(f.iso3, f.group) in questionmaps.EDGE_RING_MAPS for name, f in asked.items()}
+    dash_of = {name: stem in questionmaps.DASH_RULE_MAPS for name, stem in stem_of.items()}
+    edge_of = {name: stem in questionmaps.EDGE_RING_MAPS for name, stem in stem_of.items()}
     # The claimed-ground paint rule (ruled 2026-11-26 by Jens Nordmark (@nordmarj)), on the bases
     # `questionmaps.PAINTED_OVER_MAPS` names.
-    painted_of = {name: _question_stem(f.iso3, f.group) in questionmaps.PAINTED_OVER_MAPS for name, f in asked.items()}
+    painted_of = {name: stem in questionmaps.PAINTED_OVER_MAPS for name, stem in stem_of.items()}
     jobs, base_keys, check_keys = [], {}, {}
     of_country = {f.name for f in on_country.values()}
     for frame in frames:
@@ -1629,25 +1691,24 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
     return shared
 
 
-def _question_stem(iso3: str, group: str) -> str:
-    """The question maps' stem: the country's alpha-3 for its first level, ``PSE-a`` for a second tier's
-    (`sharedmaps.group_of`), so neither's maps, tiles or state key meets the other's."""
-    from . import media
-
-    return iso3 if not group else media.tier_stem(iso3, group)
-
-
 def _question_jobs(cfg, codes: list[RegionCode], cache: MediaCache, render_key_of, names: dict,
-                   state: dict) -> tuple[list, dict]:
+                   state: dict, outlines: dict[str, str] | None = None) -> tuple[list, dict]:
     """``([(job, the file a card on the whole map asks on)], {stem: key})``: every question map set of a deck of
     ``codes`` (src/questionmaps.py), from `_share_maps`' state (``bases``, ``questions``). A job is under the
-    odd-one-out rule where `odd_tile_maps.tsv` lists its stem (ruled 2026-11-18 by Jens Nordmark (@nordmarj))."""
+    odd-one-out rule where `odd_tile_maps.tsv` lists its stem (ruled 2026-11-18 by Jens Nordmark (@nordmarj)).
+
+    ``outlines`` (code -> `media.geometry_key` of a card's own land): a region's map is judged and tapped on the own
+    land of every country card in view (`sharedmaps.question_layer`), its members' and its neighbours', so its key
+    holds them all. The members' render keys alone missed a neighbour's outline taken from another dataset.
+
+    An other-area card asks among the cards its set holds (`sharedmaps.set_of`), on its part's own map where the
+    state's ``stems`` name one."""
     from . import media, questionmaps, sharedmaps
 
-    stem_of = _question_stem
+    stems = state.get("stems", {})
 
-    def whole_of(iso3: str, group: str) -> str:
-        return media.country_question_basename(iso3) if not group else media.tier_question_basename(iso3, group)
+    def whole_of(iso3: str, group: str, stem: str) -> str:
+        return media.country_question_basename(iso3) if not group else media.stem_question_basename(stem)
 
     odd = questionmaps.load_odd_table(questionmaps.odd_table_path(cfg))
     bases, questions = state.get("bases", {}), state.get("questions", {})
@@ -1667,14 +1728,14 @@ def _question_jobs(cfg, codes: list[RegionCode], cache: MediaCache, render_key_o
         group = sharedmaps.group_of(host)
         if group == "" and iso3 in sharedmaps.COUNTRY_MAP_COUNTRIES:
             continue        # asks on a map of its own, below
-        asked.add((iso3, group))
-        stem = stem_of(iso3, group)
+        asked.add(sharedmaps.set_of(host, iso3, stems))
+        stem = sharedmaps.question_stem(host, iso3, stems)
         # A card off the base gets an inset on the country's own question map, which all its cards then ask on.
         off = tuple(sorted(c for c, h in how.items() if h == "off-map"))
         job = questionmaps.QuestionJob(stem, host, iso3, Level.ADM1.value,
                                        {c: names.get(c, c) for c in sorted(how)}, tuple(sorted(how)), str(cache.dir),
                                        cfg, how=dict(sorted(how.items())), draw_whole=bool(off),
-                                       whole_name=whole_of(iso3, group) if off else None, insets=off,
+                                       whole_name=whole_of(iso3, group, stem) if off else None, insets=off,
                                        odd_rule=stem in odd, specks=questionmaps.listed_specks(odd, stem),
                                        answered_rings=stem in questionmaps.ANSWERED_RING_MAPS)
         keys[stem] = questionmaps.job_key(job, {"base": bases[base]["key"]})
@@ -1685,27 +1746,34 @@ def _question_jobs(cfg, codes: list[RegionCode], cache: MediaCache, render_key_o
     asked -= {(iso3, "") for iso3 in sharedmaps.COUNTRY_MAP_COUNTRIES}
     alone: dict = {}
     for c in codes:
-        group = sharedmaps.group_of(c.value)
-        if not c.is_country and (c.country, group) not in asked:
-            alone.setdefault((c.country, group), []).append(c.value)
-    for (iso3, group), members in sorted(alone.items()):
+        if not c.is_country:
+            among = sharedmaps.set_of(c.value, c.country, stems)
+            if among not in asked:
+                alone.setdefault(among, []).append(c.value)
+    for (iso3, group, *_), members in sorted(alone.items()):
         if len(members) < 2:
             continue
         members = sorted(members)
-        stem = stem_of(iso3, group)
+        stem = sharedmaps.question_stem(members[0], iso3, stems)
         job = questionmaps.QuestionJob(stem, members[0], iso3, Level.ADM1.value, {c: names.get(c, c) for c in members},
                                        tuple(members), str(cache.dir), cfg, members=tuple(members), draw_whole=True,
-                                       level=Level.ADM1.value, whole_name=whole_of(iso3, group), odd_rule=stem in odd,
+                                       level=Level.ADM1.value, whole_name=whole_of(iso3, group, stem), odd_rule=stem in odd,
                                        specks=questionmaps.listed_specks(odd, stem),
                                        answered_rings=stem in questionmaps.ANSWERED_RING_MAPS,
                                        country_map=group == "" and iso3 in sharedmaps.COUNTRY_MAP_COUNTRIES)
         keys[stem] = questionmaps.job_key(job, {c: render_key_of(by_code[c]) for c in members})
         jobs.append((job, job.whole_name))
+    twice = sorted(s for s, n in collections.Counter(job.stem for job, _ in jobs).items() if n > 1)
+    if twice:
+        raise ValueError(f"two sets of other-area cards ask on one question map, {' '.join(twice)}: give each part of the "
+                         "tier a map of its own (other_area_parts.tsv)")
     # The country cards: each M49 region's map, every country card in view tappable.
     countries = [c.value for c in codes if c.is_country]
     # A card with no click card (`questionmaps.NO_CLICK_CARD`: Null Island, ruled 2026-11-19) is on no question map,
     # not even as a wrong answer, so adding it moves no region map's key.
     tappable = {c: names.get(c, c) for c in countries if c not in questionmaps.NO_CLICK_CARD}
+    in_view = {} if outlines is None else {
+        "outlines": sharedmaps._digest(sorted((c, outlines.get(c, "")) for c in tappable))}
     for m49, members in sorted(questionmaps.group_by_region(countries).items()):
         stem = f"{media.M49_PREFIX}-{m49}"
         job = questionmaps.QuestionJob(stem, members[0], members[0], Level.COUNTRY.value, tappable, tuple(members),
@@ -1713,7 +1781,7 @@ def _question_jobs(cfg, codes: list[RegionCode], cache: MediaCache, render_key_o
                                        level=Level.COUNTRY.value, odd_rule=stem in odd,
                                        specks=questionmaps.listed_specks(odd, stem),
                                        answered_rings=stem in questionmaps.ANSWERED_RING_MAPS)
-        keys[stem] = questionmaps.job_key(job, {c: render_key_of(by_code[c]) for c in members})
+        keys[stem] = questionmaps.job_key(job, {c: render_key_of(by_code[c]) for c in members} | in_view)
         jobs.append((job, media.region_question_basename(m49)))
     # Antarctica: a south-polar map of its own, every country card in view tappable but the claims, whose land is
     # Antarctica's there (ruled 2026-11-18 by Jens Nordmark (@nordmarj)).
@@ -1728,18 +1796,19 @@ def _question_jobs(cfg, codes: list[RegionCode], cache: MediaCache, render_key_o
                                        odd_rule=polar in odd, specks=questionmaps.listed_specks(odd, polar),
                                        polar_lat=questionmaps.POLAR_VIEW_LAT,
                                        answered_rings=polar in questionmaps.ANSWERED_RING_MAPS)
-        keys[polar] = questionmaps.job_key(job, {polar: render_key_of(by_code[polar])})
+        keys[polar] = questionmaps.job_key(job, {polar: render_key_of(by_code[polar])} | in_view)
         jobs.append((job, job.whole_name))
     return jobs, keys
 
 
 def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render_key_of, build_store,
-                   names: dict) -> dict[str, str]:
+                   names: dict, outlines: dict[str, str] | None = None) -> dict[str, str]:
     """``code -> question map basename`` for every card a click card asks about (src/questionmaps.py): a
     subdivision on its country's question base (`_share_maps`' state) or a zoomed tile of it, a country
     card on its M49 region's map or a tile of that. Stale maps drawn in a pool; the rest read from the state's
     ``qmaps``. A card on no question map - off its country's base, or in a country with none - gets no click card.
-    Each build writes the odd-one-out report (`questionmaps.write_odd_report`), never a gate."""
+    Each build writes the odd-one-out report (`questionmaps.write_odd_report`), never a gate. ``outlines``: each card's
+    `media.geometry_key` (`_question_jobs`)."""
     import json
 
     from . import questionmaps
@@ -1748,7 +1817,7 @@ def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     qmaps = state.setdefault("qmaps", {})
     by_code = {c.value: c for c in codes}
-    jobs, keys = _question_jobs(cfg, codes, cache, render_key_of, names, state)
+    jobs, keys = _question_jobs(cfg, codes, cache, render_key_of, names, state, outlines)
     stale = [job for job, _ in jobs
              if args.force_render or (qmaps.get(job.stem) or {}).get("key") != keys[job.stem]
              or not all(cache.path(f).exists() for f in (qmaps.get(job.stem) or {}).get("files", ["-"]))]
@@ -1802,8 +1871,21 @@ def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render
     return out
 
 
+def _question_cost(job) -> tuple[float, int]:
+    """What orders the question maps, the largest first: how long the prepared store took over the countries a map draws
+    (`_store_seconds`), which measures their coasts and borders, once for the whole map and once more for each tile;
+    then the cards. A country's map draws its own entries, or its tier's; a map of country cards its members'. The
+    cards alone put Canada, 13 cards and one of the longest, among the last."""
+    if job.level == Level.COUNTRY.value:
+        drawn = sum(_store_seconds(job.config, iso3) for iso3 in job.members or ())
+    else:
+        drawn = _store_seconds(job.config, job.stem) or _store_seconds(job.config, job.host_country)
+    return drawn * (1 + sum(1 for how in (job.how or {}).values() if how == "tile")), len(job.cards)
+
+
 def _render_questions(jobs: list, workers: int | None) -> list[tuple[str, dict]]:
-    """`questionmaps.render_question` over every job, one to a batch, in parallel unless one process will do."""
+    """`questionmaps.render_question` over every job, one to a batch, in parallel unless one process will do: the
+    largest started first (`_question_cost`), so none is left running alone at the end; in job order."""
     from .questionmaps import render_question, render_questions
 
     workers = _worker_count(workers, len(jobs))
@@ -1817,7 +1899,7 @@ def _render_questions(jobs: list, workers: int | None) -> list[tuple[str, dict]]
                 raise RenderFailed([(j.stem, finished[j.stem]) for j in jobs if j.stem in finished], exc) from exc
         return [(job.stem, finished[job.stem]) for job in jobs]
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(render_questions, [job]) for job in jobs]
+        futures = [pool.submit(render_questions, [job]) for job in sorted(jobs, key=_question_cost, reverse=True)]
         try:
             for future in as_completed(futures):
                 try:
@@ -2524,7 +2606,7 @@ def _fill_status(cfg: RunConfig, apply: bool) -> int:
         if placeholder and choice.origin == status_mod.NONE:
             skipped_placeholder += 1
         origins[choice.origin] += 1
-        if choice.status and not row[column].strip() and not hold(code, "status"):
+        if choice.status and not row[column].strip() and code not in status_mod.KEPT and not hold(code, "status"):
             row[column] = choice.status
             if why_column is not None:
                 # Merged into whatever the cell already says rather than replacing it, so a
@@ -2627,6 +2709,9 @@ def _rederive_status(cfg: RunConfig, apply: bool) -> int:
             parsed = codes_mod.parse_one(code, store.alpha2_to_alpha3())
             if parsed.is_country:
                 counts["level 0, left alone"] += 1
+                continue
+            if code in status_mod.KEPT:
+                counts["kept as typed (card_rulings.tsv)"] += 1
                 continue
             region = store.record(parsed)
         except (LookupError, ValueError):
@@ -2767,7 +2852,9 @@ def _report_capitals(cfg: RunConfig) -> int:
                     if secondlevel_mod.is_unit(r.code)}
     # An Overture-drawn card also reaches the county it is drawn from by the division id its row names, so a county
     # that names no Wikidata item still gives its capital.
-    second_units = {u.code: u.unit for u in secondlevel_mod.units().values() if u.dataset == "ovt"}
+    # A card drawn as several counties is no one of them, and takes no county's capital.
+    second_units = {u.code: u.unit for u in secondlevel_mod.units().values()
+                    if u.dataset == "ovt" and len(u.units) == 1}
     ovt_table, connections = None, None
     try:
         second_items.update({code: (item,) for code, item in secondlevel_mod.own_items(store).items()})
@@ -4473,8 +4560,6 @@ def _replace_outdated(cfg: RunConfig, apply: bool) -> int:
     from . import outdated as outdated_mod
     from . import questions as questions_mod
     from . import reattribute
-    from .commons import FILE_PATH, _get
-    from urllib.parse import quote
 
     path = Path(cfg.notes_file).with_name(questions_mod.FILE)
     ruled = {q.key: q.verdict for q in questions_mod.load(path)
@@ -4513,6 +4598,8 @@ def _replace_outdated(cfg: RunConfig, apply: bool) -> int:
         return 0
     session = requests_session()
     pages = reattribute.file_pages([c.current for c in todo], session)
+    where = commons_mod.addresses([c.current for c in todo], session)
+    server = commons_mod.FileServer(session)
     staging = datasets.path("replace")
     staging.mkdir(parents=True, exist_ok=True)
     for c in todo:
@@ -4520,8 +4607,11 @@ def _replace_outdated(cfg: RunConfig, apply: bool) -> int:
         if not page or not page.get("licence"):
             print(f"  skipped {c.file}: no licence found for {c.current}", file=sys.stderr)
             continue
+        if c.current not in where:
+            print(f"  skipped {c.file}: {c.current}: {commons_mod.NO_SUCH_FILE}", file=sys.stderr)
+            continue
         target = staging / (Path(c.file).stem + Path(c.current).suffix.lower())
-        target.write_bytes(_get(session, FILE_PATH + quote(c.current.replace(" ", "_"))).content)
+        target.write_bytes(server.read(where[c.current]))
         if verdict[c.file] == questions_mod.BOTH:
             new = outdated_mod.add_slot(Path(cfg.assets_dir), c, target, page, _today())
             print(f"  kept {c.file}, added {new.name}")
@@ -5193,7 +5283,7 @@ def _fetch_infobox(cfg: RunConfig, countries: list[str], directory: Path, apply:
                                                      licences, today, progress)
     # A store failure is reported rather than fatal, and only a *chosen* file that does not
     # arrive makes the run fail. A file that is not on Commons is fetched from English Wikipedia
-    # instead (`commons.download_url`), which is where the emblem parameters this path reads
+    # instead (`commons.addresses`), which is where the emblem parameters this path reads
     # usually point - so what fails here is a file neither wiki holds.
     print(f"  {stored} downloaded, {already} already stored, {len(store_failed)} not on Commons")
     for name, reason in store_failed[:5]:

@@ -179,9 +179,8 @@ from dataclasses import dataclass, field
 from html import unescape
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse
-from urllib.robotparser import RobotFileParser
 
-from . import fotw
+from . import fotw, snapshot
 from . import datasets
 
 SITE = "https://www.heraldry-wiki.com"
@@ -592,7 +591,7 @@ class Net(fotw.Polite):
         parts = urlparse(url)
         if f"{parts.scheme}://{parts.netloc}" != SITE or parts.query or not IMAGE_PATH.match(unquote(parts.path)):
             raise ValueError(f"{url}: not a picture file of the wiki")
-        if self.robots is None or not self.robots.can_fetch(self.agent, url):
+        if self.robots is None or not self.robots.allowed(url):
             raise PermissionError(f"{ROBOTS} does not allow {url} for this User-Agent - stopping")
         return self._request(url, None)
 
@@ -632,20 +631,15 @@ class Net(fotw.Polite):
     def check_robots(self) -> None:
         """Read robots.txt; one that cannot be read is never taken as permission."""
         response = self.get(ROBOTS)
-        parser = RobotFileParser()
-        if response.status_code == 200:
-            parser.parse(response.text.splitlines())
-        elif response.status_code in (404, 410):
-            parser.allow_all = True
-        else:
-            raise PermissionError(f"{ROBOTS} answered {response.status_code}: not read, so not taken as "
-                                  f"permission - stopping")
-        self.robots = parser
-        if not parser.can_fetch(self.agent, api_url("Main Page")):
+        rules = snapshot.robots_rules(response.status_code, response.content, self.agent)
+        if rules.unread:
+            raise PermissionError(f"{ROBOTS} was not read ({rules.unread}), so not taken as permission - stopping")
+        self.robots = rules
+        if not rules.allowed(api_url("Main Page")):
             raise PermissionError(f"{ROBOTS} disallows {API} for this User-Agent - stopping")
-        crawl_delay = parser.crawl_delay(self.agent)
-        if crawl_delay and float(crawl_delay) > self.delay:
-            self.delay = float(crawl_delay)
+        crawl_delay = rules.crawl_delay
+        if crawl_delay and crawl_delay > self.delay:
+            self.delay = crawl_delay
         self.log(f"robots.txt allows {API}; Crawl-delay {crawl_delay or 'none'}; requesting every {self.delay:g} s")
 
 

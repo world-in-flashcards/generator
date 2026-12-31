@@ -316,6 +316,21 @@ def test_a_picture_line_names_its_licence_and_our_changes():
     assert assets.with_terms("u", {"licence": ""}, keyline=False, masked=False) == "u"
 
 
+def test_a_picture_cut_out_of_another_says_so():
+    def line(note, credit="A. Person"):
+        return assets.with_terms("u", {"licence": "CC BY 4.0", "credit": credit, "note": note}, keyline=True, masked=False)
+
+    crop = "recipe: kind=cropped-from-publication ;; box=189,81,411,293"
+    assert line(f"{crop} of the 600x360 flag") == "u [CC BY 4.0; changes: cut out of the flag, keyline added]"
+    assert line(f"{crop} of the scanned page") == "u [CC BY 4.0; changes: cut out of a page of the document, keyline added]"
+    assert line(f"{crop} ;; page=4") == "u [CC BY 4.0; changes: cut out of a page of the document, keyline added]"
+    assert line(crop) == "u [CC BY 4.0; changes: cut out of the original, keyline added]"
+    # Not where the credit already says it, nor on a picture that was not cut.
+    plain = "u [CC BY 4.0; changes: keyline added]"
+    assert line(crop, "A. Person (cut out of the flag by World in Flashcards)") == plain
+    assert line("page web:0123456789abcdef") == plain
+
+
 def test_a_fotw_row_keeps_its_own_line(tmp_path):
     # FOTW's terms have their own shape (image by <author>, <site>); the generic credit does not apply.
     from src import fotw
@@ -497,7 +512,7 @@ KEYLINED_GEOSIWK_FLAGS = frozenset({
     "NL-GR-f1.svg", "NL-LI-f1.svg", "NL-NB-f1.svg", "NL-UT-f1.svg", "NL-ZE-f1.svg", "NL-ZH-f1.svg", "NLD-f1.svg",
     "NO-31-f1.svg", "NO-32-f1.svg", "NO-33-f1.svg", "NO-50-f1.svg", "NOR-f1.svg", "NOR-f2.svg", "NZL-f1.svg",
     "NZL-f2.svg", "OMN-f1.svg", "OMN-f2.svg", "PAK-f1.svg", "PAN-f1.svg", "PCN-f1.svg", "PE-APU-f1.svg",
-    "PE-HUC-f1.svg", "PE-LAL-f1.svg", "PE-PIU-f1.svg", "PER-f1.svg", "PER-f2.png", "PER-f3.svg", "PHL-f1.svg",
+    "PE-LAL-f1.svg", "PE-PIU-f1.svg", "PER-f1.svg", "PER-f2.png", "PER-f3.svg", "PHL-f1.svg",
     "PK-JK-f1.svg", "PL-04-f1.svg", "PL-06-f1.svg", "PL-08-f1.svg", "PL-08-f2.svg", "PL-12-f1.svg", "PL-18-f1.svg",
     "PL-20-f1.svg", "PL-26-f1.svg", "PL-28-f1.svg", "PL-32-f1.svg", "PNG-f2.svg", "POL-f1.svg", "POL-f2.svg",
     "POL-f3.svg", "PRI-f1.svg", "PRY-f1.svg", "PRY-f2.svg", "PSE-f1.svg", "PSE-f2.svg", "PT-20-f1.svg", "PYF-f1.svg",

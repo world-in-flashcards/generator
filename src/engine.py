@@ -68,6 +68,9 @@ PANEL_LAKE_EDGE_CARDS: frozenset = _judgements.loaded()["engine.PANEL_LAKE_EDGE_
 # How far above the sibling layer's own paint a second-level card's first-level borders are drawn
 # (`Card.paint_claimed_ground`): over the claimed ground the renderer paints there, under the next layer.
 REGION_BORDER_Z = 0.05
+# How many canvases' borders between listed gaps the engine keeps (`Card._divides_once`): a frame's main canvas and the
+# detail panels of the cards drawn between two of its uses.
+GAP_DIVIDES_KEPT = 16
 
 
 # --- the lists ----------------------------------------------------------------------------------------------
@@ -101,6 +104,19 @@ class Lists:
         from . import zoneborders
 
         self.zone_border_cards = zoneborders.cards(cfg)
+        from . import gapground, zonecoast
+
+        # The maps whose sea borders leave out the zones' copy of the coast (`src/zonecoast.py`).
+        self.zone_coast_cards = zonecoast.cards(cfg)
+        # The parts of the gap that are ground, kept where the renderer takes them for water, and the rims round a card's
+        # own coast, left out (`src/gapground.py`).
+        self.gap_ground_cards = gapground.cards(cfg)
+        from . import gapstrips, ownregions
+
+        # The detached cards whose country's other regions take the sibling fill (`src/ownregions.py`).
+        self.own_region_cards = ownregions.cards(cfg)
+        # The second-level cards whose strips of no unit take it (`src/gapstrips.py`).
+        self.gap_strip_cards = gapstrips.cards(cfg)
         from . import maprules
 
         # The map rules of the whole-deck inspection of 2026-11-29, each on the cards its list names.
@@ -130,6 +146,7 @@ class Lists:
                 "panel_water": code in self.panel_water,
                 "panel_zoom": self.panel_zoom.get(code),
                 "panel_rings": code in self.panel_ring_cards,
+                "panel_ring_edge": "edge" in (self.panel_ring_cards.get(code) or {}).get("changes", "").split(","),
                 # `render_one` applies the outlying-part rules to a listed card, or to every card while they are
                 # measured
                 "outlying": code in self.outlying_cards or render.OUTLYING_EVERYWHERE,
@@ -146,6 +163,14 @@ class Lists:
                 "sea_untinted": code in self.sea_tint_cards,
                 # the borders of the zones no card holds (ruled 2026-12-27; `src/zoneborders.py`)
                 "unheld_borders": code in self.zone_border_cards,
+                # the sea borders less the zones' copy of the coast (`src/zonecoast.py`)
+                "zone_coast": code in self.zone_coast_cards,
+                # the parts of the gap kept as ground: points on the main map and on the panel (`src/gapground.py`)
+                "gap_ground": self.gap_ground_cards.get(code),
+                # a detached card's siblings drawn as any other card's (`src/ownregions.py`)
+                "own_regions": code in self.own_region_cards,
+                # the canvases whose strips of no unit take the sibling fill (`src/gapstrips.py`)
+                "gap_strips": self.gap_strip_cards.get(code),
                 # the parts the main map's frame or ring leaves out, ringed (2026-11-29; `src/maprules.py`)
                 "part_rings": code in self.part_ring_cards,
                 # growth on the frame measures the card's own region too (2026-11-29)
@@ -184,7 +209,9 @@ class Engine(_engine.Engine):
 
         if secondlevel.is_unit(code):
             return prepared.second_level_entry(country)
-        return code if code in self.lists.defunct or code in TIER_UNITS else country
+        if code in TIER_UNITS:
+            return prepared.tier_entry(code, country)
+        return code if code in self.lists.defunct else country
 
     def unheld_zones(self) -> dict:
         """The zones no card holds (`zoneborders.build`), from their store entry, built where it is absent or stale:
@@ -210,6 +237,30 @@ class Engine(_engine.Engine):
                     except PermissionError:      # another process has it open: the same entry, already there
                         mine.with_suffix(suffix).unlink(missing_ok=True)
         return self._unheld
+
+    def zone_coast(self) -> dict:
+        """The land the sea zones leave out, whose outline is a copied coast (`zonecoast.build`), from its store entry,
+        built where it is absent or stale: read on a listed map alone, so a run that lists none never needs it."""
+        if self.__dict__.get("_zone_coast") is None:
+            import os
+
+            from . import zonecoast
+
+            root = Path(self.entries.root)
+            path = root / f"{zonecoast.ENTRY}.pkl"
+            key = zonecoast.entry_key(P.built_digest(P.entry_path(root, "sea")), self.cfg)
+            if P.built_digest(path) == key["digest"]:
+                self._zone_coast = P.load(path)
+            else:
+                self._zone_coast = zonecoast.build(self.today(), self.cfg)
+                mine = path.with_name(f"{path.stem}.{os.getpid()}{path.suffix}")
+                P.save(self._zone_coast, mine, {"key": key})
+                for suffix in (path.suffix, ".json"):
+                    try:
+                        os.replace(mine.with_suffix(suffix), path.with_suffix(suffix))
+                    except PermissionError:      # another process has it open: the same entry, already there
+                        mine.with_suffix(suffix).unlink(missing_ok=True)
+        return self._zone_coast
 
     # --- the hooks, from today's store and the run's tables -------------------------------------------------
 
@@ -350,14 +401,17 @@ class Card(_engine.Card):
         map is framed on its part of the country (ruled 2026-12-26 by Jens Nordmark (@nordmarj); `src/mapparts.py`).
         **A question map keeps the whole country** (``tag_regions``, its base and every tile), with the lakes and the
         disputed border lines listed for the country's own map (`mapparts.country_stem`), never those of the card it is
-        drawn from, whose own map is closer: the tap card stays as it was."""
+        drawn from, whose own map is closer: the tap card stays as it was. **An other-area card** drawn on a part
+        (England's ceremonial counties) asks its tap card on the part too: all its tier lies there
+        (`mapparts.tap_map_of`)."""
         part = self.card.get("part_frame")
         if part is None:
             return super().decide(*args, **kwargs)
-        if self.tag_regions:
-            from . import mapparts
+        from . import mapparts
 
-            stem, lists = mapparts.country_stem(self.iso3), self.eng.lists
+        stem = mapparts.tap_map_of(self.rc) if self.tag_regions else None
+        if stem is not None:
+            lists = self.eng.lists
             self.card = {**self.card, "added_lakes": list(lists.added_lakes_for(stem)),
                          "disputed": stem in lists.disputed_cards}
             self.overlays = self.border_lines = None
@@ -366,7 +420,7 @@ class Card(_engine.Card):
                 self.overlays = []
                 self.border_lines = stored if stored is not None else self.eng.disputed_lines().by_class()
         country = self.card["frame"]
-        self.card["frame"] = country if self.tag_regions or self.on_country else part
+        self.card["frame"] = country if stem is not None or self.on_country else part
         try:
             return super().decide(*args, **kwargs)
         finally:
@@ -442,6 +496,34 @@ class Card(_engine.Card):
         more, _ = self._layer_polys(self.eng.unheld_zones()["layer"], view, drop)
         return np.concatenate([polys, more]), np.concatenate([rows, np.full(len(more), -1, dtype=np.int64)])
 
+    def copied_coasts(self, view):
+        """The land whose outline a canvas's sea borders copy: what the sea zones leave out (`src/zonecoast.py`) and, on a
+        card `sea_tint_cards.tsv` lists, whose own waters' outline is drawn as a border, its country as the world layer
+        draws it: those waters reach in to that outline, behind the zone's baseline (`BoundaryStore.own_waters`)."""
+        import numpy as np
+
+        polys = self._layer_polys(self.eng.zone_coast()["layer"], view)[0]
+        world = self.eng.entries.world.countries
+        if not self.card.get("sea_untinted") or self.iso3 not in world.labels:
+            return polys
+        others = np.asarray([i for i, label in enumerate(world.labels) if label != self.iso3], dtype=np.int64)
+        return np.concatenate([polys, self._layer_polys(world, view, others)[0]])
+
+    def sea_border_lines(self, view, polys, cover) -> list:
+        """`wif_map.engine.Card.sea_border_lines` and, on a map `zone_coast_maps.tsv` lists, less the borders that only
+        repeat a coast: the outer limits, the borders between zones and the edges round reefs and banks stay."""
+        from . import zonecoast
+
+        lines = super().sea_border_lines(view, polys, cover)
+        if not self.card.get("zone_coast"):
+            return lines
+        return zonecoast.off_coast(lines, self.copied_coasts(view), view.mpp, self.all_waters(view))
+
+    def all_waters(self, view):
+        """Every zone of the zone file on a canvas (`src/zonecoast.py`): the card's own country's too, which `zone_polys`
+        leaves to its tint, and the waters two countries claim, which no layer of the sea draws."""
+        return self._layer_polys(self.eng.zone_coast()["waters"], view)[0]
+
     def held_zone_polys(self, view):
         """`wif_map.engine.Card.zone_polys`: the maritime borders, less the card's own country's zones, whose outline
         its tint draws. On a card `sea_tint_cards.tsv` lists, which has no tint, **that same outline stays, as a
@@ -463,16 +545,109 @@ class Card(_engine.Card):
         as `render.ANON_PARENT`, the detached card's gap, in the foreign land's grey (ruled 2026-12-08 by Jens Nordmark
         (@nordmarj): ground no second-level unit holds is a grey gap on their maps and a miss on their tap card). It is
         kept and backfilled as the gap always is, and stays untagged on the question maps, so a tap there answers no
-        card; the siblings are drawn as before. Every other card's layers are the renderer's unchanged."""
-        from . import secondlevel
+        card; the siblings are drawn as before. On a card `gap_strip_cards.tsv` lists the strips between two datasets'
+        outlines leave that layer for the sibling fill (`strips_filled`), and on a detached one `own_region_cards.tsv`
+        lists the siblings are drawn as on any other card (`regions_apart`). On an other-area card that is a dataset's
+        units taken as one (`boundaries.TIER_JOINED`) the rest of the country is grey likewise (`rest_apart`), and so is
+        the gap where it lies beside grey land (`gap_beside_land`). Every other card's layers are the renderer's
+        unchanged."""
+        from . import boundaries, secondlevel
 
-        layers = super().land_layers(view, detached)
+        layers = super().land_layers(view, detached and not self.regions_apart(view))
+        if self.code in boundaries.TIER_JOINED:
+            return [part for layer in layers for part in
+                    (self.gap_beside_land(layer) if layer[0] == render.PARENT else self.rest_apart(layer))]
         if not secondlevel.is_unit(self.code):
             return layers
-        return [(render.ANON_PARENT if role == render.PARENT else role, polys, rows, keys)
-                for role, polys, rows, keys in layers]
+        filled = self.strips_filled(view)
+        return [part for layer in layers for part in
+                ((layer,) if layer[0] != render.PARENT else self.gap_by_ground(layer) if filled else
+                 ((render.ANON_PARENT, *layer[1:]),))]
+
+    def rest_apart(self, layer) -> tuple:
+        """A sibling layer with the row that is no card, the rest of the country (`boundaries.joined_frame`), taken out
+        of it and drawn under it as `render.ANON_PARENT`, in the foreign land's grey: ground no card of the tier holds,
+        and a miss on their tap cards (ruled 2026-12-31 by Jens Nordmark (@nordmarj)). Every other layer unchanged."""
+        import numpy as np
+
+        from . import boundaries
+
+        role, polys, rows, keys = layer
+        name = self.iso3 + boundaries.UNION_REST_SUFFIX
+        if role != render.SIBLINGS or name not in self.pc.siblings.labels:
+            return (layer,)
+        rest = np.asarray(rows) == list(self.pc.siblings.labels).index(name)
+        return tuple((as_role, polys[mine], rows[mine], [key for key, own in zip(keys, mine) if own])
+                     for as_role, mine in ((render.ANON_PARENT, rest), (render.SIBLINGS, ~rest)))
+
+    def gap_beside_land(self, layer) -> tuple:
+        """The gap of a tier of joined cards as two layers: the parts that touch no land but the cards', in the sibling
+        fill as before, then the parts beside the rest of the country or another country, in grey
+        (`gapstrips.beside_land`): left cream, they read as one more answer along the grey."""
+        import numpy as np
+
+        from . import gapstrips
+
+        _role, polys, rows, keys = layer
+        grey = np.isin(rows, list(gapstrips.beside_land(self, rows)))
+        return tuple((role, polys[mine], rows[mine], [key for key, own in zip(keys, mine) if own])
+                     for role, mine in ((render.PARENT, ~grey), (render.ANON_PARENT, grey)))
+
+    def regions_apart(self, view) -> bool:
+        """Whether a detached card draws its country's other regions one by one in the sibling fill here, not dissolved
+        into foreign land (`src/ownregions.py`): on a listed card's main map and detail panel, never on its locator."""
+        return bool(self.card.get("own_regions")) and view.kind != "locator"
+
+    def panel_inputs(self, detached: bool) -> dict:
+        """`wif_map.engine.Card.panel_inputs`: a listed card's own regions as `regions_apart` draws them."""
+        return super().panel_inputs(detached and not self.card.get("own_regions"))
+
+    def strips_filled(self, view) -> bool:
+        """Whether this canvas draws the strips no unit holds in the sibling fill (`src/gapstrips.py`)."""
+        listed = self.card.get("gap_strips")
+        return bool(listed) and view.kind != "locator" and ("panel" if view.kind == "detail" else "main") in listed
+
+    def gap_by_ground(self, layer) -> tuple:
+        """The tier's gap as two layers: its strips in the sibling fill, then the ground of its own in grey
+        (`gapstrips.grey_rows`)."""
+        import numpy as np
+
+        from . import gapstrips
+
+        _role, polys, rows, keys = layer
+        grey = np.isin(rows, list(gapstrips.grey_rows(self)))
+        return tuple((role, polys[mine], rows[mine], [key for key, own in zip(keys, mine) if own])
+                     for role, mine in ((render.PARENT, ~grey), (render.ANON_PARENT, grey)))
 
     def gap_keep(self, view, rows) -> set:
+        """What `gap_kept_unlisted` keeps and, on a card `gap_ground_cards.tsv` lists, the parts of the gap its row names:
+        the islands and exclaves of a listed first-level card, ground the country's units enclose, and a strip a person
+        ruled to be land, which the renderer takes for water (`src/gapground.py`). The main map's parts are kept on its
+        question maps and their previews too, the panel's on the panel; the locator is drawn as before. The rims its row
+        names, the country's coarser copy of a card's own coast, are left out of all of these."""
+        keep = self.gap_kept_unlisted(view, rows)
+        named = self.card.get("gap_ground")
+        if not named or view.kind == "locator":
+            return keep
+        which = "panel" if view.kind == "detail" else "main"
+        keep = keep | (self._ground_rows(named[which], which) & {int(r) for r in rows})
+        return keep - self._ground_rows(named["rim"], "rim") if named["rim"] else keep
+
+    def _ground_rows(self, at, which: str) -> frozenset:
+        """The gap's rows holding the points a `gap_ground_cards.tsv` row names. **Refuses** a point no part holds: the
+        list no longer matches the ground, and a part would silently go undrawn."""
+        from . import gapground, secondlevel
+
+        memo = self.__dict__.setdefault("_ground_rows_of", {})
+        if which not in memo:
+            found = secondlevel.gap_parts_listed(self.sc.gap_full, at)
+            if None in found:
+                raise LookupError(f"{self.code}: {gapground.CARDS_FILE} no longer matches {self.iso3}'s gap: no part holds "
+                                  f"{at[found.index(None)]} (measure again: python -m src.gapground)")
+            memo[which] = frozenset(found)
+        return memo[which]
+
+    def gap_kept_unlisted(self, view, rows) -> set:
         """`wif_map.engine.Card.gap_keep`, except on a second-level card (`second_level_units.tsv`): **a part of the
         tier's gap that is a first-level card (`listed_gap_rows`) is kept on every canvas, whatever its width and
         wherever the sea is.** The renderer drops a wide piece of a gap that touches the sea, as a coarser
@@ -564,12 +739,7 @@ class Card(_engine.Card):
         cards = [gap.key for gap in listed if gap.is_card]
         if not cards:
             return []
-        projected = self._gap_units_projected(view)
-        return secondlevel.gap_divide_lines(
-            {card: projected[card] for card in cards},
-            secondlevel.REGION_BORDER_TOLERANCE_PX * view.mpp, secondlevel.REGION_BORDER_MIN_PX * view.mpp,
-            secondlevel.GAP_DIVIDE_SIMPLIFY_PX * view.mpp,
-            other=[projected[gap.key] for gap in listed if not gap.is_card])
+        return self._divides_once("cards", view, cards, [gap.key for gap in listed if not gap.is_card])
 
     def no_card_divides(self, view) -> list:
         """The borders between two listed gaps that are no card and touch (Cebu City and Mandaue), on this canvas,
@@ -580,11 +750,29 @@ class Card(_engine.Card):
         others = [gap.key for gap in secondlevel.gaps_of(self.iso3) if not gap.is_card]
         if len(others) < 2:
             return []
-        projected = self._gap_units_projected(view)
-        return secondlevel.gap_divide_lines(
-            {key: projected[key] for key in others},
-            secondlevel.REGION_BORDER_TOLERANCE_PX * view.mpp, secondlevel.REGION_BORDER_MIN_PX * view.mpp,
-            secondlevel.GAP_DIVIDE_SIMPLIFY_PX * view.mpp)
+        return self._divides_once("no card", view, others)
+
+    def _divides_once(self, which: str, view, keys: list, other: tuple | list = ()) -> list:
+        """`secondlevel.gap_divide_lines` between the listed gaps ``keys``, beside ``other``, on this canvas. The lines
+        depend on the country's gaps, the canvas's projection and its scale and on nothing of the card, so the cards of
+        one frame, whose main maps share both, find them once: the last `GAP_DIVIDES_KEPT` canvases' lines are kept on
+        the engine (two minutes a card for Germany's 15 states)."""
+        from collections import OrderedDict
+
+        from . import secondlevel
+
+        kept = self.eng.__dict__.setdefault("_gap_divides", OrderedDict())
+        canvas = (which, self.iso3, str(view.crs), float(view.mpp))
+        if canvas not in kept:
+            projected = self._gap_units_projected(view)
+            kept[canvas] = secondlevel.gap_divide_lines(
+                {key: projected[key] for key in keys},
+                secondlevel.REGION_BORDER_TOLERANCE_PX * view.mpp, secondlevel.REGION_BORDER_MIN_PX * view.mpp,
+                secondlevel.GAP_DIVIDE_SIMPLIFY_PX * view.mpp, other=[projected[key] for key in other])
+            while len(kept) > GAP_DIVIDES_KEPT:
+                kept.popitem(last=False)
+        kept.move_to_end(canvas)
+        return list(kept[canvas])
 
     def _gap_units_projected(self, view) -> dict:
         """The listed gaps' ground (`Engine.gap_units`) projected as the canvas is, by key. Ground that is no card is

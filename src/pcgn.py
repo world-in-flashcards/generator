@@ -1684,6 +1684,10 @@ class CardIndex:
         return sorted(c for c, r in self.rows.items() if r.get("level") == "1" and r.get("parent") == country)
 
 
+class KeysMissing(FileNotFoundError):
+    """The report that joins a PCGN row to its card (`KEYS`) is not there: without it every row would be left out."""
+
+
 def load_cards(keys: Path = KEYS) -> CardIndex:
     from . import iso3166_2
 
@@ -1965,11 +1969,16 @@ def load_bad_rows(path: Path = BAD_ROWS) -> dict[tuple[str, str], dict]:
 def centre_points(adm1: Path = DEST / ADM1_FILE, keys: Path = KEYS, bad: Path = BAD_ROWS) -> dict[str, list[dict]]:
     """``card code -> [{lat, lon, names, cite}]``: each factfile row with a centre point, joined to its card
     on codes (:meth:`CardIndex.join`, never a name), less the rows `pcgn_bad_rows.tsv` names. The cite is
-    the factfile's ``web:<sha16>`` and the row: ``web:<sha16> (<factfile> p.<page>, <code> centre <name>)``."""
+    the factfile's ``web:<sha16>`` and the row: ``web:<sha16> (<factfile> p.<page>, <code> centre <name>)``.
+    Raises :class:`KeysMissing` where there are rows and no ``keys`` to join them by."""
     bad_rows = load_bad_rows(bad)
+    rows = _read_tsv(Path(adm1))
+    if rows and not Path(keys).exists():
+        raise KeysMissing(f"{keys} is missing, so no PCGN centre point can be joined to its card; write it first "
+                          "(python -m src.keys --write)")
     cards = load_cards(keys)
     out: dict[str, list[dict]] = {}
-    for r in _read_tsv(Path(adm1)):
+    for r in rows:
         code = r.get("iso_fixed") or r.get("iso3166_2", "")
         if not r.get("centre_lat") or not r.get("centre_lon"):
             continue

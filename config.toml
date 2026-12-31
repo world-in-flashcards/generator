@@ -27,7 +27,7 @@ picture_format = "png"
 
 [paths]
 data = "data/boundaries"       # downloaded boundary datasets (gitignored)
-build = "build/media"          # rendered PNG cache, FLAT (gitignored)
+build = "build/media"          # rendered map and picture cache, FLAT (gitignored)
 # Flags and emblems: assets/media first (sourced by a person, or imported from geosiwk); then the
 # staged Commons files, each supplying a flag or emblem only where assets/media has none for that
 # region. Remove the line for a deck of checked assets only.

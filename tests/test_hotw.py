@@ -220,6 +220,15 @@ def test_robots_txt_is_obeyed_and_its_crawl_delay_taken():
     assert n.allowed(hotw.api_url("Kenya"))
 
 
+def test_a_wildcard_rule_bars_a_page_and_the_api():
+    n, _, _ = net({"robots": Resp(200, b"User-agent: *\nDisallow: /*page=Kenya\n", "text/plain")})
+    n.check_robots()
+    assert not n.allowed(hotw.api_url("Kenya")) and n.allowed(hotw.api_url("Uganda"))
+    n, _, _ = net({"robots": Resp(200, b"User-agent: *\nDisallow: /*api.php\n", "text/plain")})
+    with pytest.raises(PermissionError, match="disallows"):
+        n.check_robots()
+
+
 def test_no_image_or_page_url_is_ever_requested():
     n, http, _ = net({})
     for url in ("https://www.heraldry-wiki.com/heraldrywiki/images/n.jpg", hotw.page_url("Kenya")):

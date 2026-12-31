@@ -157,7 +157,9 @@ def test_each_table_moves_only_its_own_countrys_key(store):
 
     cfg = RunConfig.load(Path("config.toml"))
     for name, moved, still in (("OVERTURE_UNITS_CUT", "COG", "IRQ"), ("GADM_CARVED", "GIN", "FRA"),
-                               ("GADM_GROUND_MOVED", "EGY", "FRA")):
+                               ("GADM_GROUND_MOVED", "EGY", "FRA"), ("OVERTURE_ISLANDS_FROM_GADM", "PER", "GRC"),
+                               ("OVERTURE_COUNTY_UNITS", "PER", "GRC"),
+                               ("OVERTURE_PARTS_DROPPED", "PER", "GRC")):
         before = {iso3: datastamp.country_component(store, cfg, iso3) for iso3 in (moved, still)}
         saved = dict(getattr(boundaries, name))
         try:

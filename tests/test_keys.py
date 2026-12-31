@@ -101,10 +101,10 @@ def test_the_minted_keys_are_written_into_the_empty_key_cells_only(tmp_path):
     path = tmp_path / "currencies.tsv"
     original = "key\tcurrencyEng\tcode\t#why\n\tEuro\tEUR\tx\nC000002\tUS dollar\tUSD\ty\n"
     path.write_text(original, encoding="utf-8")
-    assert keys.fill_currency_keys(path, ["C000001", "C000002"]) == 1
+    assert keys.fill_keys(path, ["C000001", "C000002"]) == 1
     assert path.read_text(encoding="utf-8-sig") == original.replace("\n\tEuro", "\nC000001\tEuro")
     with pytest.raises(ValueError, match="holds 'C000002', not 'C000003'"):
-        keys.fill_currency_keys(path, ["C000001", "C000003"])
+        keys.fill_keys(path, ["C000001", "C000003"])
 
 
 def test_recode_moves_the_code_and_keeps_key_and_guid():
@@ -280,3 +280,22 @@ def test_the_committed_code_history_reads_and_its_old_codes_left_the_deck():
     assert by_old["ISL.2_1"]["new_code"].startswith("IS-") and by_old["ESB"]["new_code"] == "XAD"
     live = {e.code for e in entities if e.status == keys.LIVE}
     assert not live & set(by_old)
+
+
+def test_a_physical_features_key_is_minted_from_its_table_and_read_by_no_card_reader(tmp_path):
+    held = [keys.Entity("T000001", "FIN", "g1", keys.LIVE), keys.Entity("C000001", "ISO4217:SEK", "g2", keys.LIVE)]
+    rows = [{"key": "", "code": "Q98"}, {"key": "", "code": "-"}, {"key": "", "code": "Q97"}]
+    new, after = keys.mint_features(held, rows)
+    assert after == ["P000001", "P000002", "P000003"]
+    assert [e.code for e in new] == ["Q98", "P000002", "Q97"]
+    assert [e.guid for e in new] == [derive_guid(e.code) for e in new]
+    path = tmp_path / "entities.tsv"
+    keys.write_entities(path, held + new)
+    assert [e.key for e in keys.load_entities(path)] == ["T000001"]
+    assert len(keys.load_entities(path, every=True)) == 5
+    # a second run mints nothing, and a row whose item is held must carry its key
+    assert keys.mint_features(held + new, [{**r, "key": k} for r, k in zip(rows, after)])[0] == []
+    with pytest.raises(ValueError, match="already P000001"):
+        keys.mint_features(held + new, [{"key": "", "code": "Q98"}])
+    with pytest.raises(ValueError, match="neither"):
+        keys.mint_features(held, [{"key": "", "code": "Atlantic"}])

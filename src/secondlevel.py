@@ -13,10 +13,19 @@ level's.
 ISO 3166-2 code), its country, the dataset and level that draw it, the dataset's own unit (its id there, GADM's
 `GID_2` or Overture's division id), the first-level card it lies in, its category, and a point inside its ground that
 guards the join: the frame is refused where the unit no longer covers its point (the dataset was renumbered or
-redrawn). A country has one dataset and level for its whole tier: GADM's second or third level, Overture's counties
+redrawn). A country has one dataset and level for its whole tier: GADM's second or third level, or its first where the
+first-level cards are unions of GADM's units (`boundaries.GADM_JOINED`: Sri Lanka's districts), Overture's counties
 (`--dataset ovt`), or OCHA COD-AB's `admin2` units by P-code (`--dataset cod`), from the pinned edition (`READERS`). Adding a country is adding its rows: measured by
 `uv run python -m src.secondlevel --measure ISO3 --category WORD` and two routes to the codes (below), which joins
 each unit to its first-level card on geometry, never on a name; `--apply` adds the rows the table lacks.
+
+**A card the dataset draws as several units lists them all in its `unit` cell**, separated by single spaces, as a gap's
+row does: its ground is theirs taken as one, so no border between them is left (`joined`). A unit of the dataset
+belongs to one row only. No tier has such a card now: Bavaria's districts are other areas (`boundaries.TIER_JOINED`;
+ruled 2026-12-31 by Jens Nordmark (@nordmarj)). The dataset has no name for such a card; the English name its record
+starts from is a row of `card_rulings.tsv` (`JOINED_UNIT_NAMES`), which `regions.tsv` adjudicates as it does a
+dataset's. The measurement reads which units belong together from the table, or from the person's row of
+`code_keys.tsv` that names them all, and then codes and measures the joined unit as any other (`joined_cells`).
 
 **A unit's code is found by two routes that must agree.** A route is one way of reading a unit's ISO 3166-2 code:
 the drawing dataset's own code column (`--column CC_2`: GADM's holds France's department numbers, the part of the
@@ -57,6 +66,11 @@ must still be the one the article links to that county's item.
 `P442` of the item Overture's county names; `INFOBOX_DIVISION_CODES`, `wp-division`, the code that item's English
 article gives in its lead infobox under a label naming it, or in the first column of its table of division codes),
 each pairing with `gn2`, and with each other on a tier Overture draws, as `ovt2-iso` pairs with `ovt2-wd`.
+
+**A unit whose dataset names no item is reached by a point** (`--reference wp-point`, `wd-point`, `ne-point`,
+`src/pointroutes.py`): the English article whose own coordinates lie inside the unit, and the code the country's ISO
+3166-2 article links to it, or its item's in Wikidata's stored answers; or Natural Earth's polygon that holds the unit's
+inner point and whose own the unit holds.
 
 **A provisional code may be read from COD-AB's P-code** (`--reference cod1` or `cod2`, `CODAB_TIER`), for a tier
 the register holds no codes of whose provisional codes number COD-AB's units (Côte d'Ivoire's `CI-R03` is COD-AB's
@@ -128,6 +142,12 @@ so.
     uv run python -m src.secondlevel --measure CIV --category region --reference ruled --reference cod1 [--apply]
     uv run python -m src.secondlevel --measure ZAF --dataset cod --category "district municipality" \
         --category-for ZA-CPT,ZA-BUF,...="metropolitan municipality" --column adm2_name1 --reference ruled [--apply]
+    uv run python -m src.secondlevel --measure RWA --category district --column CC_2 --reference gn2 [--apply]
+    uv run python -m src.secondlevel --measure DEU --category district --column CC_2:3 --reference gn2 [--apply]
+    uv run python -m src.secondlevel --measure NPL --dataset cod --category district --column pcode:-3 \
+        --reference ruled [--apply]
+    uv run python -m src.secondlevel --measure GBR --dataset ovt --category "council area" \
+        --category-for GB-AGY,...=county --pair ruled,ne --pair ruled,wd-point --pair ruled,wp-point [--apply]
     uv run python -m src.secondlevel --pull-division-codes CHN
     uv run python -m src.secondlevel --pull-division-items CHN
     uv run python -m src.secondlevel --measure CHN --dataset ovt --category "prefecture-level city" \
@@ -156,16 +176,23 @@ LEVEL_NAME = "second-level-subdivision"
 # table's frame (its dataset, level and rows), and no first-level source can be mistaken for it.
 SOURCE = "level2"
 # The datasets a second level may be drawn from, each with the levels it has and the `BoundaryStore` reader of each,
-# whose frame is indexed by the dataset's unit: GADM's `GID_n` units, Overture's `county` divisions by division id, and
-# OCHA COD-AB's `admin2` units by P-code, from the pinned edition (`codab.read_tier`; a missing or half-pulled edition
-# stops the run).
-READERS = {("gadm", 2): "adm2", ("gadm", 3): "adm3", ("ovt", 2): "admin2_ovt", ("cod", 2): "admin2_cod"}
+# whose frame is indexed by the dataset's unit: GADM's `GID_n` units (its first level where `tier_level` says so),
+# Overture's `county` divisions by division id, and OCHA COD-AB's `admin2` units by P-code, from the pinned edition
+# (`codab.read_tier`; a missing or half-pulled edition stops the run).
+READERS = {("gadm", 1): "adm1", ("gadm", 2): "adm2", ("gadm", 3): "adm3", ("ovt", 2): "admin2_ovt",
+           ("cod", 2): "admin2_cod"}
 DATASETS = {dataset: tuple(level for d, level in READERS if d == dataset) for dataset, _ in READERS}
 # Moves every second-level card's key: how the frame is read from the table and the dataset, and how its gap is drawn
 # (2: the ground no unit of the tier holds grey, `engine.Card.land_layers`; 3: the borders between first-level units
 # and the edge of a listed gap drawn heavier, `engine.Card.paint_claimed_ground`; 4: a listed gap kept where it
 # touches the sea, `engine.Card.gap_keep`).
 ALGORITHM_VERSION = 4
+# How the units one row lists are taken as one (`joined`); in the key of a country with such a row, and of no other
+# (`stamp_joined`). Bump it when the way they are joined changes.
+JOINED_VERSION = 1
+# The English name a card drawn as several units starts from, which no dataset gives (`card_rulings.tsv`, rows
+# `joined-unit-name`): ``card code -> name``; `regions.tsv` holds the adjudicated one.
+JOINED_UNIT_NAMES: dict[str, str] = _judgements.loaded()["secondlevel.JOINED_UNIT_NAMES"]
 # The border between two listed gaps that touch (Asturias and Cantabria, Navarre and La Rioja on Spain's provinces),
 # drawn like every other first-level border (ruled 2026-12-11 by Jens Nordmark (@nordmarj)). It is in the key of a
 # country that lists two gaps or more, and of no other (`gap_stamp`); bump it when how the line is found changes.
@@ -284,6 +311,12 @@ DIVISION_CODE_LABEL_RE = re.compile(r"division\s+codes?|GB/T\s*2260|行政区划
 # beside `ruled`, which reads `code_keys.tsv`'s rows naming the drawing dataset's units.
 CODAB_TIER = {"cod1": 1, "cod2": 2}
 OTHER_REFERENCES = (*OTHER_REFERENCES, *CODAB_TIER)
+# The references that join on a point inside the unit, for a tier whose units name no item (`src/pointroutes.py`): its
+# English article's own coordinates, with the code the country's ISO 3166-2 article links to that article (`wp-point`) or
+# the ISO 3166-2 code (P300) of the article's item in Wikidata's stored answers (`wd-point`); or the points deep inside
+# the unit and Natural Earth's polygon, each inside the other (`ne-point`).
+UNIT_POINTS = ("wp-point", "wd-point", "ne-point")
+OTHER_REFERENCES = (*OTHER_REFERENCES, *UNIT_POINTS)
 # ``country -> {P-code: code}``: the provisional codes a tier's rows number COD-AB's units by (`CODAB_TIER`).
 # The rows: assets/notes/dataset_codes.tsv, rows `cod tier-code`.
 CODAB_TIER_CODES: dict[str, dict[str, str]] = _judgements.loaded()["secondlevel.CODAB_TIER_CODES"]
@@ -311,8 +344,9 @@ class SecondLevelTableError(ValueError):
 
 @dataclass(frozen=True)
 class Unit:
-    """One second-level card: its code, its country, the dataset and level drawing it, the dataset's unit, its
-    first-level card, its category and the point its ground covers (lon, lat)."""
+    """One second-level card: its code, its country, the dataset and level drawing it, the dataset's unit, or its
+    units separated by spaces as the table's cell lists them, its first-level card, its category and the point its
+    ground covers (lon, lat)."""
 
     code: str
     country: str
@@ -322,6 +356,56 @@ class Unit:
     parent: str
     category: str
     point: tuple[float, float]
+
+    @property
+    def units(self) -> tuple[str, ...]:
+        """The dataset's units that are the card: one, or every one the row's cell lists."""
+        return tuple(self.unit.split())
+
+
+def joined(frame, cells: Sequence[str]):
+    """``frame`` (a tier's dataset, `dataset_frame`) with the units each cell lists taken as one: a row indexed by the
+    cell, its ground the union of theirs, each column the value they all share and empty where they differ; their own
+    rows left out, every other row as it was. A cell of one unit changes nothing, and with no cell of several the frame
+    itself is returned. **Raises LookupError** for a unit the dataset does not hold or one that two cells list."""
+    import geopandas as gpd
+    import pandas as pd
+    import shapely
+
+    several = [cell for cell in dict.fromkeys(cells) if len(cell.split()) > 1]
+    if not several:
+        return frame
+    members = [unit for cell in several for unit in cell.split()]
+    lost = sorted(set(members) - set(frame.index))
+    if lost:
+        raise LookupError(f"the dataset has no unit {', '.join(lost)}")
+    twice = sorted({unit for unit in members if members.count(unit) > 1})
+    if twice:
+        raise LookupError(f"a unit is part of one card only, and two take {', '.join(twice)}")
+    rows = []
+    for cell in several:
+        part = frame.loc[cell.split()]
+        row = {column: (part[column].iloc[0] if part[column].nunique(dropna=False) == 1 else "")
+               for column in frame.columns if column != frame.geometry.name}
+        row[frame.geometry.name] = shapely.union_all([shapely.make_valid(g) for g in part.geometry])
+        rows.append(row)
+    made = gpd.GeoDataFrame(rows, index=pd.Index(several, name=frame.index.name), geometry=frame.geometry.name,
+                            crs=frame.crs)[list(frame.columns)]
+    return pd.concat([frame.drop(index=members), made])
+
+
+def joined_cells(iso3: str, dataset: str) -> list[str]:
+    """The cells that list several of a dataset's units as one card of a country: the table's rows, then the rows of
+    `code_keys.tsv` that give such a card its code (`judgements._named_units`), one that lists the units of a row of the
+    table in another order left to that row."""
+    from . import judgements
+
+    cells = [u.unit for u in of_country(iso3) if u.dataset == dataset and len(u.units) > 1]
+    held = {frozenset(cell.split()) for cell in cells}
+    for named in (judgements.provisional_units(), judgements.ruled_units()):
+        cells += [unit for country, drawn_by, unit in named if (country, drawn_by) == (iso3, dataset)
+                  and len(unit.split()) > 1 and frozenset(unit.split()) not in held]
+    return cells
 
 
 def dataset_frame(store, iso3: str, dataset: str, level: int):
@@ -410,9 +494,12 @@ def parse(text: str, where: str = TABLE) -> dict[str, Unit]:
             problems.append(f"{at}: {country}'s second level is drawn from {tier[country][0]} level "
                             f"{tier[country][1]}, not also {dataset} level {level}")
         tier.setdefault(country, (dataset, level))
-        if (country, r["unit"]) in units:
-            problems.append(f"{at}: {country}'s unit {r['unit']} is listed twice")
-        units.add((country, r["unit"]))
+        for unit in r["unit"].split():
+            if (country, unit) in units:
+                problems.append(f"{at}: {country}'s unit {unit} is listed twice")
+            units.add((country, unit))
+        if r["unit"] != " ".join(r["unit"].split()):
+            problems.append(f"{at}: the units {r['unit']!r} are not separated by single spaces")
         if code in out:
             problems.append(f"{at}: {code} is listed twice")
             continue
@@ -466,6 +553,12 @@ def region_of(code) -> str | None:
 def stamp(iso3: str) -> list[list]:
     """A country's rows as its second-level cards' key holds them: everything the frame is read from."""
     return [[u.code, u.dataset, u.level, u.unit, u.parent, list(u.point)] for u in of_country(iso3)]
+
+
+def stamp_joined(iso3: str) -> dict:
+    """What a country's second-level cards' key holds of how the units one row lists are taken as one (`joined`):
+    nothing for a country with no such row, whose key is what it was."""
+    return {"joined": JOINED_VERSION} if any(len(u.units) > 1 for u in of_country(iso3)) else {}
 
 
 # ============================================================ the gaps that are first-level cards, and the borders
@@ -530,7 +623,7 @@ def parse_gaps(text: str, where: str = GAPS_TABLE, tier: dict[str, Unit] | None 
     for u in (tier or {}).values():
         tiers.setdefault(u.country, (u.dataset, u.level))
     held = {u.parent for u in (tier or {}).values()}
-    taken = {(u.country, u.unit) for u in (tier or {}).values()}
+    taken = {(u.country, unit) for u in (tier or {}).values() for unit in u.units}
     for line, row in enumerate(reader, start=2):
         at = f"{where} line {line}"
         if None in row or any(v is None for v in row.values()):
@@ -856,7 +949,17 @@ def column_route(column: str, dataset: str = "gadm") -> Route:
     South Africa's `ZA-DC21`, the Municipal Demarcation Board's code). An empty cell, GADM's `NA` and a value that
     makes no code of a card code's shape give nothing; whether the register holds the code, or a person's row makes it
     provisional, is the measurement's question, asked of both routes. Raises ValueError for a dataset with no
-    columns to read (`COLUMN_DATASETS`)."""
+    columns to read (`COLUMN_DATASETS`).
+
+    **`COLUMN:3` reads a cell's first three characters and `COLUMN:-3` its last three**: a code that opens with the
+    code of the unit above it (`CC_2` of a German `Kreis`, 09161, whose first three digits are its `Bezirk`'s), or ends
+    in the unit's own number (COD-AB's `NP0101`). Such a part is a unit's code only where it is no other unit's: one
+    that a unit of the dataset outside the card shares gives nothing, so a unit left out of a card drawn as several is
+    told. **A card drawn as several units** (`joined`) takes the value all of them give, read unit by unit."""
+    column, _, cut = column.partition(":")
+    if cut and not re.match(r"^-?[1-9]\d*$", cut):
+        raise ValueError(f"{column}:{cut} is not a column and a number of characters")
+    part = int(cut or 0)
     if dataset not in COLUMN_DATASETS:
         raise ValueError(f"a code column is read from {', '.join(COLUMN_DATASETS)}'s own units, not {dataset}'s")
     label = COLUMN_DATASETS[dataset]
@@ -871,11 +974,32 @@ def column_route(column: str, dataset: str = "gadm") -> Route:
         alpha2 = store.alpha3_to_alpha2().get(iso3, "")
         if not alpha2:
             raise LookupError(f"no ISO 3166-1 alpha-2 code for {iso3}, which its ISO 3166-2 codes open with")
+        def cut_of(cell) -> str:
+            value = _text(cell).upper()
+            return value if not part else value[:part] if part > 0 else value[part:]
+
+        said = f"`{column}`" if not part else f"`{column}`'s {'first' if part > 0 else 'last'} {abs(part)} characters"
+        several = [unit for unit in units.index if len(str(unit).split()) > 1]
+        raw = dataset_frame(store, iso3, dataset, 2)[column] if several or part else units[column]
+        sharing: dict[str, set] = {}
+        if part:
+            for unit, cell in zip(raw.index, raw):
+                sharing.setdefault(cut_of(cell), set()).add(unit)
         out = {}
         for unit, cell in zip(units.index, units[column]):
-            value = _text(cell).upper()
+            members = str(unit).split() if unit in several else [unit]
+            values = sorted({cut_of(raw[member]) for member in members}) if unit in several else [cut_of(cell)]
+            if len(values) > 1:
+                out[unit] = Answer(None, f"its {len(members)} units' {said} hold {', '.join(values)}, no one code")
+                continue
+            (value,) = values
             if not value:
                 out[unit] = Answer(None, f"its `{column}` is empty")
+                continue
+            others = sorted(sharing.get(value, set()) - set(members)) if part else []
+            if others:
+                out[unit] = Answer(None, f"its {said} hold {value}, as {len(others)} other unit(s) of the dataset do: "
+                                         f"{', '.join(str(o) for o in others[:3])}{', ...' if len(others) > 3 else ''}")
                 continue
             whole = value.startswith(f"{alpha2}-")
             read = value if whole else f"{alpha2}-{value}"
@@ -883,13 +1007,15 @@ def column_route(column: str, dataset: str = "gadm") -> Route:
             if not _CODE_RE.match(code):
                 out[unit] = Answer(None, f"its `{column}` holds {value!r}, which makes no code of ISO 3166-2's shape")
                 continue
-            text = (f"{label}'s own `{column}`, which holds {value}, "
+            text = ((f"{label}'s own `{column}`, which holds {value}, " if not part and unit not in several else
+                     f"{label}'s own {said}, which {'hold' if part else 'holds'} {value}"
+                     + (f" on all {len(members)} of its units" if unit in several else "") + ", ")
                     + ("the code" if whole else f"the part of the code after `{alpha2}-`")
                     + ("" if code == read else f" ({read}, which the register has replaced by {code})"))
             out[unit] = Answer(code, text)
         return out
 
-    return Route(column, frozenset({label}), find)
+    return Route(f"{column}:{cut}" if cut else column, frozenset({label}), find)
 
 
 def _county_items(store, iso3: str, units, contained: bool = False) -> tuple[dict, dict]:
@@ -1550,6 +1676,9 @@ def _find_ruled(dataset: str) -> Callable:
                    for said, named in (("the provisional code", judgements.provisional_units()),
                                        ("the register's code that a person's row of", judgements.ruled_units()))
                    for (country, drawn_by, unit), code in named.items() if (country, drawn_by) == (iso3, dataset)}
+        # A card drawn as several units is one whatever order its row lists them in.
+        drawn = {frozenset(str(unit).split()): unit for unit in units.index}
+        answers = {drawn.get(frozenset(unit.split()), unit): answer for unit, answer in answers.items()}
         lost = sorted(set(answers) - set(units.index))
         if lost:
             raise LookupError(f"code_keys.tsv names units of {iso3} the dataset does not have: {', '.join(lost)}")
@@ -1569,7 +1698,7 @@ def reference_route(reference: str, dataset: str = "gadm") -> Route:
     of ``dataset``, the one drawing the tier, that a person's codes name (`RULED_UNITS`); or through the link of the
     country's ISO 3166-2 article that reaches the item's English article (`ARTICLE_LINKS`); or through the item's
     national division code, in Wikidata (`DIVISION_CODES`) or in the infobox of its English article
-    (`INFOBOX_DIVISION_CODES`). Raises ValueError for any other name."""
+    (`INFOBOX_DIVISION_CODES`); or by a point inside the unit, its article's or Natural Earth's (`UNIT_POINTS`). Raises ValueError for any other name."""
     if reference == COUNTY_ITEMS:
         return Route(reference, frozenset({"Overture", "Natural Earth"}), _find_by_county_item)
     if reference == COUNTY_ITEM_CODES:
@@ -1593,6 +1722,10 @@ def reference_route(reference: str, dataset: str = "gadm") -> Route:
         from . import isolinks
 
         return isolinks.route(dataset)
+    if reference in UNIT_POINTS:
+        from . import pointroutes
+
+        return pointroutes.route(reference)
     if reference not in REFERENCES:
         raise ValueError(f"{reference!r} is no reference: one of "
                          f"{', '.join([*REFERENCES, *OTHER_REFERENCES])}")
@@ -1629,7 +1762,16 @@ def check_routes(routes: Sequence[Route], iso3: str | None = None) -> None:
 
 def _unit_text(dataset: str, level: int, unit: str, row=None) -> str:
     """How a row's `#why` names the dataset's unit; a COD-AB unit with its version and the date it is valid from, read
-    from its ``row`` of the tier's frame where given."""
+    from its ``row`` of the tier's frame where given. A card drawn as several is said to be the units its `unit` cell
+    lists, by their number."""
+    several = len(str(unit).split())
+    if several > 1:
+        from . import codab, overture
+
+        of = {"ovt": f"counties of Overture release {overture.RELEASE}",
+              "cod": f"admin{level} units of COD-AB edition {codab.EDITION}"}.get(
+            dataset, f"level {level} units of GADM 4.1")
+        return f"The {several} {of} that the row lists, taken as one"
     if dataset == "ovt":
         from . import overture
 
@@ -1676,6 +1818,14 @@ def _agreed(pairs: Sequence[Sequence[Route]], answers: dict[str, dict], unit) ->
     return (Answer(None, one.text), Answer(None, two.text), said) if agreeing else (one, two, said)
 
 
+def tier_level(iso3: str, dataset: str) -> int:
+    """The level of a dataset a country's second level is measured on: 2, or GADM's first level where the country's
+    first-level cards are unions of its units (`boundaries.GADM_JOINED`)."""
+    from .boundaries import GADM_JOINED
+
+    return 1 if dataset == "gadm" and any(entry[0] == iso3 for entry in GADM_JOINED.values()) else 2
+
+
 def measure(store, iso3: str, category: str, routes: Sequence, dataset: str = "gadm") -> tuple[list[dict], list[str]]:
     """The rows a country's second level would take, and what the measurement left out (`measure_tier`, less its
     gaps)."""
@@ -1687,7 +1837,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
                  dataset: str = "gadm", categories: dict[str, str] | None = None, register_categories: bool = False
                  ) -> tuple[list[dict], list[dict], list[str]]:
     """The rows a country's second level would take, the rows of its gaps that are first-level cards, and what the
-    measurement left out: each of the ``dataset``'s level-2 units (GADM's, Overture's counties or COD-AB's) coded where the two
+    measurement left out: each of the ``dataset``'s units of the tier's level (`tier_level`) coded where the two
     ``routes``, or one of several pairs of them (`_agreed`), give it one code and the register holds it (the module's
     docstring), and joined to the first-level card holding `PARENT_SHARE` of it. ``category`` is the tier's term, and
     ``categories`` (``code -> term``) names the units of another kind. With ``register_categories`` a unit's category
@@ -1713,9 +1863,10 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
     from . import iso3166_2
 
     pairs = _pairs(routes, iso3)
-    level = 2
+    level = tier_level(iso3, dataset)
     categories = dict(categories or {})
-    frame = dataset_frame(store, iso3, dataset, level)
+    # The units a row of the units' table or of `code_keys.tsv` lists as one card are measured as one.
+    frame = joined(dataset_frame(store, iso3, dataset, level), joined_cells(iso3, dataset))
     answers: dict[str, dict] = {}        # route -> unit -> its answer, each route asked once
     for route in (route for pair in pairs for route in pair):
         if route.name not in answers:
@@ -1781,6 +1932,16 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
             left_out.append(f"{gid}: {code} by both routes, a code the ISO 3166-2 register does not hold")
             continue
         held = sorted(((s[0], p) for (g, p), s in parent_shares.items() if g == gid), reverse=True)
+        cut = held and held[0][0] < PARENT_SHARE and code in (getattr(store, "subdivision_water", None) or {})
+        if cut:
+            # A unit whose water its dataset draws as land (`subdivision_water.tsv`) is measured as its card draws it: a
+            # sea lough no first-level card holds is no ground of the unit's.
+            whole_unit = shapely.make_valid(frame.loc[gid].geometry)
+            water = store.subdivision_water_pieces(code, whole_unit)
+            drawn = frame.loc[[gid]].copy()
+            drawn.geometry = [whole_unit if water is None else whole_unit.difference(water)]
+            held = sorted(((s[0], p) for (_, p), s in _shares(drawn, parents_frame).items()), reverse=True)
+        less = ", less the water its card leaves out (subdivision_water.tsv)," if cut else ""
         if not held or held[0][0] < PARENT_SHARE:
             row = next((u for u in units().values() if (u.country, u.dataset, u.unit) == (iso3, dataset, str(gid))),
                        None)
@@ -1813,7 +1974,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
         rows.append({"code": code, "country": iso3, "dataset": dataset, "level": str(level), "unit": str(gid),
                      "parent": parent, "category": term, "lon": f"{lon}", "lat": f"{lat}",
                      "#why": (f"{_unit_text(dataset, level, gid, frame.loc[gid])}, coded {code} by two routes that agree: {one.text}; "
-                              f"and {two.text}.{shares_note} {register} The unit lies {held[0][0]:.1%} in the "
+                              f"and {two.text}.{shares_note} {register} The unit{less} lies {held[0][0]:.1%} in the "
                               f"first-level card "
                               f"{parent}; the point is inside the unit and guards the join. Its category is "
                               f"{kind}. Second-level subdivisions get cards where the tier is "
@@ -1948,7 +2109,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--category-for", action="append", default=[], metavar="CODE[,CODE...]=TERM",
                     help="with --measure: the units of another kind than the tier's, and its term; repeated")
     ap.add_argument("--column", help="with --measure, a route to the codes: the drawing dataset's own code column "
-                                     "(GADM's CC_2, COD-AB's adm2_name1)")
+                                     "(GADM's CC_2, COD-AB's adm2_name1), or part of it: CC_2:3 the first three "
+                                     "characters, pcode:-3 the last three")
     ap.add_argument("--reference", action="append", default=[], metavar="NAME",
                     help=f"with --measure, a route to the codes: a dataset joined on geometry "
                          f"({', '.join([*REFERENCES, COUNTY_ITEMS])}), the item of Overture's county and its code "

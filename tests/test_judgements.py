@@ -21,8 +21,23 @@ def test_the_rebuilt_constants_hold_the_rulings():
     assert boundaries.GB_SWAPPED_GEOMETRY["MLT"]["MT-63"][0] == "MT-61"
     assert boundaries.NE_SWAPPED_GEOMETRY == {"BJN": "SER", "SER": "BJN"}
     assert boundaries.NE_SOVEREIGNTY_REFUSED.keys() == {"PSE", "KAS"}          # Palestine and the Siachen Glacier
-    assert set(boundaries.TIER_UNITS) == {"PSE.1_1", "PSE.2_1",               # the West Bank and Gaza
-                                          "IQ-KR", "TZ-ZN", "RS-VO"}          # the areas of 2026-12-15
+    # England's 48 ceremonial counties (2026-12-29) are the cards Overture's counties are joined into.
+    # Bavaria's seven districts, Germany's three other regional bodies and Easter Island (2026-12-31) are GADM's units
+    # taken as one; Spain's eleven islands with a council of their own (the same day) are Overture's.
+    joined = {source: {c for c in boundaries.TIER_JOINED if boundaries.TIER_UNITS[c] == source}
+              for source in boundaries.JOINED_SOURCES}
+    assert len({c for c in joined["ovt-union"] if c.startswith("GB-")}) == 48
+    assert {c for c in joined["ovt-union"] if not c.startswith("GB-")} == {
+        "ES-TEN", "ES-GCN", "ES-LNZ", "ES-FUE", "ES-LPM", "ES-GOM", "ES-HIE", "ES-MAL", "ES-MEN", "ES-IBZ", "ES-FOR"}
+    assert joined["gadm-union"] == {*(f"DE-09{n}" for n in range(1, 8)), "DE-PFA", "DE-WEL", "DE-RHE", "CL-PAS"}
+    assert set.union(*joined.values()) == set(boundaries.TIER_JOINED)
+    assert set(boundaries.TIER_UNITS) - set(boundaries.TIER_JOINED) == {
+        "PSE.1_1", "PSE.2_1",                                                  # the West Bank and Gaza
+        "IQ-KR", "TZ-ZN", "RS-VO",                                             # the areas of 2026-12-15
+        "KN-N", "SD-ABY",                                                      # Nevis and Abyei, 2026-12-29
+        "ES-ARA", "FR-6AE"}                                                    # the Val d'Aran and Alsace, 2026-12-31
+    # Abyei takes the shape of the claim drawn round it ("Fill to the line", 2026-12-29).
+    assert {code: entry[2] for code, entry in boundaries.TIER_CLAIMS.items()} == {"SD-ABY": "B13"}
     assert {k: v[0] for k, v in boundaries.CARD_DISPUTED_AREAS.items()} == {
         "K01": "UA-14", "K02": "UA-09", "K03": "UA-23", "K04": "UA-65"}       # the four 2022 oblasts
     assert "water body" in boundaries.GADM_NON_ADMIN_TYPES
@@ -59,6 +74,19 @@ def test_the_question_map_lists_keep_their_shapes():
     from src import questionmaps, sharedmaps
     assert isinstance(sharedmaps.SPECK_MARKER_CARDS, frozenset) and {"SPM", "VAT"} <= sharedmaps.SPECK_MARKER_CARDS
     assert sharedmaps.OFF_MAP_CARDS == {"US-AK"} and "NZL" in questionmaps.ANSWERED_RING_MAPS
+
+
+def test_a_strip_ruled_to_be_land_names_its_canvas_and_a_point(tmp_path):
+    from src import gapground
+    assert gapground.RULED == {"TG-L": {"panel": ((0.71508, 6.51972),)}}
+    for table in judgements.COLUMNS:
+        shutil.copy(judgements.NOTES / table, tmp_path / table)
+    path = tmp_path / "card_rulings.tsv"
+    text = path.read_text(encoding="utf-8-sig")
+    for bad in ("locator\t0.7 6.5", "panel\t0.7", "panel\t6.5 196.0"):
+        path.write_text(text + f"gap-ground\tTG-M\t{bad}\tA reason.\n", encoding="utf-8-sig")
+        with pytest.raises(judgements.JudgementTableError, match="gapground.RULED TG-M"):
+            judgements.load(tmp_path)
 
 
 def test_every_row_says_why():

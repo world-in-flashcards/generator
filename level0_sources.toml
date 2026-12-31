@@ -944,6 +944,30 @@ spacing_m = 492.7
 pixel_m = 4322.8
 reason = "ruled 2026-10-27 by Jens Nordmark (@nordmarj): the Republic of the Congo takes the World Bank's outline. Natural Earth passes the three tests, but Overture Maps 2026-09-23.1, which draws the subdivision cards, redrew the Sangha and Kouilou borders onto the World Bank's line (CG-7 gave about 126 km2 near 16.50 E, 2.90 N to the Central African Republic's CF-SE, CG-9 about 81 km2 near 11.89 E, 3.48 S to Gabon's GA-5, a point check against the World Bank's version 3 agreeing on both), and Natural Earth's line, a few km off along the Sangha and the Ubangi, left slivers and double lines on every Congo card. The World Bank passes all three tests, 342,701 km2 against the published 342,000 - the passing source closest to it, the one the closest-area rule would pick were Natural Earth to fail - at 0.11 px between vertices, within the 4 px cap, and misses no island (measured 2026-10-27; the card has none); Natural Earth passes (344,889 km2, 0.4 px of edge, 0.4 px off); passing (km2): gadm 341,733, gb 343,275, cod 340,599, ovt 342,546, wb 342,701; drawn also by CGAZ (a vote only), COD-AB, GADM, geoBoundaries, Overture, World Bank"
 
+[ruled.ESP]
+source = "gb"
+key = "ESP"
+area_km2 = 506009.0
+published_km2 = 505990.0
+published_from = "Wikidata Q29 P2046 (unqualified)"
+ground_px = 0.03
+position_px = 0.04
+spacing_m = 10.3
+pixel_m = 3218.9
+reason = "ruled 2026-12-28 by Jens Nordmark (@nordmarj): Spain's outline is taken from another dataset than Natural Earth, which draws Ceuta at 42.9 km2 against the published 18.5 (Wikidata Q5823 P2046), so its ground stood out round the city on Ceuta's own card and on Spain's. geoBoundaries is the one taken. Natural Earth, GADM, geoBoundaries, Overture Maps and the World Bank all pass the three outline tests; Ceuta is 20.9 km2 in GADM, 19.7 in geoBoundaries, 19.0 in Overture and 19.5 in the World Bank, and Melilla (published 12.3, Q5831) 7.6 in GADM, 13.5 in geoBoundaries, 13.4 in Overture and 13.1 in the World Bank against Natural Earth's 18.1. Of those that draw both cities near their size, geoBoundaries follows closest the 19 first-level units the cards draw (Overture's): 116 km2 of its outline lies in no unit and 113 km2 of the units outside it, against 460 and 345 for Overture's own country outline, 291 and 253 for GADM and 2,539 and 1,662 for Natural Earth. Its 506,009 km2 is 0.00% off the published 506,030 (measured 2026-12-28); Natural Earth passes (506,884 km2, 0.2 px of edge, 0.2 px off); passing (km2): gadm 506,044, gb 506,009, ovt 506,121, wb 505,831; drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture, World Bank"
+
+[ruled.FJI]
+source = "ovt"
+key = "FJ"
+area_km2 = 18704.2
+published_km2 = 18274.0
+published_from = "Wikidata Q712 P2046 (unqualified)"
+ground_px = 0.1
+position_px = 0.21
+spacing_m = 1505.7
+pixel_m = 1847.4
+reason = "ruled 2026-12-28 by Jens Nordmark (@nordmarj): Fiji's outline is taken from another dataset than Natural Earth, which lies 1 to 3 km off along the main islands, so on the division and province cards a second coast stood beside the units' own. Overture Maps is the one taken. All six sources pass the three outline tests; Overture draws the divisions (Rotuma apart, which is GADM's) and the provinces, and its country outline is theirs: 2 km2 of it lies in no division and 5 km2 of the divisions outside it, against 1,383 and 1,160 for Natural Earth, 264 and 363 for geoBoundaries, 442 and 185 for GADM and 236 and 614 for the World Bank. Its 18,704 km2 is 2.4% over the published 18,274, Natural Earth's 3.6% over (measured 2026-12-28); Natural Earth passes (18,930 km2, 0.4 px of edge, 0.3 px off); passing (km2): gadm 18,963, gb 18,608, ovt 18,704, wb 18,329; drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture, World Bank"
+
 [ruled.HKG]
 source = "wb"
 key = "HKG"

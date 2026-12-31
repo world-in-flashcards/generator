@@ -430,12 +430,29 @@ def test_a_bases_globe_locator_is_the_clip_box_right_of_its_main_map():
     svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="1492" height="768" viewBox="0 0 1492 768"><defs>'
            '<clipPath id="c0"><rect x="0" y="0" width="1100" height="768"/></clipPath>'
            '<clipPath id="c1"><rect x="1116.896" y="392.448" width="358.656" height="358.656"/></clipPath>'
-           '</defs></svg>')
+           '</defs><g clip-path="url(#c1)"><g stroke="#7a2318"><path d="m0 0 9 0"/></g></g></svg>')
     assert base_locator(svg) == "1492 768 1116.896 392.448 358.656 358.656"
     assert base_locator(svg.replace('data-x', '')) == base_locator('<svg data-wifq="0 0 1100 768" ' + svg[5:])
     lone = svg.replace('<clipPath id="c1"><rect x="1116.896" y="392.448" width="358.656" height="358.656"/>'
                        '</clipPath>', '')
     assert base_locator(lone) is None
+
+
+def test_a_locator_with_no_outline_of_the_main_map_gets_a_dot_for_the_country():
+    """A country whose main map is under `render.PANEL_FRAME_MIN_PX` on its locator (Barbados) has no outline there, and
+    a card's own dot is in its overlay, so its question maps' locator would mark nothing: the dot's centre, the panel's,
+    follows the box. An outline drawn anywhere else on the base (a ring on the main map, a question ring) is no mark."""
+    from src.sharedmaps import base_locator
+    head = ('<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="768" viewBox="0 0 1160 768"><defs>'
+            '<clipPath id="c0"><rect x="0" y="0" width="768" height="768"/></clipPath>'
+            '<clipPath id="c1"><rect x="784.896" y="392.448" width="358.656" height="358.656"/></clipPath></defs>')
+    line = '<g transform="scale(0.1)"><g fill="none" stroke="#7a2318"><path d="m0 0 9 0"/></g></g></g>'
+    main, panel = '<g clip-path="url(#c0)">' + line, '<g clip-path="url(#c1)">'
+    land = panel + '<g fill="#dcdcdc" stroke="#a8a8a8"><path d="m0 0 9 0 0 9z"/></g></g>'
+    box = "1160 768 784.896 392.448 358.656 358.656"
+    assert base_locator(head + main + land + "</svg>") == box + " 964.224 571.776"
+    assert base_locator(head + main + land + '<g class="wifq"></g>' + panel + line + "</svg>") == box + " 964.224 571.776"
+    assert base_locator(head + main + land + panel + line + "</svg>") == box
 
 
 # --- a card the claimed-ground paint covers (ruled 2026-11-26 by Jens Nordmark (@nordmarj)) ---------------------

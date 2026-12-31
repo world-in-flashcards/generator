@@ -207,12 +207,14 @@ SOURCE_OF = {"placeIPA": "placeOri", "capitalIPA": "capitalOri"}
 
 def halves(native: str, language: str) -> list[tuple[str, tuple[str, ...]]]:
     """``(half, languages)`` for a native cell: halves pair with the `language` cell's names in order
-    where the counts match; a single half (a name spelled alike in two languages) takes them all."""
+    where the counts match, and city by city where a split capital has a half for each city in each language
+    (LKA's Kotte and Colombo, in Sinhala and Tamil); a single half (a name spelled alike in two languages) takes
+    them all."""
     parts = [p.strip() for p in re.split(r"\s+/\s+", native or "") if p.strip()]
     parts = [p for p in parts if p != "-"]
     langs = tuple(wikipedia.split_languages(language))
-    if len(parts) == len(langs):
-        return [(p, (l,)) for p, l in zip(parts, langs)]
+    if langs and parts and len(parts) % len(langs) == 0:
+        return [(p, (l,)) for p, l in zip(parts, langs * (len(parts) // len(langs)))]
     return [(p, langs) for p in parts]
 
 
@@ -228,7 +230,11 @@ def halves(native: str, language: str) -> list[tuple[str, tuple[str, ...]]]:
 # other countries would reach names they do not reach today (Bosnia and Herzegovina's `kanton` and `županija`, 13
 # halves; Hong Kong's `區`, 18; South Africa's municipality words, 26, some leaving an inflected remainder such as
 # `tša Mopani`), and a row that changes reach waits for a person's ruling. A country is added here by ruling.
-TYPE_WORD_COUNTRIES = frozenset({"CHN"})
+# Sri Lanka, Rwanda, Nepal and the United Kingdom were added on 2026-12-29, when their words were measured to change
+# no native half of a card released by then: they reach the cards new that day, Sri Lanka's `පළාත` and `மாகாணம்` the
+# 9 provinces, Rwanda's `Akarere ka` 29 districts, Nepal's `जिल्ला` the 77 districts and the United Kingdom's
+# `Bwrdeistref Sirol` 5 Welsh county boroughs.
+TYPE_WORD_COUNTRIES = frozenset({"CHN", "GBR", "LKA", "NPL", "RWA"})
 TYPE_WORDS_TABLE = "type_words.tsv"
 NO_SPACE_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 

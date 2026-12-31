@@ -115,6 +115,7 @@ def _card(monkeypatch, gap_full, ground):
     monkeypatch.setattr(secondlevel, "gaps", lambda: listed)
     card = engine.Card.__new__(engine.Card)
     card.code, card.iso3, card.spec = "PH-PAN", "PHL", render.DEFAULT_SPEC
+    card.card = {}                                                # no row of gap_ground_cards.tsv
     card.sc = SimpleNamespace(gap_full=gap_full)
     card.eng = SimpleNamespace(gap_units=lambda iso3: ground)
     return card

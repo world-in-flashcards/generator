@@ -8,7 +8,7 @@ Accepted forms
 --------------
     FIN, fin                ISO 3166-1 alpha-3, country level
     FI                      ISO 3166-1 alpha-2, normalised to alpha-3 by the caller
-    FIN.1_1                 GADM GID_1, first-level subdivision
+    AIA.1_1                 GADM GID_1, first-level subdivision
     FI-18                   ISO 3166-2, first-level subdivision (Natural Earth)
     ZA-DC21                 a provisional code of ISO 3166-2's shape, its tail up to four characters
     # comment / blank       ignored in code files

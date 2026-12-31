@@ -76,9 +76,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlsplit
-from urllib.robotparser import RobotFileParser
 
-from . import media, safewrite
+from . import media, pace, safewrite, snapshot
 from . import judgements as _judgements
 from . import datasets
 
@@ -338,7 +337,7 @@ def in_abjad(language: str, spelling: str) -> bool:
     return any(lo <= ord(ch) <= hi for ch in spelling for lo, hi in ABJAD_SCRIPTS)
 
 
-# The type words of `wiktionary.TYPE_WORDS` that are English. A half said less its type word is in the type word's
+# The type words of `wiktionary.TYPE_WORDS`, and of `type_words.tsv` (`County ` in front), that are English. A half said less its type word is in the type word's
 # language: a single half takes every language of its card's `language` cell (`wiktionary.halves`: a name spelled
 # alike in them), and that cell names English after the native name's languages (`Swahili / English`; ruled
 # 2026-10-01), so `Mkoa wa Dar es Salaam` would take English too, though no English speaker says `Mkoa wa`. An English
@@ -346,7 +345,7 @@ def in_abjad(language: str, spelling: str) -> bool:
 # (@nordmarj): BI-BJ, KE-30, TZ-02, PH-01, PH-05, PH-11 would otherwise play one), so it counts less a type word only
 # where the type word is English (`Ashanti Region`).
 ENGLISH_TYPE_WORDS = frozenset({" District", " State", " Region", " Province", " County", " Parish", " Municipality",
-                                " Island Council"})
+                                "County ", " Island Council"})
 
 
 # Ruled 2026-11-22 by Jens Nordmark (@nordmarj), "Move to the English field": a native half in a language besides
@@ -580,12 +579,14 @@ class Http:
     def __init__(self, session=None, sleep=time.sleep, limit: int = REQUEST_LIMIT):
         import requests
 
+        from .commons import FileServer
         from .wikidata import USER_AGENT
 
         self.http = session or requests.Session()
+        self.files = FileServer(self.http)
         self.agent = USER_AGENT
         self.sleep = sleep
-        self.robots: dict[str, RobotFileParser] = {}
+        self.robots: dict[str, snapshot.Robots] = {}
         self.requests = 0
         self.limit = limit
 
@@ -594,6 +595,13 @@ class Http:
             raise RuntimeError(f"{self.requests} requests made: the limit of {self.limit} reached, stopping")
         self.requests += 1
 
+    def _session(self, url: str):
+        """Who asks for ``url``: Wikimedia's file server keeps one pace for the whole process
+        (:class:`src.commons.FileServer`)."""
+        from .commons import FILE_SERVER
+
+        return self.files if urlsplit(url).netloc == FILE_SERVER else self.http
+
     def allowed(self, url: str) -> bool:
         parts = urlsplit(url)
         if f"{parts.scheme}://{parts.netloc}{parts.path}" == API or WIKIMEDIA_API.match(url):
@@ -601,21 +609,29 @@ class Http:
         if parts.netloc not in self.robots:
             from . import commons
 
-            parser = RobotFileParser()
             self._count()
             try:
-                response = commons._get(self.http, f"{parts.scheme}://{parts.netloc}/robots.txt")
-                parser.parse(response.text.splitlines())
+                response = commons._get(self._session(url), f"{parts.scheme}://{parts.netloc}/robots.txt")
             except Exception as exc:                   # noqa: BLE001
-                # RFC 9309 §2.3.1: a robots.txt that is not there (404 and the like) allows all; one the host
-                # will not serve or cannot be reached is complete disallow - never permission.
-                status = getattr(getattr(exc, "response", None), "status_code", None)
-                if status is not None and 400 <= status < 500 and status not in (401, 403, 429):
-                    parser.allow_all = True
-                else:
-                    parser.disallow_all = True
-            self.robots[parts.netloc] = parser
-        return self.robots[parts.netloc].can_fetch(self.agent, url)
+                response = getattr(exc, "response", None)
+            # RFC 9309 §2.3.1: a robots.txt that is not there allows all; one the host will not serve or
+            # cannot be reached is complete disallow - never permission.
+            rules = (snapshot.Robots("", self.agent, unread="no answer") if response is None else
+                     snapshot.robots_rules(response.status_code, response.content, self.agent))
+            self.robots[parts.netloc] = rules
+            if self._session(url) is self.files:
+                self.files.robots = rules
+            if rules.crawl_delay:
+                self._pause(url)
+        return self.robots[parts.netloc].allowed(url)
+
+    def _pause(self, url: str) -> None:
+        """Wait out the pause after a request, the host's `Crawl-delay` where that is longer. The file server
+        waits before a request instead."""
+        if self._session(url) is self.files:
+            return
+        rules = self.robots.get(urlsplit(url).netloc)
+        self.sleep(max(PAUSE_SECONDS, rules and rules.crawl_delay or 0))
 
     def get(self, url: str, params=None):
         from . import commons
@@ -624,16 +640,21 @@ class Http:
             raise PermissionError(f"robots.txt disallows {url}")
         for attempt in range(8):
             self._count()
-            response = commons._get(self.http, url, params=params, sleep=self.sleep)
-            self.sleep(PAUSE_SECONDS)
+            response = commons._get(self._session(url), url, params=params, sleep=self.sleep)
+            self._pause(url)
             if url == API or WIKIMEDIA_API.match(url):
                 data = response.json()
                 if (data.get("error") or {}).get("code") == "maxlag":
-                    wait = response.headers.get("Retry-After", "")
-                    self.sleep(min(float(wait) if wait.isdigit() else 5.0 * (attempt + 1), 120.0))
+                    self.sleep(self._lag(response, attempt, url))
                     continue
             return response
         raise RuntimeError(f"{url}: still lagged after 8 tries")
+
+    @staticmethod
+    def _lag(response, attempt: int, url: str) -> float:
+        """How long to wait for a lagged API: as long as it asks, else a little longer each time."""
+        asked = pace.pause_or_stop(urlsplit(url).netloc, response)
+        return 5.0 * (attempt + 1) if asked is None else asked
 
 
 def batches(titles: list[str], prefix: str = "") -> list[list[str]]:
@@ -743,7 +764,8 @@ def fetch(rows: dict, directory: Path = AUDIO_DIR, apply: bool = False, http: Ht
         else:
             try:
                 response = http.get(info["mp3"])
-            except PermissionError:
+            except (PermissionError, pace.ServerStop):
+                write_sources(directory, sources)     # the files fetched so far keep their rows
                 raise
             except Exception as exc:              # noqa: BLE001 - one file's failure is reported, not fatal
                 tally[f"failed: {type(exc).__name__}"] += 1
@@ -897,6 +919,7 @@ SERIES: dict[str, tuple[str, str]] = {
     "De-at-": ("de", r"^De-at-(?P<w>.+?)\.\w+$"),
     "Ca-": ("ca", r"^Ca-(?P<w>.+?)\.\w+$"),
     "Eu-": ("eu", r"^Eu-(?P<w>.+?)\.\w+$"),
+    "ES-pe - ": ("es", r"^ES-pe - (?P<w>.+?)\.\w+$"),
     NAMED_PREFIX: ("", NAMED_TITLE.pattern),
 }
 # The `Zgh` series (ruled 2026-12-21 by Jens Nordmark (@nordmarj): "All four, tool learns it"): one recordist's
@@ -922,7 +945,10 @@ SERIES.update({prefix: ("zgh", ZGH_TITLE.pattern) for prefix in ZGH_PREFIXES})  
 # Spanish files of the named-language series join Spain's cards only (ruled 2026-12-11 by Jens Nordmark
 # (@nordmarj)): its Spanish speaker records Spain's names, and a place elsewhere that shares a spelling (Córdoba in
 # Argentina and Colombia, Mérida in Venezuela and Mexico, Trujillo, León in Nicaragua) is said there otherwise.
-SERIES_COUNTRIES: dict[tuple[str, str], frozenset[str]] = {(NAMED_PREFIX, "es"): frozenset({"ESP"})}
+# The series `ES-pe - <name>` joins Peru's cards only (ruled 2026-12-29 by Jens Nordmark (@nordmarj)): its speaker
+# records Peru's names in Peru's Spanish.
+SERIES_COUNTRIES: dict[tuple[str, str], frozenset[str]] = {(NAMED_PREFIX, "es"): frozenset({"ESP"}),
+                                                           ("ES-pe - ", "es"): frozenset({"PER"})}
 MORE_CACHE = datasets.path("audio_search/native_more_cache.jsonl")
 UNTAGGED = Path("reports/audio/untagged_for_reader.tsv")
 UNTAGGED_COLUMNS = ("code", "field", "half", "spelling", "language", "file", "file_page", "description", "wiki",

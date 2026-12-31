@@ -77,7 +77,7 @@ PICTURE_EXTENSIONS = ("png", "webp")
 # version does not own.
 DECK_BASENAME_RE = re.compile(
     r"^(?P<stem>.+)-(?:(?P<map>m)\.(?:png|svg)|(?P<overlay>o)\.svg|(?P<base>b)(?P<base_n>[1-9][0-9]*)\.svg"
-    r"|(?P<qmap>q)\.svg|(?P<qtile>q)(?P<zoom>[1-9][0-9]*)-(?P<col>[0-9]+)-(?P<row>[0-9]+)\.svg"
+    r"|(?P<waters>w)\.svg|(?P<qmap>q)\.svg|(?P<qtile>q)(?P<zoom>[1-9][0-9]*)-(?P<col>[0-9]+)-(?P<row>[0-9]+)\.svg"
     r"|(?P<role>[fe])(?P<ordinal>[1-9])(?P<variant>[uo])?\.(?:png|webp))$")
 
 # A country's shared map and a card's overlay on it (ruled 2026-11-11 by Jens Nordmark (@nordmarj): "your file name
@@ -91,6 +91,10 @@ MAP_OVERLAY_ROLE = "mapOverlay"
 # card code has, `M49-<code>-q.svg` (`M49-011-q.svg`), its tiles `M49-011-q2-2-3.svg`. A whole country's question
 # map is its shared base, `NGA-b1.svg`, unless the base needs insets or the country has none: `USA-q.svg`.
 QUESTION_MAP_ROLE = "questionMap"
+# The physical features' tap maps (ruled 2026-12-28 by Jens Nordmark (@nordmarj); src/watermaps.py): every water in the
+# frame of an M49 region's map, `M49-039-w.svg`, and the oceans on the world's, `WLD-w.svg`. A feature's own map is
+# `P000123-m.svg`, its stem the feature's key.
+WATERS_MAP_ROLE = "watersMap"
 M49_PREFIX = "M49"
 
 # A map's SVG (ruled 2026-11-06 by Jens Nordmark (@nordmarj): "add the SVG file names"): the
@@ -293,6 +297,9 @@ def country_question_basename(iso3: str) -> str:
 
 # The letters a tier's question maps carry after the alpha-3, by its group (`sharedmaps.group_of`).
 TIER_QUESTION_LETTERS = {"other-area": "a", "second-level-subdivision": "l2"}
+# A tier's stem (`tier_stem`), or that of one part of the other-area tier with a question map of its own, ``ESP-a2``
+# (`mapparts.TIER_TABLE`).
+TIER_STEM_RE = re.compile(r"[A-Z]{3}-(?:a[0-9]*|l2)")
 
 
 def tier_question_basename(iso3: str, group: str = "other-area") -> str:
@@ -311,6 +318,14 @@ def tier_stem(iso3: str, group: str) -> str:
     if group not in TIER_QUESTION_LETTERS:
         raise ValueError(f"{group!r} is no tier with question maps of its own")
     return f"{iso3}-{TIER_QUESTION_LETTERS[group]}"
+
+
+def stem_question_basename(stem: str) -> str:
+    """``"ESP-a2"`` -> ``ESP-a2-q.svg``: the whole question map a tier's stem names (`tier_stem`, or a part's own:
+    `mapparts.tier_stems`)."""
+    if not TIER_STEM_RE.fullmatch(stem):
+        raise ValueError(f"{stem!r} is no tier's stem")
+    return f"{stem}-q.{MAP_SVG_EXTENSION}"
 
 
 def question_tile_basename(stem: str, zoom: int, col: int, row: int) -> str:
@@ -347,6 +362,8 @@ def _parse(basename: str) -> tuple[str, str, int, str]:
         return m.group("stem"), MAP_OVERLAY_ROLE, 1, ""
     if m.group("base"):
         return m.group("stem"), MAP_BASE_ROLE, int(m.group("base_n")), ""
+    if m.group("waters"):
+        return m.group("stem"), WATERS_MAP_ROLE, 1, ""
     if m.group("qmap"):
         return m.group("stem"), QUESTION_MAP_ROLE, 1, ""
     if m.group("qtile"):
@@ -649,13 +666,18 @@ def geometry_key(*geometries) -> str:
     """
     import hashlib
 
-    import shapely
-
     digest = hashlib.sha256()
     for geometry in geometries:
-        if geometry is None or geometry.is_empty:
-            digest.update(b"empty")
-            continue
-        digest.update(shapely.to_wkb(shapely.normalize(geometry), output_dimension=2))
+        digest.update(geometry if isinstance(geometry, bytes) else geometry_bytes(geometry))
     return digest.hexdigest()[:16]
+
+
+def geometry_bytes(geometry) -> bytes:
+    """What :func:`geometry_key` hashes of one shape, and takes in its place: for a shape many keys hold, such as a
+    country's outline beside each of its subdivisions."""
+    import shapely
+
+    if geometry is None or geometry.is_empty:
+        return b"empty"
+    return shapely.to_wkb(shapely.normalize(geometry), output_dimension=2)
 

@@ -16,10 +16,12 @@ Ruled 2026-10-20 by Jens Nordmark (@nordmarj): **a stable internal master key pe
 GUIDs frozen.** Columns ``key code guid status #note``:
 
 * ``key`` - a short opaque project key, minted once and never reused: ``T000001``... for a territorial
-  card; ``P`` is reserved for physical features; ``C000001``... for a currency, a Currency note (ruled
+  card; ``P000001``... for a physical feature, a Physical Feature note, whose code is its Wikidata item
+  (``Q4918``) or, with none, its own key, minted from ``assets/notes/physical_features.tsv`` by ``--mint``
+  (ruled 2026-12-28 by Jens Nordmark (@nordmarj)); ``C000001``... for a currency, a Currency note (ruled
   2026-12-22 by Jens Nordmark (@nordmarj)), whose code is ``ISO4217:<code>`` or, with no ISO 4217 code, its
   own key, minted from ``assets/notes/currencies.tsv`` by ``--mint``. A key never changes and no row is ever
-  deleted, so the next key is always one past the highest. Only the currency build reads the ``C`` rows:
+  deleted, so the next key is always one past the highest. Only their own builds read the ``C`` and ``P`` rows:
   :func:`load_entities` gives the cards' alone unless asked for every row.
 * ``code`` - the card's current code. **A code change edits this cell and writes a code-history row**
   (:func:`recode`); the key and the GUID stay.
@@ -65,7 +67,8 @@ column                  source
 ``level``               ``0`` or ``1``, from the code's shape (:func:`src.unitcodes.is_country`)
 ``kind``                ``country``, ``de-facto`` (``boundaries.NE_BREAKAWAY_UNITS``), ``antarctic``
                         (``boundaries.ANTARCTIC_SECTORS``); ``subdivision``, ``claimant``
-                        (``boundaries.CLAIMANT_UNITS``), ``carved`` (``boundaries.GADM_CARVED``)
+                        (``boundaries.CLAIMANT_UNITS``), ``carved`` (``boundaries.GADM_CARVED``,
+                        ``GADM_DIVIDED``, ``GADM_JOINED``)
 ``parent``              a subdivision's country (:func:`src.notedata.country_of`); empty at level 0
 ``dataset``             the dataset drawing the card: level 0 ``level0_sources.toml``; level 1
                         ``defunct_drawn_by`` for a defunct unit, ``recipe`` for a claimant card, else
@@ -143,15 +146,19 @@ REPORT = Path("reports/keys.tsv")
 ENTITY_COLUMNS = ("key", "code", "guid", "status", "#note")
 LIVE, DEFUNCT = "live", "defunct"
 STATUSES = (LIVE, DEFUNCT)
-TERRITORIAL, PHYSICAL = "T", "P"          # P reserved for physical features (ruled 2026-10-20)
+# A physical feature's entity (`P000001`..., the letter reserved 2026-10-20 and used since 2026-12-28, both ruled by Jens
+# Nordmark (@nordmarj)): one per Physical Feature note, its code the feature's Wikidata item (`Q4918`) or, where it has
+# none, its own key. It is no card either.
+TERRITORIAL, PHYSICAL = "T", "P"
 # The currencies (ruled 2026-12-22 by Jens Nordmark (@nordmarj)): one entity per Currency note, `C000001`..., in the
 # same register. Its code is `ISO4217:<code>` (`codes.currency_code`), or, for a currency with no ISO 4217 code, its
 # own key. A currency is no card: every reader of the cards' entities gets the T and P rows only (`load_entities`).
 CURRENCY = "C"
-CARD_PREFIXES = (TERRITORIAL, PHYSICAL)
 KEY_DIGITS = 6
 KEY_RE = re.compile(rf"^[{TERRITORIAL}{PHYSICAL}{CURRENCY}]\d{{{KEY_DIGITS}}}$")
 CURRENCIES_FILE = NOTES_DIR / "currencies.tsv"
+FEATURES_FILE = NOTES_DIR / "physical_features.tsv"
+WIKIDATA_RE = re.compile(r"^Q[1-9][0-9]*$")
 
 HISTORY_COLUMNS = ("old_code", "new_code", "date", "reason", "ruling", "evidence", "#note")
 RECODED, MERGED, SPLIT = "recoded", "merged", "split"
@@ -254,6 +261,9 @@ def parse_entities(text: str, path: Path | str = ENTITIES_FILE) -> list[Entity]:
         elif is_currency(e):
             if not (CURRENCY_CODE_RE.match(e.code) or e.code == e.key):
                 problems.append(f"line {n}: a currency's code {e.code!r} is neither ISO4217:<code> nor its own key")
+        elif is_feature(e):
+            if not (WIKIDATA_RE.match(e.code) or e.code == e.key):
+                problems.append(f"line {n}: a physical feature's code {e.code!r} is neither a Wikidata item nor its own key")
         elif not e.code or not CODE_RE.match(e.code) or CURRENCY_KEY_RE.match(e.code):
             problems.append(f"line {n}: code {e.code!r} is not a code")
         if not e.guid:
@@ -275,12 +285,21 @@ def is_currency(entity: Entity) -> bool:
     return entity.key.startswith(CURRENCY)
 
 
+def is_feature(entity: Entity) -> bool:
+    return entity.key.startswith(PHYSICAL)
+
+
+def is_card(entity: Entity) -> bool:
+    """A region's entity, the only kind the readers of the cards' codes know."""
+    return entity.key.startswith(TERRITORIAL)
+
+
 def load_entities(path: Path | None = None, every: bool = False) -> list[Entity]:
-    """The cards' entities (``T`` and ``P`` keys); ``every`` adds the currencies' (``C``), as a writer of the table and
-    the currency build read it. Every row is checked either way."""
+    """The cards' entities (``T`` keys); ``every`` adds the currencies' (``C``) and the physical features' (``P``), as a
+    writer of the table and those notes' own builds read it. Every row is checked either way."""
     path = Path(path) if path else ROOT / ENTITIES_FILE
     entities = parse_entities(path.read_text(encoding="utf-8-sig"), path)
-    return entities if every else [e for e in entities if not is_currency(e)]
+    return entities if every else [e for e in entities if is_card(e)]
 
 
 def currency_entities(path: Path | None = None) -> list[Entity]:
@@ -306,7 +325,7 @@ def entity_guids(path: Path | None = None) -> dict[str, str]:
 
 def write_entities(path: Path, entities: list[Entity]) -> None:
     """Write the whole register. Refused where a key the file holds would be dropped: no row is ever deleted (and a
-    list read without ``every`` lacks the currencies)."""
+    list read without ``every`` lacks the currencies and the physical features)."""
     if Path(path).exists():
         held = {e.key for e in parse_entities(Path(path).read_text(encoding="utf-8-sig"), path)}
         dropped = sorted(held - {e.key for e in entities})
@@ -402,8 +421,45 @@ def mint_currencies(entities: list[Entity], rows: list[Mapping[str, str]], note:
     return new, keys_after
 
 
-def fill_currency_keys(path: Path, keys_after: list[str]) -> int:
-    """Write each minted key into its row's empty ``key`` cell of the currency table, and nothing else: every other
+def mint_features(entities: list[Entity], rows: list[Mapping[str, str]], note: str = "") -> tuple[list[Entity], list[str]]:
+    """New ``P`` rows for the physical features' table's rows with no key, in the table's order, and the key each row has
+    after: ``(new rows, keys in the table's row order)``. A row's code is its Wikidata item, ``-`` where it has none,
+    and then its key is its code. A key is never reused; a row without one whose item an entity holds is refused."""
+    from .notes import derive_guid
+
+    by_key, by_code = {e.key: e for e in entities}, {e.code: e for e in entities}
+    problems: list[str] = []
+    current, new, keys_after = list(entities), [], []
+    for n, row in enumerate(rows, start=2):
+        key, code = (row.get("key") or "").strip(), (row.get("code") or "").strip()
+        if key:
+            held = by_key.get(key)
+            if held is None or not is_feature(held):
+                problems.append(f"line {n}: key {key!r} is no physical feature's")
+            elif held.code != (key if code == "-" else code):
+                problems.append(f"line {n}: {key} is {held.code} in the register, not {code}")
+            keys_after.append(key)
+            continue
+        if code != "-" and not WIKIDATA_RE.match(code):
+            problems.append(f"line {n}: code {code!r} is neither a Wikidata item nor `-`")
+        elif code in by_code:
+            problems.append(f"line {n}: {code} is already {by_code[code].key}'s; write its key in the row")
+        key = next_key(current, PHYSICAL)
+        code = key if code == "-" else code
+        entity = Entity(key, code, derive_guid(code), LIVE, note)
+        by_code[code] = entity
+        current.append(entity)
+        new.append(entity)
+        keys_after.append(key)
+    guids = collections.Counter(e.guid for e in current)
+    problems += [f"{e.code}: its GUID repeats an existing one" for e in new if guids[e.guid] > 1]
+    if problems:
+        raise ValueError("; ".join(problems))
+    return new, keys_after
+
+
+def fill_keys(path: Path, keys_after: list[str]) -> int:
+    """Write each minted key into its row's empty ``key`` cell of the currency or the features' table, and nothing else: every other
     byte of the file stays. Returns the number of cells written."""
     from . import safewrite
 
@@ -777,7 +833,8 @@ def kind_and_dataset(code: str, card: str, s: Sources) -> tuple[str, str, str]:
                 "antarctic" if code in boundaries.ANTARCTIC_SECTORS else "country")
         return "0", kind, (s.level0_source(code) if s.level0_source else "")
     kind = ("claimant" if code in boundaries.CLAIMANT_UNITS else
-            "carved" if code in boundaries.GADM_CARVED else "subdivision")
+            "carved" if code in boundaries.GADM_CARVED or code in boundaries.GADM_DIVIDED
+            or code in boundaries.GADM_JOINED else "subdivision")
     if card == DEFUNCT and code in s.drawn_by:
         return "1", kind, s.drawn_by[code]
     if kind == "claimant":
@@ -1159,6 +1216,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--status", action="store_true", help="the summary (the default)")
     ap.add_argument("--no-overture", action="store_true", help="do not read the Overture mirror")
     ap.add_argument("--mint", action="store_true", help="add entities for codes with none")
+    ap.add_argument("--code", action="append", default=[], metavar="CODE",
+                    help="with --mint: also this card, which no table of cards has a row for yet (repeatable)")
     ap.add_argument("--rev", help="with --mint/--candidates: read the card tables at this git revision")
     ap.add_argument("--recode", nargs=2, metavar=("OLD", "NEW"))
     ap.add_argument("--retire", metavar="CODE")
@@ -1174,11 +1233,11 @@ def main(argv: list[str] | None = None) -> int:
     entities_path, history_path = ROOT / ENTITIES_FILE, ROOT / HISTORY_FILE
     # Every row, the currencies' too: the writers below write the whole register back.
     entities = load_entities(entities_path, every=True) if entities_path.exists() else []
-    cards = [e for e in entities if not is_currency(e)]
+    cards = [e for e in entities if is_card(e)]
     history = load_history(history_path, statuses(entities)) if history_path.exists() else []
 
     if args.mint:
-        codes = card_tables(args.rev)
+        codes = {**dict.fromkeys(args.code, LIVE), **card_tables(args.rev)}
         rev = _git(ROOT, "rev-parse", "--short", args.rev).strip() if args.rev else ""
         note = f"minted {_dt.date.today().isoformat()}" + (f" at {rev}" if rev else "")
         new = mint(entities, codes, note=note)
@@ -1189,6 +1248,10 @@ def main(argv: list[str] | None = None) -> int:
             currency_rows = _read_tsv(currency_path)[1]
             new_currencies, keys_after = mint_currencies(entities + new, currency_rows, note=note)
             new += new_currencies
+        feature_path, feature_keys = ROOT / FEATURES_FILE, []
+        if feature_path.exists():
+            new_features, feature_keys = mint_features(entities + new, _read_tsv(feature_path)[1], note=note)
+            new += new_features
         for e in new:
             print(f"mint {e.key} {e.code} {e.guid} {e.status}")
         print(f"{len(new)} new entit{'y' if len(new) == 1 else 'ies'}; {len(entities)} existing untouched"
@@ -1196,8 +1259,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.apply and new:
             write_entities(entities_path, entities + new)
             if currency_rows:
-                written = fill_currency_keys(currency_path, keys_after)
+                written = fill_keys(currency_path, keys_after)
                 print(f"{written} key(s) written into {CURRENCIES_FILE.name}")
+            if feature_keys:
+                print(f"{fill_keys(feature_path, feature_keys)} key(s) written into {FEATURES_FILE.name}")
         return 0
     if args.recode:
         updated, row = recode(entities, history, *args.recode, reason=args.reason, ruling=args.ruling,

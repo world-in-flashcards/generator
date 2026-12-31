@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 from shapely.geometry import box
 
-from src import boundaries, datastamp
+from src import boundaries, datastamp, gadmiso
 from src.codes import parse_one
 
 
@@ -50,6 +50,9 @@ class FakeStore:
 
     def alpha3_to_alpha2(self) -> dict[str, str]:
         return {"EST": "EE", "LVA": "LV", "FIN": "FI", "BRA": "BR", "IND": "IN"}
+
+    def overture_base_digest(self, which: str, bbox) -> list:
+        return [[which, list(bbox)]]
 
 
 @dataclass
@@ -187,6 +190,9 @@ TABLES = [
     ("GADM_FILED_IN", {"BRA": "FIN.BRA"}, "country", ("BRA", "IND")),
     ("GB_ASSIGNED_CODES", {"EST": {"ID1": "EE-X"}}, "country", ("EST", "LVA")),
     ("GB_CATEGORY", {"EST": "village"}, "country", ("EST", "LVA")),
+    ("GB_CODE_REPAIRS", {("EST", 1): {"EE_37": "EE-37"}}, "country", ("EST", "LVA")),
+    ("GADM_TYPE_SPELLING", {"watr body": "water body"}, "country", ("BRA", "EST")),
+    ("ISO_MULTI_UNIT", {"SJM": {"units": ["NSV", "NJM"], "name": "Svalbard and Jan Mayen"}}, "world", None),
 ]
 
 
@@ -271,6 +277,58 @@ def test_misfiled_gadm_ground_reaches_only_its_own_country(monkeypatch, tmp_path
     after = datastamp.dataset_stamp(store, cfg)
     assert after.country("BRA") != was["BRA"]
     assert after.country("FIN") == was["FIN"] and after.country("EST") == was["EST"]
+
+
+@pytest.mark.parametrize("source", ["gadm", "gb", "ovt"])
+def test_the_cards_read_from_gadms_frame_are_in_their_countrys_component(monkeypatch, tmp_path, source):
+    """A card `gadm_iso.tsv` lists draws GADM's siblings whatever its country's source: with a row left behind after
+    Bosnia's change of dataset, three cards drew GADM's borders over Overture's under the key of the right ones. The
+    rows are in the country's component, and no other country's moves."""
+    store = _store(tmp_path, sources={**_sources(), "BRA": source})
+    was = {}
+    for rows in ({}, {"BR-AC": "BRA.1_1"}, {"BR-AC": "BRA.2_1"}):
+        monkeypatch.setattr(gadmiso, "tables", lambda path=None, rows=rows: (rows, {g: c for c, g in rows.items()}))
+        stamp = datastamp.dataset_stamp(store, FakeConfig())
+        was[str(rows)] = stamp.country("BRA"), stamp.country("FIN")
+    assert len({brazil for brazil, _ in was.values()}) == 3
+    assert len({finland for _, finland in was.values()}) == 1
+
+
+def test_a_type_repaired_into_an_administrative_one_leaves_every_key(monkeypatch, tmp_path):
+    """A repair of a type decides a unit's place in the frame only where it reads as a non-administrative one."""
+    store = _store(tmp_path, sources=_sources())
+    was = datastamp.dataset_stamp(store, FakeConfig()).country("BRA")
+    monkeypatch.setattr(boundaries, "GADM_TYPE_SPELLING", {"provnce": "province"})
+    assert datastamp.dataset_stamp(store, FakeConfig()).country("BRA") == was
+
+
+def test_the_code_the_world_bank_is_read_under_is_in_the_key(monkeypatch, tmp_path):
+    """Its files are pinned whole, so a country read under another code (`worldbank.CODE_ALIASES`) moves no edition."""
+    from types import SimpleNamespace
+
+    from src import level0, worldbank
+
+    monkeypatch.setattr(level0, "edition", lambda source, data_dir, key: "pinned")
+    table = SimpleNamespace(rows={"SRB": {}}, source=lambda c: "wb", key=lambda c: c, row_digest=lambda c: "row")
+    store = _store(tmp_path, sources={**_sources(), "KOS": "wb"})
+    store.level0, store.level0_neighbours = table, lambda iso3: ["KOS"]
+
+    def keys():
+        return datastamp.level0_component(store, "SRB"), datastamp.dataset_stamp(store, FakeConfig()).country("KOS")
+
+    was = keys()
+    monkeypatch.setattr(worldbank, "CODE_ALIASES", {"KOS": "XYZ"})
+    assert all(a != b for a, b in zip(was, keys()))
+
+
+def test_the_de_facto_states_whose_edge_is_dashed_are_in_the_disputed_component(monkeypatch, tmp_path):
+    from src import disputed
+
+    store = _store(tmp_path, sources=_sources())
+    monkeypatch.setattr(disputed, "card_rows", lambda *a: [])
+    was = datastamp.disputed_component(store, parse_one("BRA"))
+    monkeypatch.setattr(boundaries, "NE_BREAKAWAY_UNITS", {"XAB": ("B35", "GEO", 41.0, 43.0)})
+    assert datastamp.disputed_component(store, parse_one("BRA")) != was
 
 
 def test_a_gb_swap_never_reaches_the_country_component(monkeypatch, tmp_path):

@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import functools
 import hashlib
 import io
 import re
@@ -48,7 +49,7 @@ import sys
 import time
 from pathlib import Path, PurePosixPath
 from typing import Callable, Iterable
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 from . import assets, datasets, fotw, government, keys, safewrite
 from .config import DEFAULT_ASSETS_DIR
@@ -89,6 +90,9 @@ RECIPE_KEYS = (*government.RECIPE_REQUIRED, *government.RECIPE_EMBLEM, *governme
                "ratio_basis", "field_basis", "emblem_tint", "rotation", "steps", "corroboration", "description")
 SUFFIXES = frozenset("." + e for e in assets.ASSET_EXTENSIONS)
 _CITE = re.compile(r"\bweb:[0-9a-f]{16}\b")
+#: The indexes that say which address a stored page is from, in the fetched stores and as the data repo publishes them.
+PAGE_STORES = ("web", "fotw")
+_CAPTURE = re.compile(r"^https?://web\.archive\.org/web/\d+[a-z_]*/")
 _BOX = re.compile(r"\s*(\d+),(\d+),(\d+),(\d+)(?![\d.])")
 _WIKI_FILE = re.compile(r"https://([a-z-]+\.wik[a-z]+\.org)/(?:wiki/|w/index\.php\?title=)[^/:]+:([^&]+)")
 _SHORT_COLOUR = re.compile(r"#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])\b")
@@ -130,6 +134,42 @@ def own_path(label: str) -> str:
 
 # ---------------------------------------------------------------------------- what a row says
 
+def _site(address: str) -> str:
+    """The host an address is on, a Wayback capture's being that of the page captured."""
+    return (urlsplit(_CAPTURE.sub("", address)).hostname or "").removeprefix("www.")
+
+
+@functools.lru_cache(maxsize=4)
+def _page_sites(indexes: tuple[tuple[Path, int], ...]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for path, _changed in indexes:
+        for row in read_table(path)[1]:
+            sha = row.get("sha") or row.get("sha16")
+            if sha:
+                out.setdefault(f"web:{sha}", _site(row["url"]))
+    return out
+
+
+def page_sites() -> dict[str, str]:
+    """``cite -> the site its stored page is from``."""
+    paths = [root / name / "index.tsv" for root in (datasets.path("."), datasets.tables("mirrors")) for name in PAGE_STORES]
+    return _page_sites(tuple((path, path.stat().st_mtime_ns) for path in paths if path.exists()))
+
+
+def page_cite(row: dict) -> str:
+    """The cite of the page a picture was taken from. A credit may cite other pages too, a law or a council's own site: the
+    page is the one on the picture's own site. Nothing where several are cited and none is known to be from there."""
+    note = row.get("note", "")
+    said = _CITE.search(government.parse_recipe(note).get("original_cite", ""))
+    if said:
+        return said.group()
+    cites = [c for c in dict.fromkeys(_CITE.findall(note)) if c != fotw.TERMS_CITE]
+    if len(cites) < 2:
+        return "".join(cites)
+    sites, own = page_sites(), _site(row.get("source", ""))
+    return next((c for c in cites if own and sites.get(c) == own), "")
+
+
 def public_note(layer: str, row: dict) -> str:
     """The part of an attribution row's note a build asks for (`government.row_problems`), and no more."""
     note = row.get("note", "")
@@ -139,8 +179,8 @@ def public_note(layer: str, row: dict) -> str:
         # `#111` reads as an issue's number: a colour is written out in full.
         return government.recipe_note({k: _SHORT_COLOUR.sub(r"#\1\1\2\2\3\3", v) for k, v in kept.items()})
     if layer in (government.GOVERNMENT_LAYER, fotw.IMAGES_LAYER):
-        cite = _CITE.search(recipe.get("original_cite", "")) or _CITE.search(note)
-        return f"page {cite.group()}" if cite else ""
+        cite = page_cite(row)
+        return f"page {cite}" if cite else ""
     return ""
 
 
@@ -260,7 +300,7 @@ def wiki_file(source: str) -> tuple[str, str] | None:
 
 
 def wiki_versions(wanted: dict[tuple[str, str], set[str]], get: Callable | None = None,
-                  pause: float = 1.0) -> dict[tuple[str, str], dict[str, dict]]:
+                  pause: float = 6.0) -> dict[tuple[str, str], dict[str, dict]]:
     """``(host, name) -> sha1 -> {address, version}`` for the files ``wanted``, each with the hashes looked for: today's
     version of every file, fifty to a request, then the history of those whose hash it is not."""
     if get is None:

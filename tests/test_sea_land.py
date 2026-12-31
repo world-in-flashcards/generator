@@ -30,6 +30,9 @@ class Store:
     def land_area_km2(self, code):
         return self.land_km2
 
+    def _country_of(self, code):
+        return str(code).split(".")[0]
+
 
 CFG = RunConfig(eez_path="x", eez_mode="always", eez_max_land_km2=10_000)
 GAZA_SEA = box(34.0, 31.3, 34.1, 31.4)        # ~100 km2 of sea against 6,000 km2 of land

@@ -819,17 +819,33 @@ def licence_label(licence: str) -> str:
     return text.strip()
 
 
+def cut_out(row: dict) -> str:
+    """What this project cut the picture out of, or ``""`` where nothing was cut or the credit already says it.
+
+    The recipe names it: a page of a document, or what its box is a box of (`189,81,411,293 of the 600x360 flag`)."""
+    from . import government
+
+    recipe = government.parse_recipe(row.get("note", ""))
+    if recipe.get("kind") != government.CROPPED or "by World in Flashcards" in row.get("credit", ""):
+        return ""
+    whole = re.search(r" of the \S+ (flag|page)\b", recipe.get("box", ""))
+    if recipe.get("page") or whole and whole[1] == "page":
+        return "cut out of a page of the document"
+    return f"cut out of the {whole[1] if whole else 'original'}"
+
+
 def with_terms(line: str, row: dict, keyline: bool, masked: bool) -> str:
     """A non-FOTW picture's `source` line with its licence named and our changes to it stated.
 
     A CC BY or CC BY-SA licence asks for its name beside the credit and for any change to be indicated
     (the 4.0 legal code's s. 3(a)(1)(A)(iii) and (B)); every row names its licence, so every picture shows
-    it, whatever it is. The changes are this project's own: the grey keyline every newly sourced flag gets,
-    and the card's name painted out of the question's copy. A FOTW picture keeps its own line
-    (:func:`src.fotw.source_line`): FOTW's terms are the deck description's, and its keyline and masks
-    were ruled presentation, not alteration (2026-10-19 by Jens Nordmark (@nordmarj))."""
+    it, whatever it is. The changes are this project's own: a picture cut out of another (:func:`cut_out`),
+    the grey keyline every newly sourced flag gets, and the card's name painted out of the question's copy. A
+    FOTW picture keeps its own line (:func:`src.fotw.source_line`): FOTW's terms are the deck description's, and
+    its keyline and masks were ruled presentation, not alteration (2026-10-19 by Jens Nordmark (@nordmarj))."""
     terms = [t for t in (licence_label(row.get("licence", "")),) if t]
-    changes = [c for c, on in (("keyline added", keyline), ("name masked on the question", masked)) if on]
+    cut = cut_out(row)
+    changes = [c for c, on in ((cut, cut), ("keyline added", keyline), ("name masked on the question", masked)) if on]
     if changes:
         terms.append("changes: " + ", ".join(changes))
     if not terms:

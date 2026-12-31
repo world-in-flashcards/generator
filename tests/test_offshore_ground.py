@@ -28,11 +28,14 @@ def _gadm(rows: dict[str, object]) -> gpd.GeoDataFrame:
 
 REAL_PARTS = dict(boundaries.GADM_MISFILED_PARTS)
 REAL_DROPPED = dict(boundaries.GADM_GROUND_DROPPED)
+# The tests that read the real files keep the real tables.
+REAL_FILES = ("test_the_offshore_ground_is_drawn_where_it_is",
+              "test_islands_and_outlines_gadm_files_under_a_neighbour_are_on_their_own_unit")
 
 
 @pytest.fixture(autouse=True)
 def empty_tables(request, monkeypatch):
-    if request.node.name == "test_the_offshore_ground_is_drawn_where_it_is":
+    if request.node.name in REAL_FILES:
         return
     monkeypatch.setattr(boundaries, "GADM_MISFILED_GROUND", {})
     monkeypatch.setattr(boundaries, "GADM_MISFILED_PARTS", {})
@@ -118,3 +121,30 @@ def test_the_offshore_ground_is_drawn_where_it_is():
     assert shape("BZ-BZ").covers(Point(-87.9659, 17.91598))                             # San Pedro
     assert shape("HR-01").covers(Point(16.07556, 45.7125))                              # Velika Gorica
     assert shape("KW-KU").covers(Point(48.33472, 29.44056))                             # Failaka
+
+
+def test_islands_and_outlines_gadm_files_under_a_neighbour_are_on_their_own_unit():
+    """On the real files: each place lies in its own unit and in no other of its country's."""
+    from src.config import RunConfig
+
+    cfg = RunConfig.load(Path("config.toml"))
+    countries = ("ARE", "BLZ", "CPV", "MMR", "NCL", "PNG", "SLB", "TON")
+    if not all((Path(cfg.data_dir) / f"gadm41_{iso3}.gpkg").exists() for iso3 in countries):
+        pytest.skip("GADM's files are not on disk")
+    store = boundaries.BoundaryStore.from_config(cfg, allow_download=False)
+
+    def units(iso3, lon, lat):
+        return [gid for gid, shape in store.adm1(iso3).geometry.items() if shape.covers(Point(lon, lat))]
+
+    assert units("TON", -175.63656, -15.60156) == ["TON.3_1"]        # Niuafo'ou
+    assert units("ARE", 54.2181, 25.23305) == ["ARE.6_1"]            # Sir Abu Nu'ayr
+    assert units("BLZ", -88.36013, 16.5104) == ["BLZ.5_1"]           # Placencia Caye, Stann Creek
+    assert units("CPV", -23.50737, 14.90765) == ["CPV.7_1"]          # Ilhéu de Santa Maria, Praia
+    assert units("PNG", 159.45926, -4.60727) == ["PNG.1_1"]          # Nukumanu Atoll
+    assert store.adm1("SLB").geometry["SLB.7_1"].bounds[3] < -5.0    # Ontong Java, and nothing north of it
+    assert units("SLB", 159.70055, -5.47555) == ["SLB.7_1"]
+    for lon, lat in ((168.9529, -22.5956), (171.35557, -22.34335), (172.08577, -22.39562)):
+        assert units("NCL", lon, lat) == []                          # Walpole, Matthew and Hunter
+    for lon, lat in ((96.12972, 19.745), (96.20742, 19.7381), (96.10998, 19.63606)):
+        assert units("MMR", lon, lat) == ["MMR.10_1"]                # Naypyidaw, Pyinmana, Lewe
+    assert units("CPV", -24.29343, 14.89054) == ["CPV.13_1"]         # Cova Figueira
