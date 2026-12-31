@@ -10,6 +10,7 @@ It writes a folder on this disk and uploads nothing. The layout:
     ``releases/<id>/index.json``        one small row per region, currency and water: the side menu, search, lists
     ``releases/<id>/entities/<key>.json``  everything about one region, currency or water, its `#why` included
     ``releases/<id>/maps.json``         the maps to browse by: per country and level, per M49 region
+    ``releases/<id>/sources.json``      every site the pages link to, for the credits page: ``[site, uses, cites]``
     ``releases/<id>/thumbs/<key>.webp``  the first flag, else the first emblem, small, for lists
     ``releases/<id>/media.json``        a file's name in the deck -> ``media/<sha256>.<ext>``
     ``media/<sha256>.<ext>``            every file the deck ships, stored once under its hash
@@ -50,7 +51,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Iterable
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 from PIL import Image
 
@@ -259,7 +260,11 @@ def why_tokens(text: str, resolver: citations.Resolver) -> list:
             out += [piece[pos:match.start()], list(links[0])]
             pos = match.end()
         out.append(piece[pos:])
-    return each_once([token for token in out if token])
+    out = each_once([token for token in out if token])
+    # The tables open the reason for a value left blank with the blank's own sign, "`-`, it lies between ...".
+    if len(out) > 1 and out[0] == {"q": "-"} and isinstance(out[1], str) and out[1].startswith(", "):
+        out[:2] = [out[1][2:3].upper() + out[1][3:]]
+    return out
 
 
 def reasons(cell: str, resolver: citations.Resolver) -> dict[str, list]:
@@ -292,6 +297,59 @@ def picture_credit(line: str) -> dict:
     if kept := [c.strip() for c in changes.split(",") if c.strip() and "masked" not in c]:
         credit["changes"] = ", ".join(kept)
     return credit
+
+
+_ARCHIVED = re.compile(r"/web/\d+[a-z_]*/(?=https?:/)")
+# What stands between a country's own ending and a site's name (`gov.uk`, `co.za`), and the hosts whose subdomains are
+# different people's sites.
+_SHARED = re.compile(r"(?:ac|co|com|edu|go|gob|gok|gouv|gov|govmu|govt|gr|gub|gv|idv|info|jus|leg|lg|mil|ne|net|nic|nom|or|org|"
+                     r"parliament|sch)\.[a-z]{2}|[a-z]{2}\.(?:ca|it|ua|us)")
+_HOSTED = ("blogspot.com", "wordpress.com", "neocities.org", "github.io", "amazonaws.com", "tripod.com", "weebly.com", "wixsite.com")
+_LINKED = re.compile(r'https?://[^\s"<>]+')
+
+
+def site(url: str) -> str:
+    """The site a link leads to, as the credits page names it: a DOI and a repository in full, an archived page by its own
+    site, any other without its subdomain, so that every language of Wikipedia is one site."""
+    if archived := _ARCHIVED.search(url):
+        url = re.sub(r"^(https?):/+", r"\1://", url[archived.end():])
+    parts = urlsplit(unquote(url))
+    host = re.sub(r"^www\d?\.(?=.*\.)", "", (parts.hostname or "").lower())
+    path = [part for part in parts.path.split("/") if part]
+    if host == "doi.org":
+        return "/".join([host, *path])
+    if host in ("github.com", "raw.githubusercontent.com") and len(path) > 1:
+        return "/".join(["github.com", *path[:2]])
+    if host.endswith(_HOSTED) or host.replace(".", "").isdigit():
+        return host
+    if host.endswith(".service.gov.uk"):                # the British government's own site serves its files from there
+        return "gov.uk"
+    labels = host.split(".")
+    return re.sub(r"^www\.(?=.*\.)", "", ".".join(labels[-3 if _SHARED.fullmatch(".".join(labels[-2:])) else -2:]))
+
+
+def sources_of(pages: dict[str, dict]) -> list[list]:
+    """``[site, uses, cites]`` of every site the pages link to, by name. ``uses`` counts the pages with a value, a map, a
+    picture or a recording credited to it, ``cites`` those that name it in a reason only."""
+    uses: dict[str, int] = {}
+    cites: dict[str, int] = {}
+    for page in pages.values():
+        reasons_only = {key: page[key] for key in ("why", "noImage") if key in page}
+        texts = ({key: value for key, value in page.items() if key not in reasons_only}, reasons_only)
+        used, cited = ({site(url) for text in _strings(part) for url in _LINKED.findall(html.unescape(text))} for part in texts)
+        for name in used:
+            uses[name] = uses.get(name, 0) + 1
+        for name in cited - used:
+            cites[name] = cites.get(name, 0) + 1
+    return [[name, uses.get(name, 0), cites.get(name, 0)] for name in sorted(uses.keys() | cites.keys()) if name]
+
+
+def _strings(value) -> Iterable[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, dict)):
+        for part in value.values() if isinstance(value, dict) else value:
+            yield from _strings(part)
 
 
 def audio_of(note: dict, media: dict[str, str], lines: list[str]) -> dict[str, list]:
@@ -757,7 +815,8 @@ def publish(deck: Path, out: Path, repo: Path) -> str:
                           [release.water_row(note, pages[note["key"]]) for note in release.waters])
 
     files = {f"entities/{key}.json": packed(page) for key, page in pages.items()}
-    files |= {"maps.json": packed(maps), "index.json": packed(index), "media.json": packed(media)}
+    files |= {"maps.json": packed(maps), "index.json": packed(index), "media.json": packed(media),
+              "sources.json": packed(sources_of(pages))}
     files |= {f"thumbs/{key}.webp": (out / "thumbs" / f"{key}.webp").read_bytes() for key in thumb_files(release.notes).values()}
     name = f"{date.fromtimestamp((deck / PACKAGE).stat().st_mtime).isoformat()}-{fingerprint(files)}"
     folder = out / "releases" / name

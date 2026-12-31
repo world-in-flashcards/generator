@@ -88,6 +88,38 @@ def test_a_cite_that_should_have_a_link_and_has_none_stays_as_written():
     assert r.unresolved == {"web": 1}
 
 
+def test_a_reason_for_a_blank_value_does_not_open_with_the_blanks_sign():
+    assert publish.why_tokens("`-`, it lies between several countries", resolver()) == ["It lies between several countries"]
+    assert publish.why_tokens("`-` in the source", resolver()) == [{"q": "-"}, " in the source"]
+
+
+@pytest.mark.parametrize("url, name", [
+    ("https://www.a.example/x?y=1", "a.example"),
+    ("https://web.archive.org/web/20200101000000/http://www.a.example/x", "a.example"),
+    ("https://web.archive.org/web/2020id_/https:/a.example/x", "a.example"),
+    ("https://doi.org/10.1/22", "doi.org/10.1/22"),
+    ("https://af.wikipedia.org/wiki/X", "wikipedia.org"),
+    ("https://laws.bahamas.gov.bs/x", "bahamas.gov.bs"),
+    ("https://www.anglesey.gov.uk/x", "anglesey.gov.uk"),
+    ("https://cdn.www.gob.pe/x", "gob.pe"),
+    ("https://assets.publishing.service.gov.uk/x", "gov.uk"),
+    ("https://someone.blogspot.com/x", "someone.blogspot.com"),
+    ("https://www.sg/x", "www.sg"),
+    ("https://www.provincia.cs.it/x", "provincia.cs.it"),
+    ("http://157.9.1.2/x", "157.9.1.2"),
+    ("https://raw.githubusercontent.com/who/what/main/x.csv", "github.com/who/what"),
+])
+def test_a_source_is_named_by_its_own_site(url, name):
+    assert publish.site(url) == name
+
+
+def test_the_sources_tell_what_is_used_from_what_a_reason_names():
+    pages = {"A": {"note": {"fields": {"source": '<a href="https://a.example/1">x</a>'}},
+                   "why": {"f": ["see ", ["y", "https://a.example/2"], ["z", "https://b.example/"]]}},
+             "B": {"noImage": {"flag": [["y", "https://a.example/3"]]}}}
+    assert publish.sources_of(pages) == [["a.example", 1, 1], ["b.example", 0, 1]]
+
+
 FEATURE = "overture:0123abcd-0123-4567-89ab-0123456789ab"
 
 
@@ -320,6 +352,14 @@ def test_a_release_holds_every_page_and_file_and_is_pointed_at(world):
         assert (world.out / path).read_bytes() == world.files[name]
     assert media["BE-VLG-m.svg"] == media["BE-VAN-m.svg"], "equal files are stored once"
     assert {p.stem for p in (world.release / "entities").iterdir()} == {"T1", "T2", "T3", "C1"}
+
+
+def test_a_release_lists_every_site_its_pages_link_to(world):
+    world.publish()
+    listed = {name for name, _, _ in world.read("sources.json")}
+    linked = {publish.site(url) for page in (world.release / "entities").glob("*.json")
+              for url in re.findall(r'https?://[^\s"<>\\]+', page.read_text(encoding="utf-8"))}
+    assert linked and listed == linked
 
 
 def test_the_index_has_a_row_for_every_card(world):
