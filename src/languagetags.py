@@ -156,6 +156,7 @@ Northern Sotho | nso | LATIN
 Northern Sámi | se | LATIN
 Norwegian | no | LATIN
 Nuosu | ii | YI
+Occitan | oc | LATIN
 Odia | or | ORIYA
 Oromo | om | LATIN
 Ossetian | os | CYRILLIC
