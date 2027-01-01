@@ -1980,12 +1980,15 @@ def row_problems(row: dict) -> list[str]:
 
 
 def source_line(row: dict) -> str:
-    """What a FOTW picture puts in a note's `source`: the image, its author and the site.
+    """What a FOTW picture puts in a note's `source`: the image, its author and the site, and for an emblem cut out of a
+    flag drawing that it is one (`CUT_CREDIT`).
 
     Every FOTW-layer picture a build ships passes through here (`assets.attribution_for`), so this is
     also where the build counts them against the 5% (:func:`note_shipped`)."""
     note_shipped(row.get("source", "") or row.get("file", ""))
-    return f"{row.get('source', '')} (image by {credit_line(contributor_of(row.get('credit', '')))})"
+    credit = _one_line(row.get("credit", ""))
+    cut = CUT_CREDIT if credit.endswith(CUT_CREDIT) else ""
+    return f"{row.get('source', '')} (image by {credit_line(contributor_of(credit))}{cut})"
 
 
 # ---------------------------------------------------------------------------- the 5% (2026-10-21)

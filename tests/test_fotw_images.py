@@ -43,6 +43,16 @@ def test_a_cut_emblem_says_it_is_one_after_the_site():
     assert fotw.contributor_of(fotw.credit_line("Jens Pattke") + " (something else)") == ""
 
 
+def test_the_note_of_a_cut_emblem_says_it_is_one_and_the_site_reads_it_back():
+    from src import publish
+
+    cut = good_row(credit=fotw.credit_line("Jens Pattke") + fotw.CUT_CREDIT)
+    flag, emblem = fotw.source_line(good_row()), fotw.source_line(cut)
+    assert emblem == flag.removesuffix(")") + fotw.CUT_CREDIT + ")" and fotw.CUT_CREDIT not in flag
+    assert publish._credit_line("emblem1", cut, [flag, emblem]) == emblem
+    assert publish._credit_line("flag1", good_row(), [flag, emblem]) == flag
+
+
 @pytest.mark.parametrize("over, words", [
     ({"credit": ""}, "credit"),
     ({"credit": "Jens Pattke"}, "credit"),                       # the site is not quoted
