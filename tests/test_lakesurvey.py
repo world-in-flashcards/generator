@@ -294,7 +294,7 @@ def test_every_rule_row_says_it_passes_the_rule():
     have been derived is a hand edit wearing the rule's mark."""
     excluded_ids = set(lakesurvey.EXCLUDED)
     for lake, row in _rule_rows().items():
-        assert "Jens Nordmark (@nordmarj)" in row["reason"], lake
+        assert f"{RULE_MARK} of {lakesurvey.RULE_DATE}" in row["reason"], lake
         got = _FIGURES.search(row["evidence"])
         assert got, (lake, row["evidence"][:200])
         assert int(got["ne"]) < 50 and int(got["land"]) >= 50, lake

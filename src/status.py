@@ -41,7 +41,8 @@ from . import judgements as _judgements
 from .text import fold_tight
 
 # Cards whose status is not "<category> of <country>", so it is typed and both fills leave it: a territory two
-# countries claim, whose status names both, and England's ceremonial counties, whose status names England.
+# countries claim, whose status names both, and the United Kingdom's ceremonial counties, council areas, counties, county
+# boroughs and districts, whose status names England, Scotland, Wales or Northern Ireland.
 # The rows: assets/notes/card_rulings.tsv, rows `status-kept`.
 KEPT = _judgements.loaded()['status.KEPT']
 

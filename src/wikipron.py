@@ -896,7 +896,7 @@ def why_text(h: Half, today: str) -> str:
         for w in h.words)
     lead = f"the {h.language} half " if h.label else ""
     text = (f"{lead}joined word by word {today} from {h.native_field}: {words}; {VERSION} as the index "
-            f"(ruled 2026-10-18 and 2026-10-20 by Jens Nordmark (@nordmarj))")
+            f"(rules of 2026-10-18 and 2026-10-20)")
     if h.left_out:
         text += f"; the type word the card keeps ({h.left_out}) is not pronounced (ruled 2026-09-15)"
     if h.type_pronounced:

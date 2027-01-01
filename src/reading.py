@@ -172,7 +172,12 @@ What is written
 Every fill and correction lands in `imported.tsv` and declares its country and group
 ``imported`` in `status.toml` - factual: the cell exists and no person has checked it. An open
 question on a cell this writes is closed - ``resolved`` for a value written, ``not-a-problem``
-where the page supports the value already there - and a settled one is never touched.
+where the page supports the value already there. **A settled one is raised again by better evidence**,
+a person's decision too (ruled 2027-01-01 by Jens Nordmark (@nordmarj)): a ruling this would refuse, or a
+``question``, whose ``note`` starts with ``better:`` and says why the evidence outweighs what the cell was
+decided on, and whose page or quote the earlier record does not hold. The row opens again with the earlier
+verdict in its note, and nothing on the card moves until it is answered. Any other contradiction of a
+settled question is listed in the report and changes nothing.
 """
 
 from __future__ import annotations
@@ -921,9 +926,12 @@ def plan(rulings: list[Ruling], header: list[str], rows: list[list[str]],
         out.changes.append(Change(r.code, r.field, kind, old, value, why, r,
                                   claimed=claimed if claimed and claimed != kind else ""))
 
-    out.questions, out.question_moves = _questions(out.changes, asked, existing, pages, today, source,
-                                                   closes)
-    out.notices = _notices(out.changes)
+    def reason_of(r: Ruling) -> str:
+        return reasons(r.code).get(r.field, "") if r.code in row_of else ""
+
+    out.questions, out.question_moves, stands = _questions(out.changes, asked, existing, pages, today, source,
+                                                           closes, reason_of)
+    out.notices = _notices(out.changes) + stands
     for r in closes:
         if not any(what == CLOSED and after.key == r.key for what, _, after in out.question_moves):
             out.notices.append(f"{r.code} {r.field}: a close with no open question to close - "
@@ -1004,15 +1012,27 @@ def _blank(r: Ruling, old: str, earlier: str, src: str, note: str, today: str, s
     out.changes.append(Change(r.code, r.field, BLANKED, old, notedata.SENTINEL, why, r))
 
 
-# What a close did to its question, in `Plan.question_moves`.
+# What a close did to its question, in `Plan.question_moves`, and what better evidence did to a settled one.
 CLOSED = "closed"
+REOPENED = "reopened"
+BETTER = re.compile(r"\s*better\s*:\s*(?=\S)", re.IGNORECASE)
 
 
-def _questions(changes, asked, existing, pages, today, source, closes=()):
+def _unseen(r: Ruling, record: str) -> bool:
+    """Whether the ruling brings evidence the record of a decision does not hold: a page it never cites, in any
+    revision, or words it does not quote."""
+    record = _clean(record)
+    return (any(c.split("@", 1)[0] not in record for c in r.cites)
+            or bool(r.quote) and _clean(r.quote) not in record)
+
+
+def _questions(changes, asked, existing, pages, today, source, closes=(), reason_of=lambda r: ""):
     """The question file after the reading, and every row it moved. A ``close`` is applied last,
-    so the evidence another ruling appends to the same question lands before its verdict."""
+    so the evidence another ruling appends to the same question lands before its verdict. ``reason_of`` gives the
+    `#why` of a ruling's cell, which with the question's own row is what the case was decided on."""
     by_key = {q.key: q for q in existing}
     moves: list[tuple[str, questions.Question | None, questions.Question]] = []
+    stands: list[str] = []
 
     for r, text, candidate, key in asked:
         key = key or r.key
@@ -1034,6 +1054,18 @@ def _questions(changes, asked, existing, pages, today, source, closes=()):
             if new != old:
                 by_key[key] = new
                 moves.append(("enriched", old, new))
+        elif BETTER.match(r.note) and _unseen(r, f"{old.question} {old.note} {reason_of(r)}"):
+            new = replace(old, question=_join(old.question, fresh.question), verdict=questions.OPEN,
+                          candidates=tuple(dict.fromkeys(old.candidates + fresh.candidates)),
+                          source=questions.JOIN.join(dict.fromkeys(questions.parts(old.source) + questions.parts(source))),
+                          note=_join(old.note, f"raised again {today} on better evidence, {read_by(r)}, "
+                                               f"after {old.verdict.strip()!r}: {fresh.note}"))
+            by_key[key] = new
+            moves.append((REOPENED, old, new))
+        else:
+            stands.append(f"{key[0]} {key[1]}: settled as {old.verdict.strip()!r}, and left so against "
+                          f"{evidence.quoted(candidate or '')} from {' '.join(r.cites) or 'no page'} - to raise it again, "
+                          f"start the note with 'better:' and bring a page or a quote its record does not hold")
 
     for c in changes:
         old = by_key.get((c.code, c.field))
@@ -1065,7 +1097,7 @@ def _questions(changes, asked, existing, pages, today, source, closes=()):
                       f"{_source(r, pages)}{note}"))
         by_key[old.key] = new
         moves.append((CLOSED, old, new))
-    return sorted(by_key.values(), key=lambda q: (q.code, q.field)), moves
+    return sorted(by_key.values(), key=lambda q: (q.code, q.field)), moves, stands
 
 
 def _join(note: str, more: str) -> str:

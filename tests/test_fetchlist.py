@@ -136,6 +136,16 @@ def test_a_reason_with_a_working_label_is_not_published_and_a_served_title_is(ho
         safewrite.write_text(tables / "mirrors/web/index.tsv", "sha\ttitle\twhy\n1\tA\tfor #62\n")
 
 
+def test_an_authors_e_mail_address_is_not_published(home):
+    data, tables = home
+    path = data / "audio/sources.tsv"
+    path.write_text("file\tcredit\nSWE-pa1.mp3\tA. Singer (a.singer@mail.example.com)\nSWE-pa2.mp3\tB @handle\n", encoding="utf-8")
+    assert fetchlist.update(None, cold=False, apply=True) == 0
+    rows = fetchlist.read_table(tables / "mirrors/audio/sources.tsv")[1]
+    assert [r["credit"] for r in rows] == ["A. Singer (an e-mail address)", "B @handle"]
+    assert "a.singer@" in path.read_text(encoding="utf-8")
+
+
 def test_every_listed_source_has_an_address():
     for label, how in ((GADM, "url"), ("data/boundaries/ne_10m_lakes/ne_10m_lakes.dbf", "url"),
                        ("data/boundaries/geoboundaries/geoBoundaries-BEL-ADM0.geojson", "url"),

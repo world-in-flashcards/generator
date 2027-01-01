@@ -175,8 +175,13 @@ def geoboundaries_attribution(iso3: str, level: int) -> str:
             f"geoBoundaries' ADM{level} file of {iso3} has no terms in GEOBOUNDARIES_TERMS: read its "
             f"`boundarySource` and `boundaryLicense` from {GEOBOUNDARIES_API.replace('ADM1', f'ADM{level}').format(iso3=iso3)}"
         )
+    return _geoboundaries_credit(iso3, level, terms)
+
+
+def _geoboundaries_credit(iso3: str, level: int, terms: tuple[str, str]) -> str:
     source, licence = terms
     return f"{GEOBOUNDARIES_ATTRIBUTION}; {iso3} ADM{level} from {source} ({licence})"
+
 
 # Overture Maps' divisions, read from the local mirror `src.overture` pulls (never fetched
 # here): regions carry ISO 3166-2 codes, and the set is current where every other dataset is
@@ -185,6 +190,22 @@ OVERTURE_ATTRIBUTION = (
     "Overture Maps Foundation, divisions theme (© OpenStreetMap contributors, ODbL-1.0; "
     "Esri Community Maps, CC0-1.0), https://overturemaps.org/"
 )
+# Overture takes some countries' divisions whole from a geoBoundaries file, each row's `sources` naming it, and a card
+# that draws one credits that file too, with its source and licence as geoBoundaries' own catalogue gives them (the
+# United Kingdom's counties, Papua New Guinea's districts). (ISO3, level) -> (source, licence), the level Overture's:
+# 1 its regions, 2 its counties. A country and level a card reads is listed exactly where the release's rows name
+# geoBoundaries, so a new release is measured again (`tests/test_overture_credits.py`).
+# The rows: assets/notes/source_terms.tsv, rows `ovt`.
+OVERTURE_GEOBOUNDARIES_TERMS: dict[tuple[str, int], tuple[str, str]] = _JUDGEMENTS['OVERTURE_GEOBOUNDARIES_TERMS']
+
+
+def overture_credits(iso3: str, level: int) -> list[str]:
+    """The credits of Overture's divisions of ``iso3`` at ``level`` (1 its regions, 2 its counties): Overture's own, and
+    the geoBoundaries file's they were taken from where they were (`OVERTURE_GEOBOUNDARIES_TERMS`)."""
+    terms = OVERTURE_GEOBOUNDARIES_TERMS.get((iso3, level))
+    return [OVERTURE_ATTRIBUTION] + ([_geoboundaries_credit(iso3, level, terms)] if terms else [])
+
+
 # A region Overture carries without an ISO 3166-2 code has no identity here, and a set missing
 # one would be silently incomplete - so it is refused, unless it is named in this table as not
 # a first-level unit at all. Keyed on the Wikidata item, a fact about the thing itself.
@@ -2434,13 +2455,13 @@ def gadm_overture_credits(iso3: str) -> list[str]:
     (`GADM_BORDER_FROM_OVERTURE`) or an island (`GADM_ISLANDS_FROM_OVERTURE`), its divisions and its `base` land each
     under its own credit."""
     sources = {source for source, _points in gadm_island_entries(iso3, 1).values()}
+    counties = bool(gadm_border_entries(iso3, 1)) or any(source != GADM_ISLANDS_LAND for source in sources)
     added = any(entry[0] == iso3 for entry in GADM_ADDED.values())
     divisions = (added or any(r.split(".")[0] == iso3 for r in GADM_GROUND_MOVED)
                  or any(entry[0] == iso3 for entry in GADM_DIVIDED.values())
-                 or bool(gadm_border_entries(iso3, 1))
-                 or any(source != GADM_ISLANDS_LAND for source in sources))
-    return ([OVERTURE_ATTRIBUTION] if divisions else []) + ([OVERTURE_LAND_ATTRIBUTION]
-                                                            if added or GADM_ISLANDS_LAND in sources else [])
+                 or counties)
+    return _unique([*(overture_credits(iso3, 1) if divisions else []), *(overture_credits(iso3, 2) if counties else []),
+                    *([OVERTURE_LAND_ATTRIBUTION] if added or GADM_ISLANDS_LAND in sources else [])])
 
 
 def island_land_boxes(entries: dict) -> list[tuple[float, float, float, float]]:
@@ -5921,9 +5942,9 @@ class BoundaryStore:
             # The recognised unit's own source, whichever its country uses.
             country = self._country_of(unit.source)
             source = self.subdivision_source(country)
-            sources = [geoboundaries_attribution(country, 1) if source == "gb" else
-                       {"ovt": OVERTURE_ATTRIBUTION, "gadm": gadm_attribution(country)}.get(source, NE_ATTRIBUTION),
-                       NE_ATTRIBUTION]
+            sources = _unique([*([geoboundaries_attribution(country, 1)] if source == "gb" else
+                                 overture_credits(country, 1) if source == "ovt" else
+                                 [gadm_attribution(country)] if source == "gadm" else []), NE_ATTRIBUTION])
         parent = ""
         try:
             parent = _text(self._country_row(unit.claimant).get("NAME_EN"))
@@ -6024,7 +6045,7 @@ class BoundaryStore:
         name, category = TIER_JOINED[code.value][:2]
         dataset = JOINED_SOURCES[TIER_UNITS[code.value]]
         return self._area_record(code, name, category, self.joined_frame(code.country).loc[code.value].geometry,
-                                 GADM_ATTRIBUTION if dataset == "gadm" else OVERTURE_ATTRIBUTION)
+                                 *([GADM_ATTRIBUTION] if dataset == "gadm" else overture_credits(code.country, 2)))
 
     def _disputed_area_record(self, code: RegionCode) -> RegionRecord:
         """An other-area card that is a claim (`TIER_CLAIMS`): the disputed area's own polygon, the table's name and
@@ -6052,7 +6073,7 @@ class BoundaryStore:
         return area
 
     def _area_record(self, code: RegionCode, name: str, category: str, ground: BaseGeometry,
-                     credit: str) -> RegionRecord:
+                     *credits: str) -> RegionRecord:
         """The record of an other-area card that is one polygon of a dataset, filed under its country."""
         parent = ""
         try:
@@ -6061,7 +6082,7 @@ class BoundaryStore:
             pass
         return RegionRecord(
             code=code, name_en=name, name_native="", category=category, admin=parent,
-            continent=self._continent_of(code.country), geometry=make_valid(ground), sources=[credit],
+            continent=self._continent_of(code.country), geometry=make_valid(ground), sources=list(credits),
             sovereign_code=code.country,
         )
 
@@ -6102,7 +6123,7 @@ class BoundaryStore:
         gap_sources = []
         for gap in secondlevel.gaps_of(code.country):
             if gap.dataset != unit.dataset:
-                gap_sources.append(self._gap_attribution(code.country, gap.dataset))
+                gap_sources += self._gap_credits(code.country, gap.dataset)
         # A card drawn as several of the dataset's units has no name there: the table's, which `regions.tsv` adjudicates.
         several = len(unit.units) > 1
         named = secondlevel.JOINED_UNIT_NAMES.get(code.value, "")
@@ -6120,7 +6141,8 @@ class BoundaryStore:
                 admin=parent,
                 continent=self._continent_of(code.country),
                 geometry=row.geometry,
-                sources=_unique([OVERTURE_ATTRIBUTION, *self._county_repair_sources(code.country), *gap_sources]),
+                sources=_unique([*overture_credits(code.country, unit.level),
+                                 *self._county_repair_sources(code.country), *gap_sources]),
             )
         if unit.dataset == "cod":
             from . import codab
@@ -6152,19 +6174,20 @@ class BoundaryStore:
             geometry=row.geometry,
             # Border ground from Overture draws its line on every card of the tier, as on the first level.
             sources=_unique([gadm_attribution(code.country),
-                             *([OVERTURE_ATTRIBUTION] if gadm_border_entries(code.country, n) else []), *gap_sources]),
+                             *(overture_credits(code.country, 2) if gadm_border_entries(code.country, n) else []),
+                             *gap_sources]),
         )
 
-    def _gap_attribution(self, iso3: str, dataset: str) -> str:
-        """The credit of a dataset `second_level_gaps.tsv` reads a gap from."""
+    def _gap_credits(self, iso3: str, dataset: str) -> list[str]:
+        """The credits of a dataset `second_level_gaps.tsv` reads a gap from."""
         if dataset == "cod":
             from . import codab
 
-            return codab.ATTRIBUTION
+            return [codab.ATTRIBUTION]
         if dataset == "ovt":
-            return OVERTURE_ATTRIBUTION
+            return overture_credits(iso3, 2)
         if dataset == "gadm":
-            return gadm_attribution(iso3)
+            return [gadm_attribution(iso3)]
         raise LookupError(f"{iso3}: a second-level gap read from {dataset!r}, which has no credit here")
 
     def _adm2_record(self, code: RegionCode) -> RegionRecord:
@@ -6394,6 +6417,7 @@ class BoundaryStore:
     def _admin1_ovt_record(self, code: RegionCode, gdf: gpd.GeoDataFrame | None = None) -> RegionRecord:
         """A card Overture draws: from its regions (`admin1_ovt`), or ``gdf``, its counties as a first level
         (`admin1_ovt2`)."""
+        level = 1 if gdf is None else 2
         gdf = self.admin1_ovt(code.country) if gdf is None else gdf
         if code.value not in gdf.index:
             raise LookupError(f"no first-level subdivision {code.value} in Overture for {code.country}")
@@ -6403,8 +6427,9 @@ class BoundaryStore:
             parent = _text(self._country_row(code.country).get("NAME_EN"))
         except LookupError:  # pragma: no cover - a subdivision without its country
             pass
-        sources = ([OVERTURE_ATTRIBUTION, OVERTURE_LAND_ATTRIBUTION]
-                   if code.country in self.subdivision_overture_land else [OVERTURE_ATTRIBUTION])
+        sources = overture_credits(code.country, level)
+        if code.country in self.subdivision_overture_land:
+            sources.append(OVERTURE_LAND_ATTRIBUTION)
         if any(c.split("-")[0] == code.value.split("-")[0] for c in OVERTURE_UNITS_CUT):
             # Every card of a country with a unit cut by COD-AB's polygons draws COD-AB's lines among
             # its own or its siblings', so the licence trail names it too.

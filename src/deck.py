@@ -71,7 +71,8 @@ SOURCES_LIST = """
 <ul>
 <li>Natural Earth - public domain - https://www.naturalearthdata.com/</li>
 <li>GADM 4.1 - https://gadm.org/; Austria's data the Government of Austria's, CC BY-SA 2.0</li>
-<li>geoBoundaries (gbOpen) - each country's file under its own licence (CC BY, CC BY-SA, ODbL or public domain),
+<li>geoBoundaries (gbOpen) - each country's file under its own licence (CC BY, CC BY-SA, ODbL, the Open Government
+Licence or public domain),
 named on its cards - https://www.geoboundaries.org/</li>
 <li>Overture Maps Foundation, divisions and base (OpenStreetMap contributors, ODbL 1.0; Esri Community Maps, CC0) -
 https://overturemaps.org/</li>

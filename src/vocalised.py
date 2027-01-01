@@ -920,7 +920,7 @@ def why_text(w: dict, today: str) -> str:
     half = "the Arabic half " if w["label"] else ""
     return (f"{half}derived from a sourced vocalisation {today}: {what}; the Modern Standard Arabic rules, "
             f"measured {srate} exact on the {sn} sourced names whose IPA is Standard Arabic and {rate} on all {n}; "
-            f"a sourced IPA replaces it (adopted 2026-10-21 by Jens Nordmark (@nordmarj))"
+            f"a sourced IPA replaces it (adopted 2026-10-21)"
             + ("; the type word the card keeps is not pronounced (ruled 2026-09-15)" if w["dropped"] else ""))
 
 

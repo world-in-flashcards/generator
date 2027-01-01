@@ -162,17 +162,20 @@ def test_the_recompose_leaves_a_status_kept_as_typed(monkeypatch, tmp_path, caps
 # --- the committed file ----------------------------------------------------------------------------
 
 
-def test_the_ceremonial_counties_name_england():
+def test_a_unit_below_the_united_kingdoms_nations_names_its_nation():
     """Ruled 2026-12-29 by Jens Nordmark (@nordmarj), an exception to the rule that a status names the country: the 48
-    are kept as typed (`card_rulings.tsv`, `status-kept`), and each still says its own category."""
+    are kept as typed (`card_rulings.tsv`, `status-kept`), and each still says its own category. By the rule of 2026-12-31
+    the 65 council areas, counties, county boroughs and districts name Scotland, Wales and Northern Ireland alike."""
+    nation = {"ceremonial county": "England", "council area": "Scotland", "county": "Wales", "county borough": "Wales",
+              "district": "Northern Ireland"}
     kept = {code for code in status.KEPT if code.startswith("GB-")}
     if not kept:
         pytest.skip("the ceremonial counties are not in the tables")
-    assert len(kept) == 48
+    assert len(kept) == 48 + 65
     path = datasets.resolve("assets/notes/regions.tsv")
     for row in csv.DictReader(io.open(path, encoding="utf-8-sig"), delimiter="\t"):
         if row["code"] in kept:
-            assert row["status"] == f"{row['category']} of England", row["code"]
+            assert row["status"] == f"{row['category']} of {nation[row['category']]}", row["code"]
 
 
 def test_no_committed_level_one_status_contradicts_its_own_category_cell():
@@ -195,7 +198,7 @@ def test_no_committed_level_one_status_contradicts_its_own_category_cell():
         if "." not in code and "-" not in code:
             continue                                   # level 0
         if code in status.KEPT:
-            continue                                   # typed: it names both claimants, or England
+            continue                                   # typed: it names both claimants, or a nation of the United Kingdom
         if not (state.startswith(f"{category} of ") or state.startswith(f"{category} in ")):
             bad.append((code, category, state))
     assert not bad, f"{len(bad)} status cells ignore their row's category: {bad[:5]}"

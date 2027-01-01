@@ -302,7 +302,7 @@ HATAY_LINE = (16413, {"quad": "0.2578 0.6543 0.7559 0.6445 0.7578 0.7188 0.2598 
                       "score": "0.96", "kind": "detected", "use": "no",
                       "#note": "detected 2026-09-27; the line holds the name and other words, so the next row paints "
                                "the name alone; the name (name): spells `hatay` in `HATAY VALiLiGi`; left unpainted - "
-                               f"{maskcheck.NOT_THE_NAME}, ruled 2026-09-26 by Jens Nordmark (@nordmarj)"})
+                               f"{maskcheck.NOT_THE_NAME} (2026-09-26)"})
 HATAY_NARROWED = (16414, {"quad": "0.2617 0.6542 0.4609 0.6503 0.4629 0.7245 0.2637 0.7284", "text": "HATAY VALiLiGi",
                           "score": "", "kind": "narrowed", "use": "yes",
                           "#note": "narrowed 2026-09-27 from the line above to the name's span, the name (name): "

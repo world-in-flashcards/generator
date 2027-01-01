@@ -233,7 +233,7 @@ LOGO = re.compile(r"\blogo", re.IGNORECASE)
 # public-domain basis in the source country's law, or our own redraw replaces it.
 FAIR_USE = "Fair use"
 SET_ASIDE_NONFREE = ("a non-free upload to English Wikipedia; no unfree picture ships "
-                     "(ruled 2026-10-20 by Jens Nordmark (@nordmarj))")
+                     "(rule of 2026-10-20)")
 
 # **Public domain in the United States alone is not free enough**: every picture the deck ships
 # is shareable (ruled 2026-10-20 by Jens Nordmark (@nordmarj)), and there is no "too simple to
@@ -250,8 +250,7 @@ US_ONLY_CATEGORY = "Category:All free in US media"
 US_ONLY_TERMS = "public domain in the united states"
 US_ONLY_SHORT = re.compile(r"^PD-US(?:-?only)?$", re.IGNORECASE)
 SET_ASIDE_US_ONLY = ("public domain in the United States only; every picture shipped is shareable and "
-                     "there is no \"too simple to copyright\" route (ruled 2026-10-20 and 2026-10-21 by "
-                     "Jens Nordmark (@nordmarj))")
+                     "there is no \"too simple to copyright\" route (rules of 2026-10-20 and 2026-10-21)")
 
 # `assets/notes/choices.tsv`: the file a person chose for a region's flag or emblem, over what
 # Wikidata names - or one a reading put forward (`by` = `reading`), which only a person's

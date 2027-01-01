@@ -308,6 +308,35 @@ def test_a_value_written_resolves_an_open_question_and_leaves_a_settled_one(worl
     assert by[("FI-18", "placeOri")] == existing[1]
 
 
+def _decided(note="ruled 2026-09-20 by Jens Nordmark (@nordmarj) on wiki:en:10@400"):
+    return questions.Question("FI-18", "capitalEng", "which seat?", ("Helsinki",), source="capitals", opened="2026-09-14",
+                              verdict=questions.NOT_A_PROBLEM, note=note)
+
+
+def test_better_evidence_raises_a_settled_question_again_and_moves_nothing_else(world):
+    """Ruled 2027-01-01 by Jens Nordmark (@nordmarj): his word is not final either."""
+    p, _, _ = _plan(world, _rulings(world, ["FI-18", "capitalEng", "question", "Espoo", FI, "on Suomen maakunta",
+                                            "better: the region's own page"]), [_decided()])
+    q, = p.questions
+    assert q.verdict == questions.OPEN and q.candidates == ("Helsinki", "Espoo") and q.opened == "2026-09-14"
+    assert "ruled 2026-09-20" in q.note and "raised again 2026-09-25" in q.note and "after 'not-a-problem'" in q.note
+    assert p.question_moves == [(reading.REOPENED, _decided(), q)]
+    assert not [c for c in p.changes if c.kind in reading.WRITTEN]
+
+
+@pytest.mark.parametrize("note, record", [
+    ("the region's own page", ""),                                              # nobody says why it is better
+    ("better:", ""),
+    ("better: read again", " and wiki:fi:20@600 `on Suomen maakunta`"),          # what it was decided on
+    ("better: a newer revision", " and wiki:fi:20@599 `on Suomen maakunta`"),    # the same words, a newer revision
+])
+def test_a_settled_question_stands_against_what_is_no_better_and_the_report_says_so(world, note, record):
+    old = _decided("ruled 2026-09-20 on wiki:en:10@400" + record)
+    p, _, _ = _plan(world, _rulings(world, ["FI-18", "capitalEng", "question", "Espoo", FI, "on Suomen maakunta", note]), [old])
+    assert p.questions == [old] and not p.question_moves
+    assert [n for n in p.notices if n.startswith("FI-18 capitalEng: settled as 'not-a-problem', and left so")]
+
+
 def test_agreement_answers_an_open_question_as_not_a_problem(world):
     existing = [questions.Question("FI-18", "placeEng", "is the type word carried?",
                                    source="name-types", opened="2026-09-14")]

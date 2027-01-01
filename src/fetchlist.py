@@ -92,6 +92,16 @@ def _named(row: dict) -> str:
     return row.get("file") or ""
 
 
+#: An e-mail address: where a page names its author by one, the published credit says only that (ruled 2027-01-01 by Jens
+#: Nordmark (@nordmarj)).
+EMAIL = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _without_addresses(row: dict) -> dict:
+    credit = row.get("credit") or ""
+    return {**row, "credit": EMAIL.sub("an e-mail address", credit)} if EMAIL.search(credit) else row
+
+
 # The picture mirror of Flags of the World (`fotw/images/index.tsv`) is left out (ruled 2026-12-13 by Jens Nordmark
 # (@nordmarj)): no build reads it, and its captions are the site's text.
 MIRRORS = (
@@ -193,7 +203,7 @@ def flagged(columns: list[str], rows: list[dict], mirror: Mirror, cited: set[tup
     for row in rows:
         name = mirror.file(row)
         opened = bool(name) and (f"{datasets.PREFIX}/{folder(mirror)}/{name}".lower() in read or name in before)
-        out.append({**row, NEEDED: BUILD if opened else CITED if mirror.cite(row) in cited else ""})
+        out.append({**_without_addresses(row), NEEDED: BUILD if opened else CITED if mirror.cite(row) in cited else ""})
     return [*columns, NEEDED], out
 
 

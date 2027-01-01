@@ -116,7 +116,7 @@ RULE_MARK = "under the world lake rule"
 REASON = (
     "Natural Earth's 1:10m lakes layer {ne}, so the cards drew it as land; added from Overture's base "
     "water to the main map and the detail panel of every card on which the ordinary lake rule draws "
-    "it, " + RULE_MARK + " ruled " + RULE_DATE + " by Jens Nordmark (@nordmarj): at least "
+    "it, " + RULE_MARK + " of " + RULE_DATE + ": at least "
     f"{MIN_PX:g} px on some card, neither salt nor intermittent nor named for a salt pan or seasonal "
     "water, not river water, not mostly sea")
 
@@ -599,7 +599,7 @@ def rows_for(store, lakes: list[dict], polys, taken: set[str], t0: float) -> tup
             f"{lake['main']} main maps, {lake['detail']} detail panels")
         if lake["twins"]:
             evidence += (f"; Overture holds a second outline of nearly the same shore ({', '.join(lake['twins'])}), and the "
-                         f"one with the lower id counts (ruled 2026-12-30 by Jens Nordmark (@nordmarj))")
+                         f"one with the lower id counts (rule of 2026-12-30)")
         rows.append({
             "lake": name, "points": "; ".join(points), "cards": " ".join(lake["cards"]),
             "reason": REASON.format(ne=ne), "evidence": evidence,

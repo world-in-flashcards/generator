@@ -30,7 +30,8 @@ code  field  question  candidates  source  opened  verdict  note
 
 **Refreshing is additive.** A row whose `verdict` is filled is never rewritten, even if the
 underlying report still disagrees: that is a settled question, and the report disagreeing
-with a person is not news. A row still open has its candidates refreshed, because the
+with a person is not news. (A reading that brings better evidence is: it opens the row again,
+`reading.REOPENED`.) A row still open has its candidates refreshed, because the
 sources move. A question the reports no longer raise is *kept* and marked, never deleted -
 it may have gone away because somebody fixed it, and losing the record of that is losing
 the work.

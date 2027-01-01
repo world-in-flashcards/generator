@@ -195,7 +195,7 @@ def test_a_first_level_card_holding_no_unit_of_the_tier_is_a_gap_row(monkeypatch
                                   "that agree: GADM's own `CC_2`, which holds ARA,")
     assert "The unit lies 100.0% in the card and holds 100.0% of it, and no unit of FRA's second level lies in" \
         in gap["#why"]
-    assert "(ruled 2026-12-09 by Jens Nordmark (@nordmarj))" in gap["#why"]
+    assert "(rule of 2026-12-09)" in gap["#why"]
     # The unit is still left out of the tier, on the line it always had, and the two-value form is unchanged.
     assert "FRA.1.1_1: FR-ARA, a first-level card, no unit of the tier" in left_out
     assert secondlevel.measure(store, "FRA", "department", _routes("CC_2", "ne")) == (rows, left_out)
@@ -503,9 +503,9 @@ def test_a_unit_that_is_a_first_level_card_under_another_code_is_a_gap_and_no_un
         "GADM 4.1 level 2 unit FRA.1.1_1 is the first-level card FR-ARA under another code, by its ground: the unit "
         "lies 100.0% in the card and holds 100.0% of it, and no other unit of the dataset lies 90% in the card. The "
         "two routes that agree give the unit the code FR-01, not the card's: GADM's own `CC_2`, which holds 01,")
-    assert "(ruled 2026-12-08 by Jens Nordmark (@nordmarj): ground no second-level unit holds is a grey gap)" \
+    assert "(rule of 2026-12-08: ground no second-level unit holds is a grey gap)" \
         in gap["#why"]
-    assert gap["#why"].endswith("gets no line (ruled 2026-12-09 by Jens Nordmark (@nordmarj)).")
+    assert gap["#why"].endswith("gets no line (rule of 2026-12-09).")
     # The two tables as measured fit each other: the card is no unit's parent, its unit no unit of the tier.
     tier = secondlevel.parse(secondlevel.render_rows(rows))
     assert set(secondlevel.parse_gaps(secondlevel.render_gap_rows(gaps), tier=tier)) == {"FR-ARA"}

@@ -511,7 +511,7 @@ def test_a_motto_is_detected_but_only_the_name_is_painted(tmp_path, monkeypatch)
     rows = textmask.read_rows(table)
     assert [r["use"] for r in rows] == ["yes", "no"]
     assert "the name (name)" in rows[0]["#note"] and maskcheck.NOT_THE_NAME not in rows[0]["#note"]
-    assert maskcheck.NOT_THE_NAME in rows[1]["#note"] and "Jens Nordmark (@nordmarj)" in rows[1]["#note"]
+    assert f"{maskcheck.NOT_THE_NAME} ({textmask.NAME_RULE_DATE})" in rows[1]["#note"]
     # Left unpainted, it is no ruling on the name - the check still tests the claim - and no
     # re-read turns it back on for reading as lettering.
     assert not maskcheck.ruled_by_hand(rows[1])

@@ -7,6 +7,7 @@ their siblings layer on the country's other cards; every other card, and every r
 """
 
 import dataclasses
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -120,7 +121,7 @@ def test_the_committed_table_parses_and_names_only_live_codes():
     rows = boundaries.load_subdivision_water(TABLE)
     assert "TM-B" in rows                       # the card the ruling was made on
     for code, row in rows.items():
-        assert "Jens Nordmark (@nordmarj)" in row["reason"], code
+        assert re.search(r"\brul(?:e|ed|ing)\b[^;:]{0,20}\d{4}-\d\d-\d\d", row["reason"]) or "confirmed 2026-" in row["reason"], code
         assert row["water"] and row["evidence"], code
     # Live: every code is a first-level unit its country's configured dataset draws today, or one of its
     # second-level cards.

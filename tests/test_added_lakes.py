@@ -10,6 +10,7 @@ Overture polygon its point lands in - one polygon, or the card stops.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -305,7 +306,7 @@ def test_the_committed_table_names_the_ruled_lakes_and_cards():
     for code in ("MW-MH", "MW-PH", "MW-ZO", "CH-NW", "CH-OW", "CH-ZG", "MK-406", "CI-AB"):
         assert code in cards, code
     for lake, row in rows.items():
-        assert "Jens Nordmark (@nordmarj)" in row["reason"], lake
+        assert re.search(r"\brul(?:e|ed|ing)\b[^;:]{0,20}\d{4}-\d\d-\d\d", row["reason"]), lake
     # Live: every card is a code the configured datasets draw today.
     from src.config import RunConfig
 
@@ -348,7 +349,7 @@ def test_the_second_ruling_lakes_are_listed():
     for lake, card in SECOND_RULING.items():
         assert lake in rows, lake
         assert card in rows[lake]["_cards"], (lake, card)
-        assert "Jens Nordmark (@nordmarj)" in rows[lake]["reason"], lake
+        assert "2026-09-27" in rows[lake]["reason"], lake
 
 
 _LIVE: list = []

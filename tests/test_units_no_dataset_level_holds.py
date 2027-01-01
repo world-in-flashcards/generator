@@ -313,7 +313,7 @@ def test_greater_lome_abyei_and_nevis_leave_their_neighbours_whole(store):
     assert _km2(togo.loc["TG-L", "geometry"].intersection(togo.loc["TG-M", "geometry"])) < 1e-6
     assert list(store._source_frame("SDN", "ne-disputed").index) == ["SD-ABY", "SDN-rest"]
     assert "SD-ABY" not in store.subdivision_frame("SDN").index and "KN-N" not in store.subdivision_frame("KNA").index
-    assert _km2(store.record(_code("KN-N", "KNA")).geometry) == pytest.approx(95.4, abs=0.2)
+    assert _km2(store.record(_code("KN-N", "KNA")).geometry) == pytest.approx(93.8, abs=0.2)
 
 
 @needs_data

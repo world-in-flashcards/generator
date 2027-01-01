@@ -33,6 +33,16 @@ def test_a_good_row_passes_the_layers_rules():
     assert government.row_problems(fotw.IMAGES_LAYER, good_row()) == []
 
 
+def test_a_cut_emblem_says_it_is_one_after_the_site():
+    cut = good_row(note="cut out 2026-10-22 of FOTW's flag drawing; page web:0123456789abcdef",
+                   credit=fotw.credit_line("Jens Pattke") + fotw.CUT_CREDIT)
+    assert government.row_problems(fotw.IMAGES_LAYER, cut) == []
+    assert fotw.contributor_of(cut["credit"]) == "Jens Pattke"
+    silent = government.row_problems(fotw.IMAGES_LAYER, {**cut, "credit": fotw.credit_line("Jens Pattke")})
+    assert len(silent) == 1 and "must end with" in silent[0]
+    assert fotw.contributor_of(fotw.credit_line("Jens Pattke") + " (something else)") == ""
+
+
 @pytest.mark.parametrize("over, words", [
     ({"credit": ""}, "credit"),
     ({"credit": "Jens Pattke"}, "credit"),                       # the site is not quoted

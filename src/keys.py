@@ -1080,10 +1080,9 @@ def removal_events(root: Path = ROOT, rev: str = "HEAD") -> list[dict]:
         removed, added = sorted(previous - codes), sorted(codes - previous)
         if removed and previous:
             body = _git(repo, "show", "-s", "--format=%B", commit)
-            ruled = re.search(r"(?:Both r|R)uled (\d{4}-\d{2}-\d{2}) by ([^()\n]+\(@[\w-]+\))", body)
+            ruled = re.search(r"(?:Both r|R)uled (\d{4}-\d{2}-\d{2}) by [^()\n]+\(@[\w-]+\)", body)
             events.append({"commit": commit[:7], "date": date, "subject": subject, "removed": removed,
-                           "added": added, "ruling": (f"ruled {ruled.group(1)} by {ruled.group(2).strip()}"
-                                                      if ruled else "")})
+                           "added": added, "ruling": f"rule of {ruled.group(1)}" if ruled else ""})
         previous = codes
     return events
 

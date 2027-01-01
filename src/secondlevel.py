@@ -1978,7 +1978,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
                               f"first-level card "
                               f"{parent}; the point is inside the unit and guards the join. Its category is "
                               f"{kind}. Second-level subdivisions get cards where the tier is "
-                              f"region-like (ruled 2026-12-08 by Jens Nordmark (@nordmarj))."),
+                              f"region-like (rule of 2026-12-08)."),
                      })
     # A code two units take keys neither.
     taken = Counter(r["code"] for r in rows)
@@ -2016,7 +2016,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
                 break
         point = ("The point is the centre of the largest circle inside the unit: the part of the gap that holds it "
                  "is the card's ground, and its edge is drawn as a first-level border; a seam sliver between two "
-                 "datasets' outlines holds no point and gets no line (ruled 2026-12-09 by Jens Nordmark (@nordmarj)).")
+                 "datasets' outlines holds no point and gets no line (rule of 2026-12-09).")
         if by_code:
             why = (f"{_unit_text(dataset, level, gid, frame.loc[gid])} is the first-level card {code}, by two routes "
                    f"that agree: {one.text}; and {two.text}. The unit lies {share[0]:.1%} in the card "
@@ -2033,7 +2033,7 @@ def measure_tier(store, iso3: str, category: str, routes: Sequence, listed: dict
                    f"ground: the unit lies {share[0]:.1%} in the card and holds {share[1]:.1%} of it, and no other "
                    f"unit of the dataset lies {PARENT_SHARE:.0%} in the card. {coded} A unit that is a first-level "
                    f"card is no unit of the second level, and no unit of {iso3}'s second level lies in the card, so "
-                   f"its ground is a gap on the second level's maps (ruled 2026-12-08 by Jens Nordmark (@nordmarj): "
+                   f"its ground is a gap on the second level's maps (rule of 2026-12-08: "
                    f"ground no second-level unit holds is a grey gap). {point}")
         gap_rows.append({"country": iso3, "card": code, "dataset": dataset, "level": str(level), "unit": str(gid),
                          "lon": f"{lon}", "lat": f"{lat}", "#why": why})

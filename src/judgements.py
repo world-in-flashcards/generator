@@ -126,7 +126,8 @@ KINDS: dict[str, dict[tuple[str, str], str]] = {
                          ("gadm", "native-alternative-by-code"): "NATIVE_ALTERNATIVE_BY_CODE"},
     "dataset_types.tsv": {("ne",): "NE_TYPE_CATEGORY", ("cod",): "CODAB_CATEGORY", ("wb",): "WORLDBANK_CATEGORY",
                           ("gb",): "GB_CATEGORY"},
-    "source_terms.tsv": {("gb",): "GEOBOUNDARIES_TERMS", ("gadm",): "GADM_LICENCE_EXCEPTIONS"},
+    "source_terms.tsv": {("gb",): "GEOBOUNDARIES_TERMS", ("ovt",): "OVERTURE_GEOBOUNDARIES_TERMS",
+                         ("gadm",): "GADM_LICENCE_EXCEPTIONS"},
     "code_keys.tsv": {("confirmed",): "crosswalk.CONFIRMED_KEYS", ("refused",): "crosswalk.SOURCE_REFUSALS",
                       ("ruled",): "unitcodes.RULED_CODES", ("provisional",): "iso3166_2.PROVISIONAL",
                       ("kept-gid",): "gadmiso.KEPT_GID", ("ruled-unit",): "secondlevel.RULED_UNIT_CODES",
@@ -596,7 +597,7 @@ def _one(table, name, r, put, out, where) -> None:
     elif table == "dataset_types.tsv":
         put(name, r["word"] if name == "NE_TYPE_CATEGORY" else r["country"], r["category"], where)
     elif table == "source_terms.tsv":
-        if name == "GEOBOUNDARIES_TERMS":
+        if name in ("GEOBOUNDARIES_TERMS", "OVERTURE_GEOBOUNDARIES_TERMS"):
             put(name, (r["country"], int(r["level"])), (r["source"], r["licence"]), where)
         else:
             put(name, r["country"], f"{r['source']}, {r['licence']}", where)

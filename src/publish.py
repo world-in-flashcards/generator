@@ -55,7 +55,7 @@ from urllib.parse import unquote, urlsplit
 
 from PIL import Image
 
-from . import attribution, citations, datasets, languagetags, notedata, physical
+from . import attribution, citations, datasets, languagetags, notedata, physical, wikiquote
 
 PACKAGE = "World_in_Flashcards.apkg"
 LOCAL = datasets.REPO.parent / "website" / "local-release"
@@ -104,7 +104,9 @@ _LEVEL_WORDS = re.compile(r'<span class="lvl">.*?</span>')
 _DATA_CODE = re.compile(r'data-code="([^"]+)"')
 _OUTLINE = re.compile(r'<path class="rg" data-code="([^"]+)"[^>]*? d="([^"]*)"')
 _STEP = re.compile(r"[a-zA-Z]|-?\d*\.?\d+")
-_FOTW_LINE = re.compile(r"^(\S+) \(image by (.*), (FOTW Flags Of The World website at \S+)\)(?: \[(.*)\])?$", re.S)
+#: The site's name may end with what part of the drawing the picture is, "(the emblem of the flag drawing)".
+_FOTW_LINE = re.compile(r"^(\S+) \(image by (.*), (FOTW Flags Of The World website at \S+(?: \([^()]*\))?)\)"
+                        r"(?: \[(.*)\])?$", re.S)
 _FREE_LINE = re.compile(r"^(\S.*?)(?: \(credit: (.*)\))?(?: \[([^\[\]]*)\])?$", re.S)
 _VOA_PAGE = re.compile(r"https://pronounce\.voanews\.com/modal\.phrasedetail\.php\?id=(\d+)$")
 _SVG_SIZE = re.compile(r'<svg [^>]*?width="(\d+)" height="(\d+)"')
@@ -112,6 +114,11 @@ _ISO_4217 = re.compile(r"\(([A-Z]{3})\)$")
 #: A feature's cite, with the source's name before it where the prose gives one: ``from Overture, overture:<id>``.
 _OVERTURE_CITE = re.compile(rf"(?:([Oo]verture), )?{citations.OVERTURE.pattern}")
 _DATA_CITE = re.compile(r"\bdata:[0-9a-f]{16}\b")
+#: A Wikidata item's cite, and Natural Earth's, with the source's name before it where the prose gives one.
+_WIKIDATA_CITE = re.compile(r"\bwikidata:(Q\d+)\b")
+_NATURAL_EARTH_CITE = re.compile(r"(?:Natural Earth, )?\bnaturalearth:(?=\w)")
+#: Another cell of `regions.tsv`, by the table's former name.
+_TABLE_CITE = re.compile(r"\bnotes:(?=[A-Z0-9])")
 #: What may follow a title said again in a bracket: a dictionary's name, then the bracket's end or more words.
 _SAID = re.compile(r"(?: [-\u2014] (?:Wiktionary, the free dictionary|Wiktionnaire, le dictionnaire libre|WikiWoordenboek"
                    r"|Викисловарь|Βικιλεξικό|위키낱말사전))?(\)|, )")
@@ -206,8 +213,13 @@ def linked(text: str) -> list:
 
 
 def _named(text: str) -> str:
-    """Prose with the two cites no page answers to named in words: an Overture feature's and the stored datasets'."""
+    """Prose with the cites no page answers to named in words, an Overture feature's, the stored datasets' and Natural
+    Earth's, and a Wikidata item's written as its page's address, which a link is made of. ``notes:AFG language`` names
+    another cell of `regions.tsv`, by the table's former name."""
+    text = _TABLE_CITE.sub("regions.tsv ", text)
     text = _OVERTURE_CITE.sub(lambda match: match.group(1) or "Overture", text)
+    text = _NATURAL_EARTH_CITE.sub("Natural Earth, ", text)
+    text = _WIKIDATA_CITE.sub(r"https://www.wikidata.org/wiki/\1", text)
     return _DATA_CITE.sub("the stored datasets", text)
 
 
@@ -243,11 +255,12 @@ def each_once(tokens: list) -> list:
 
 def why_tokens(text: str, resolver: citations.Resolver) -> list:
     """`#why` prose as tokens: a string, ``{"q": quotation}``, or ``[text, url]`` for a cite, each source named once. A
-    cite of an unknown kind stays as it is written."""
+    cite of an unknown kind stays as it is written. The tables quote a page's exact words, markup and all; the site shows them
+    as a reader of the page sees them (ruled 2027-01-01 by Jens Nordmark (@nordmarj))."""
     out: list = []
     for i, piece in enumerate(text.split("`")):
         if i % 2:
-            out.append({"q": piece})
+            out.append({"q": wikiquote.plain(piece)})
             continue
         piece = _named(piece)
         pos = 0
@@ -305,7 +318,6 @@ _ARCHIVED = re.compile(r"/web/\d+[a-z_]*/(?=https?:/)")
 _SHARED = re.compile(r"(?:ac|co|com|edu|go|gob|gok|gouv|gov|govmu|govt|gr|gub|gv|idv|info|jus|leg|lg|mil|ne|net|nic|nom|or|org|"
                      r"parliament|sch)\.[a-z]{2}|[a-z]{2}\.(?:ca|it|ua|us)")
 _HOSTED = ("blogspot.com", "wordpress.com", "neocities.org", "github.io", "amazonaws.com", "tripod.com", "weebly.com", "wixsite.com")
-_LINKED = re.compile(r'https?://[^\s"<>]+')
 
 
 def site(url: str) -> str:
@@ -336,7 +348,7 @@ def sources_of(pages: dict[str, dict]) -> list[list]:
     for page in pages.values():
         reasons_only = {key: page[key] for key in ("why", "noImage") if key in page}
         texts = ({key: value for key, value in page.items() if key not in reasons_only}, reasons_only)
-        used, cited = ({site(url) for text in _strings(part) for url in _LINKED.findall(html.unescape(text))} for part in texts)
+        used, cited = ({site(url) for text in _strings(part) for url in attribution.sources(html.unescape(text))} for part in texts)
         for name in used:
             uses[name] = uses.get(name, 0) + 1
         for name in cited - used:

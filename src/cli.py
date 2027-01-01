@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import collections
 import os
+import re
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -1051,6 +1052,7 @@ def _run(argv: list[str] | None) -> int:
     # 4.0; ruled 2026-12-30 by Jens Nordmark (@nordmarj)), as a card that tints its own zone does.
     sea_lines = sealines.Reader(cfg)
     base_locators: dict = {}                              # a base's path -> its globe locator, read once
+    lent_bases = _lent_bases(question_maps, shared, lambda b: cache.path(b).read_text(encoding="utf-8"))
     for code in parsed:
         record: RegionRecord = records[code.value]
         basename = basenames[code.value]
@@ -1089,6 +1091,11 @@ def _run(argv: list[str] | None) -> int:
                 if base_path not in base_locators:
                     base_locators[base_path] = sharedmaps.base_locator(base_path.read_text(encoding="utf-8"))
                 question_locator = base_locators[base_path]
+            if question_locator is None and not code.is_country:
+                # A card whose own map has none borrows the base its country's other cards take theirs from.
+                question_locator_map, question_locator = lent_bases.get(_question_stem(question_map), (None, None))
+                if question_locator_map:
+                    media_paths.append(cache.path(question_locator_map))
 
         # Flags and emblems, if any have been sourced for this code. Prepared into the
         # same flat directory as the maps, under the same naming grammar, but keyed on
@@ -1801,6 +1808,34 @@ def _question_jobs(cfg, codes: list[RegionCode], cache: MediaCache, render_key_o
     return jobs, keys
 
 
+def _question_stem(question_map: str) -> str | None:
+    """``NPL-q.svg`` and its tile ``NPL-q3-1-2.svg`` -> ``NPL``, ``CHN-l2-q.svg`` -> ``CHN-l2``: the country, and the
+    second level apart, whose cards a question map asks; None for an M49 region's map."""
+    found = re.match(r"([A-Z]{3}(?:-l2)?)-", question_map)
+    return found.group(1) if found else None
+
+
+def _lent_bases(question_maps: dict[str, str], shared: dict[str, str], read) -> dict[str, tuple[str, str]]:
+    """``{question stem: (base, its globe locator)}``: the base most of a country's tap cards take their locator from, for
+    those whose own map has none (ruled 2027-01-01 by Jens Nordmark (@nordmarj)). The locator marks the country, never the
+    card asked. ``read``: a base's text by its name; a base without a locator lends none."""
+    from . import sharedmaps
+
+    counts: dict[str, collections.Counter] = {}
+    for code, question_map in question_maps.items():
+        stem = _question_stem(question_map)
+        if stem and code in shared:
+            counts.setdefault(stem, collections.Counter())[shared[code]] += 1
+    lent = {}
+    for stem, bases in counts.items():
+        for base, _ in sorted(bases.items(), key=lambda kv: (-kv[1], kv[0])):
+            locator = sharedmaps.base_locator(read(base))
+            if locator:
+                lent[stem] = (base, locator)
+                break
+    return lent
+
+
 def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render_key_of, build_store,
                    names: dict, outlines: dict[str, str] | None = None) -> dict[str, str]:
     """``code -> question map basename`` for every card a click card asks about (src/questionmaps.py): a
@@ -2421,6 +2456,8 @@ def _apply_reading(cfg: RunConfig, paths: list[Path], apply: bool, corrections: 
         if what == reading.CLOSED:
             print(f"  close    {after.code} {after.field}: {after.verdict}"
                   f"{'  (was deferred)' if before and before.verdict.strip() else ''}")
+        elif what == reading.REOPENED:
+            print(f"  reopen   {after.code} {after.field}: was {before.verdict}; {after.question}")
     for notice in plan.notices:
         print(f"note: {notice}")
     _print_reading_extras(plan)
@@ -3853,7 +3890,7 @@ def _fill_ipa_derived(cfg: RunConfig, apply: bool) -> int:
                 half_note = f"the {lang} half " if (cell or len(new) > 1 or new[0][0]) else ""
                 text = (f"{half_note}derived by rule 2026-10-19 from {source_of[field]}, no source pronounces it: "
                         f"the {lang} spelling-to-sound rules, measured {rate} exact on {n} sourced names; a sourced IPA replaces "
-                        f"it (adopted 2026-10-19 by Jens Nordmark (@nordmarj))"
+                        f"it (adopted 2026-10-19)"
                         + ("; the type word the card keeps is not pronounced (ruled 2026-09-15)" if dropped else ""))
                 entries[field] = f"{entries[field]}; {text}" if entries.get(field) else text
                 tally[f"{lang}: derived"] += 1

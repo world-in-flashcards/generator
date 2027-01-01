@@ -159,6 +159,8 @@ FIELD = "capitalPoint"           # the cell a question is raised on: not capital
 
 # A cell names a person as `Jens Nordmark (@nordmarj)`; the same pattern as `reading.PERSON`.
 PERSON = re.compile(r"\(@[A-Za-z0-9-]+\)")
+# A point placed or accepted by hand under a rule: no pick replaces it either.
+BY_HAND = re.compile(r"^point (?:\(written by hand\)|accepted \d{4}-)")
 
 NOTES_FILE = datasets.resolve("assets/notes/regions.tsv")
 CAPITALS_REPORT = Path("reports/capitals.json")
@@ -469,7 +471,7 @@ def load(path: Path) -> dict[tuple[str, str], dict[str, str]]:
                 except ValueError:
                     problems.append(f"line {line}: {row['code']}: lat/lon {row['lat']!r},{row['lon']!r} "
                                     "is not a point")
-            if row["outcome"] == POINT and row["source"] not in PRIORITY and not PERSON.search(row["#why"]):
+            if row["outcome"] == POINT and row["source"] not in PRIORITY and not is_person(row):
                 problems.append(f"line {line}: {row['code']}: source {row['source']!r} is not one of {PRIORITY}")
             out[key] = row
     if problems:
@@ -491,7 +493,8 @@ def write(path: Path, rows: dict[tuple[str, str], dict[str, str]], order: dict[s
 
 
 def is_person(row: dict[str, str]) -> bool:
-    return bool(PERSON.search(row.get("#why", "")))
+    why = row.get("#why", "")
+    return bool(PERSON.search(why) or BY_HAND.match(why))
 
 
 def merge(existing: dict, fresh: dict, cities: dict[str, list[str]] | None = None) -> tuple[dict, dict]:

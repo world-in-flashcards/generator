@@ -133,7 +133,7 @@ def test_the_small_territories_rulings_stand_and_the_seed_cannot_touch_them():
     for r in rows:
         counts[country_of(r["code"])] = counts.get(country_of(r["code"]), 0) + 1
         assert r["role"] == "flag"
-        assert "ruled 2026-09-28 by Jens Nordmark (@nordmarj)" in r["#note"], r["code"]
+        assert "approved in a batch 2026-09-28" in r["#note"], r["code"]
         assert r["#note"].startswith(("TIER A", "TIER B", "TIER C")), r["code"]
     assert counts == {"KOS": 7, "CYN": 5, "VIR": 3, "ATF": 4, "CYM": 6, "MSR": 3, "WSM": 11,
                       "TON": 5, "VGB": 5, "TCA": 6}

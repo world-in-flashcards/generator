@@ -100,7 +100,7 @@ from . import datasets
 
 MASKS_FILE = "masks.tsv"          # beside regions.tsv
 # What a new row's `#note` cites for the rule that decided its `use`: masks cover the name and nothing else.
-NAME_RULING = "ruled 2026-09-26 by Jens Nordmark (@nordmarj)"
+NAME_RULE_DATE = "2026-09-26"
 COLUMNS = ["sha", "file", "quad", "text", "score", "kind", "use", "#note"]
 MASK_VERSION = 2   # 2: the fill is the ground under the box, and stops where the ground does
 READ_AT = 0.60         # recogniser confidence for a box to count as lettering
@@ -1862,7 +1862,7 @@ def merge(path: Path, found: dict[str, tuple[str, list[Box]]], today: str) -> tu
             if box.use is not None and (box.lettering or box.use):
                 note += f"; {box.why}"
                 if not use:
-                    note += f"; left unpainted - {NOT_THE_NAME}, {NAME_RULING}"
+                    note += f"; left unpainted - {NOT_THE_NAME} ({NAME_RULE_DATE})"
             rows.append({"sha": sha, "file": name, "quad": " ".join(f"{v:.4f}" for v in box.quad),
                          "text": box.text.replace("\t", " ").replace("\n", " "), "score": f"{box.score:.2f}",
                          "kind": "detected", "use": "yes" if use else "no", "#note": note})
@@ -1872,7 +1872,7 @@ def merge(path: Path, found: dict[str, tuple[str, list[Box]]], today: str) -> tu
                              "text": box.text.replace("\t", " ").replace("\n", " "), "score": "",
                              "kind": "narrowed", "use": "yes",
                              "#note": f"narrowed {today} from the line above to the name's span, "
-                                      f"{box.why} - {NOT_THE_NAME}, {NAME_RULING}"})
+                                      f"{box.why} - {NOT_THE_NAME} ({NAME_RULE_DATE})"})
     write_rows(path, rows)
     return files, boxes
 

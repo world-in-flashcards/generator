@@ -1849,6 +1849,9 @@ IMAGE_HOSTS = ("www.crwflags.com", "crwflags.com", "www.fotw.info", "fotw.info")
 IMAGE_PATH = re.compile(r"^/fotw/images/[a-z0-9]/[^/]+\.(?:gif|png|jpe?g|svg|webp)$", re.I)
 IMAGE_LICENCE = "FOTW terms (non-commercial, credit author and site, unaltered)"
 SITE_CREDIT = "FOTW Flags Of The World website at https://www.fotw.info/"
+#: What an emblem cut out of a flag drawing says after the site (ruled 2027-01-01 by Jens Nordmark (@nordmarj)): the page its
+#: credit leads to shows a flag.
+CUT_CREDIT = " (the emblem of the flag drawing)"
 TERMS_URL = "https://www.crwflags.com/fotw/flags/disclaim.html"
 TERMS_CITE = "web:923ff2a3519f5350"     # the page as served on 2026-10-19 (`Last modified: 2023-11-18`)
 SITE_IMAGE_COUNT = 225_000              # "view more than 225,000 images", FOTW's home page, 2026-10-19
@@ -1952,6 +1955,7 @@ def credit_line(contributor: str) -> str:
 def contributor_of(credit: str) -> str:
     """The author a `credit` names before the site, or '' where it names none."""
     credit = _one_line(credit)
+    credit = credit.removesuffix(CUT_CREDIT)
     if not credit.endswith(SITE_CREDIT):
         return ""
     return credit[: -len(SITE_CREDIT)].rstrip(" ,;")
@@ -1968,6 +1972,8 @@ def row_problems(row: dict) -> list[str]:
     if not contributor_of(row.get("credit", "")):
         problems.append(f"`credit` must name the contributor, then `{SITE_CREDIT}` (FOTW's terms: "
                         "quote the author, quote the website)")
+    if "cut out" in str(row.get("note", "")) and not str(row.get("credit", "")).endswith(CUT_CREDIT):
+        problems.append(f"`credit` of an emblem cut out of a flag drawing must end with `{CUT_CREDIT.strip()}`")
     if not re.search(r"\bweb:[0-9a-f]{16}\b", str(row.get("note", ""))):
         problems.append("`note` cites no stored snapshot of the FOTW page (web:<16 hex>)")
     return problems
@@ -2266,7 +2272,7 @@ def stage_images(picks: list[dict], store: Store, net, layers, fetched: Path, ap
                                                    rejected_file=rejected_file)
             if problems:
                 raise ImageProblem("; ".join(problems))
-            note = (f"staged {today} under the 2026-10-19 ruling of Jens Nordmark (@nordmarj) that FOTW's images are a "
+            note = (f"staged {today} under the 2026-10-19 ruling that FOTW's images are a "
                     f"last layer for a role no other layer fills: {_one_line(pick.get('why', ''))}; page "
                     f"{row['url']} ({row.get('title', '')}; web:{row['sha16']}, stored {row.get('fetched', '')[:10]}, "
                     f"joined by {row.get('mapped_by')}); the picture as FOTW serves it, {size[0]}x{size[1]}, "

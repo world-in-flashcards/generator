@@ -167,6 +167,9 @@ UNREJECTED = "unrejected"
 SCRIPT_RULING = "ruling 2026-09-26, script-only distinction"
 # The other phrase that warrants it: the person's own verdict on the one cell, their name after it.
 CELL_RULING = "verdict given on this cell by"
+# One verdict given over many cells at once: the date follows, and no name.
+BATCH_RULING = "verdict given on this cell in a batch"
+CELL_RULINGS = (CELL_RULING, BATCH_RULING)
 # The checked layer's further flag slots (geosiwk's), which no fetch fills: `flag2` -> `-f2`.
 _EXTRA_FLAG = re.compile(r"^flag([2-5])$")
 # How a `rejected.tsv` row's evidence names a checked file this command removed, so `--unreject`
@@ -290,31 +293,32 @@ def suffix_for(field: str) -> str:
 
 
 def cited_phrase(note: str) -> str:
-    """The warrant as the note words it - :data:`SCRIPT_RULING`, or :data:`CELL_RULING` with the
-    name and date after it, up to the next ``;`` - or ``""`` where the note cites neither.
+    """The warrant as the note words it - :data:`SCRIPT_RULING`, or one of :data:`CELL_RULINGS` with
+    the name or date after it, up to the next ``;`` - or ``""`` where the note cites neither.
 
     The constant alone is half a sentence: a message or a `rejected.tsv` row that quotes only it
     reads "under the verdict given on this cell by" and names nobody (55 rows of 2026-10-03..18)."""
     note = note or ""
     if SCRIPT_RULING in note:
         return SCRIPT_RULING
-    at = note.find(CELL_RULING)
-    if at < 0:
+    form = next((f for f in CELL_RULINGS if f in note), "")
+    if not form:
         return ""
-    # The phrase names who gave the verdict: a bare phrase with no name after it is no warrant.
-    who = note[at + len(CELL_RULING):].split(";", 1)[0]
+    at = note.find(form)
+    # The phrase goes on with who gave the verdict, or a batch's date: a bare phrase is no warrant.
+    who = note[at + len(form):].split(";", 1)[0]
     # The name, the date and the bracketed reference; the reason a note goes on to give after
     # `): ` is the ruling's, not the warrant's (CN-XZ: "...2026-10-07 ('We will regard Tibet as
     # chinese'): the snow lion flag is ...").
     reason = re.search(r"\)\s*:\s", who)
     who = (who[:reason.start() + 1] if reason else who).strip(" :,")
-    return f"{CELL_RULING} {who}" if who else ""
+    return f"{form}{' ' if form == CELL_RULING else ', '}{who}" if who else ""
 
 
 def warrant(note: str) -> str:
     """The phrase in a `reject` note that lets ``checked`` remove a checked file, or ``""``."""
     phrase = cited_phrase(note)
-    return CELL_RULING if phrase.startswith(CELL_RULING) else phrase
+    return next((f for f in CELL_RULINGS if phrase.startswith(f)), phrase)
 
 
 def _warrant_of(phrase: str) -> str:
@@ -322,7 +326,7 @@ def _warrant_of(phrase: str) -> str:
     phrase = phrase or ""
     if phrase.startswith(SCRIPT_RULING):
         return SCRIPT_RULING
-    return CELL_RULING if phrase.startswith(CELL_RULING) else ""
+    return next((f for f in CELL_RULINGS if phrase.startswith(f)), "")
 
 
 # A stamp in a `questions.tsv` note saying the ruling was carried out and which file went, the

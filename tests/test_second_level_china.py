@@ -640,6 +640,9 @@ def test_chinas_tier_is_332_units_in_four_kinds_with_the_municipalities_and_33_g
     assert {u.code for u in tier} <= provisional and len(provisional) == 332
     gaps = [g for g in secondlevel.load_gaps(tier=secondlevel.load()).values() if g.country == "CHN"]
     assert sorted(g.card for g in gaps if g.is_card) == ["CN-BJ", "CN-CQ", "CN-SH", "CN-TJ"]
+    # Shanghai's region leaves out its farms in Jiangsu and Anhui, which only its Baoshan District holds.
+    shanghai = next(g for g in gaps if g.card == "CN-SH")
+    assert "22708c13-6e5f-4fbd-a41d-472fb77905b2" in str(shanghai.unit).split()
     others = [g for g in gaps if not g.is_card]
     assert sorted((g.dataset, str(g.level)) for g in others) == [("ovt", "2")] * 2 + [("ovt", "localadmin")] * 31
 

@@ -816,7 +816,7 @@ def measure_units(store) -> list[tuple[str, str, str]]:
                 note = (f"{row['name']}: {drawer} draws {o:,.1f} km2 of it inside the unit "
                         f"({o / area_km2:.0%} of the area, {o / u:.0%} of the unit); {country} claims it and "
                         f"does not hold it, {BY_GEOMETRY} (approved "
-                        f"2026-10-08 by Jens Nordmark (@nordmarj)), measured {time.strftime('%Y-%m-%d')}")
+                        f"2026-10-08), measured {time.strftime('%Y-%m-%d')}")
                 out.append((key, str(code), note))
     return out
 

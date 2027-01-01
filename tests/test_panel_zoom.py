@@ -351,13 +351,14 @@ def test_the_committed_table_lists_the_rulings_cards():
     later = {code: row for code, row in rows.items() if code not in ruled_75}
     assert {"NR-14", "TV-VAI", "TKL.1_1", "MH-JAB", "MH-MEJ", "MT-11", "GIB", "NRU", "PW-222"} <= set(later)
     for code, row in later.items():
-        assert ("equested 2026-10-19 by Jens Nordmark (@nordmarj) (panel zoom investigation)" in row["reason"]
-                or "uled 2026-10-20 by Jens Nordmark (@nordmarj) (panel zoom, 22-45 px)" in row["reason"]
+        assert ("equested 2026-10-19 (panel zoom investigation)" in row["reason"]
+                or "uled 2026-10-20 (panel zoom, 22-45 px)" in row["reason"]
                 or "uled 2026-10-20 by Jens Nordmark (@nordmarj) (Kili" in row["reason"]
-                or "uled by Jens Nordmark (@nordmarj) on the island-panel prototypes" in row["reason"]
-                or "uled 2026-11-20 by Jens Nordmark (@nordmarj) (the map design sweep's rulings, 2026-11-20)"
+                or "uled on the island-panel prototypes" in row["reason"]
+                or "uled 2026-11-20 (the map design sweep's rulings, 2026-11-20)"
                 in row["reason"]
-                or "uled 2026-11-29 by Jens Nordmark (@nordmarj), on the whole-deck inspection" in row["reason"]), code
+                or "uled 2026-11-29, on the whole-deck inspection" in row["reason"]
+                or "uled 2027-01-01 by Jens Nordmark (@nordmarj) (the Swan Islands" in row["reason"]), code
     # Ruled 2026-11-20 by Jens Nordmark (@nordmarj): the atolls whose panel the ring covers take Overture's reefs at the
     # default 40 km floor, so their panels keep their extent; every other new row is an unreadable card's floor.
     assert {c for c in later if c.startswith(("MH-", "MV-", "MHL", "MDV"))} == {
@@ -370,13 +371,14 @@ def test_the_committed_table_lists_the_rulings_cards():
     assert rows["UM-76"]["context"] == "overture"
 
 
-def test_kilis_panel_frames_on_its_seat_and_only_kilis_row_names_a_point():
-    """MH-KIL's frame_point is its capital's coordinate, as regions.tsv's `capitalCoord` gives it."""
+def test_kilis_panel_frames_on_its_seat_and_only_one_more_row_names_a_point():
+    """MH-KIL's frame_point is its capital's coordinate, as regions.tsv's `capitalCoord` gives it; HN-IB's keeps its panel
+    on Roatán, the Swan Islands far out at sea (ruled 2027-01-01 by Jens Nordmark (@nordmarj))."""
     import csv
 
     rows = boundaries.load_panel_zoom(boundaries.panel_zoom_path(SimpleNamespace(notes_file=None)))
     pointed = {code for code, row in rows.items() if row.get("frame_point")}
-    assert pointed == {"MH-KIL"}
+    assert pointed == {"MH-KIL", "HN-IB"}
     with open(datasets.tables("regions.tsv"), encoding="utf-8-sig", newline="") as f:
         coord = next(r["capitalCoord"] for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
                      if r["code"] == "MH-KIL")

@@ -104,7 +104,7 @@ ground_px = 0.39
 position_px = 0.46
 spacing_m = 178.6
 pixel_m = 1139.2
-reason = "Natural Earth fails ground (29,588 km2, 1.1 px of edge, 0.8 px off); passing (km2): gadm 29,690, gb 29,274, cod 29,728, ovt 29,719, wb 29,716; COD-AB is closest to the published 29,743 km2; the least-detailed rule had taken geoBoundaries; the Artsvashen exclave (38.5 km2, 7 px across on the card), de jure Armenian and held by Azerbaijan since 1992, is drawn by geoBoundaries, Natural Earth and the World Bank (35-38.5 km2) and in part by GADM (20.4 km2), and omitted by OCHA COD-AB and Overture Maps, whose Azerbaijan holds it; whether Armenia's outline includes it was referred to the question of outlines that assert a sovereignty by the ruling of 2026-09-27 by Jens Nordmark (@nordmarj); ruled 2026-10-11 by Jens Nordmark (@nordmarj): Armenia keeps OCHA COD-AB, and the island rule of 2026-09-27 is not applied to it - the one island it would count is the Artsvashen exclave, held by Azerbaijan, and fill follows the ground (ruled 2026-10-08 by Jens Nordmark (@nordmarj)), the recognised border drawn on top - it would refuse COD-AB, which misses 1 island (38 km2, 7.1 px across, at 40.63, 45.50, drawn by GADM, geoBoundaries, Natural Earth, Overture and World Bank), and take Overture"
+reason = "Natural Earth fails ground (29,588 km2, 1.1 px of edge, 0.8 px off); passing (km2): gadm 29,690, gb 29,274, cod 29,728, ovt 29,719, wb 29,716; COD-AB is closest to the published 29,743 km2; the least-detailed rule had taken geoBoundaries; the Artsvashen exclave (38.5 km2, 7 px across on the card), de jure Armenian and held by Azerbaijan since 1992, is drawn by geoBoundaries, Natural Earth and the World Bank (35-38.5 km2) and in part by GADM (20.4 km2), and omitted by OCHA COD-AB and Overture Maps, whose Azerbaijan holds it; whether Armenia's outline includes it was referred to the question of outlines that assert a sovereignty by the ruling of 2026-09-27 by Jens Nordmark (@nordmarj); ruled 2026-10-11 by Jens Nordmark (@nordmarj): Armenia keeps OCHA COD-AB, and the island rule of 2026-09-27 is not applied to it - the one island it would count is the Artsvashen exclave, held by Azerbaijan, and fill follows the ground (rule of 2026-10-08), the recognised border drawn on top - it would refuse COD-AB, which misses 1 island (38 km2, 7.1 px across, at 40.63, 45.50, drawn by GADM, geoBoundaries, Natural Earth, Overture and World Bank), and take Overture"
 
 [country.ATF]
 source = "gadm"
@@ -381,18 +381,6 @@ position_px = 0.84
 spacing_m = 457.2
 pixel_m = 167.3
 reason = "Natural Earth fails ground+position (119.1 km2, 2.9 px of edge, 5.3 px off); passing (km2): wb 120.7; World Bank is closest to the published 118.2 km2"
-
-[country.KNA]
-source = "gadm"
-key = "KNA"
-area_km2 = 267.121
-published_km2 = 269.35876
-published_from = "Wikidata Q763 P2046 (unqualified)"
-ground_px = 0.53
-position_px = 0.35
-spacing_m = 30.8
-pixel_m = 167.3
-reason = "Natural Earth fails ground+position (264.1 km2, 2.5 px of edge, 5.7 px off); passing (km2): gadm 267.1, gb 262.7, ovt 265.2, wb 261.5; GADM is closest to the published 269.4 km2; the least-detailed rule had taken geoBoundaries"
 
 [country.KWT]
 source = "gadm"
@@ -819,7 +807,7 @@ reason = "Natural Earth fails ground (2,780 km2, 1.0 px of edge, 1.7 px off); pa
 # `research` row in assets/notes/research.tsv, for a later reading.
 
 [flagged.ATA]
-reason = "no source passes: its outline is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 by Jens Nordmark (@nordmarj) that the shelves are land, drawn lighter; the other datasets draw the grounded ice only (GADM, geoBoundaries, geoBoundaries' CGAZ) or part of the shelves (Overture Maps), so Natural Earth fails ground and position against them (13,932,969 km2 against the published 14,000,000; position 12.6 px off per landmass over 10 landmasses) (read 2026-10-13 and 2026-10-18); Natural Earth fails ground+position (13,932,969 km2, 4.3 px of edge, 12.6 px off); drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture"
+reason = "no source passes: its outline is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 that the shelves are land, drawn lighter; the other datasets draw the grounded ice only (GADM, geoBoundaries, geoBoundaries' CGAZ) or part of the shelves (Overture Maps), so Natural Earth fails ground and position against them (13,932,969 km2 against the published 14,000,000; position 12.6 px off per landmass over 10 landmasses) (read 2026-10-13 and 2026-10-18); Natural Earth fails ground+position (13,932,969 km2, 4.3 px of edge, 12.6 px off); drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture"
 published_km2 = 14000000.0
 published_from = "Wikidata Q10372207 P2046 (unqualified)"
 areas_km2 = { ne = 13933000.0, gadm = 12365000.0, gb = 12163000.0, ovt = 13054000.0, cgaz = 12350000.0 }
@@ -895,7 +883,7 @@ areas_km2 = { ne = 65.355 }
 fails = { ne = ["extent"] }
 
 [flagged.XQA]
-reason = "no source passes: its land is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 by Jens Nordmark (@nordmarj) that the shelves are land, drawn lighter; only Natural Earth draws it, and it fails extent (1,402,164 km2, +45% against the published 965,597 km2, which counts the land without its shelves) (read 2026-10-13); Natural Earth fails extent (1,402,164 km2; no other dataset to measure its ground or position against)"
+reason = "no source passes: its land is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 that the shelves are land, drawn lighter; only Natural Earth draws it, and it fails extent (1,402,164 km2, +45% against the published 965,597 km2, which counts the land without its shelves) (read 2026-10-13); Natural Earth fails extent (1,402,164 km2; no other dataset to measure its ground or position against)"
 published_km2 = 965597.0
 published_from = "Wikidata Q646243 P2046 (unqualified)"
 areas_km2 = { ne = 1402200.0 }
@@ -909,7 +897,7 @@ areas_km2 = { ne = 159.86 }
 fails = { ne = ["extent"] }
 
 [flagged.XQZ]
-reason = "no source passes: its land is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 by Jens Nordmark (@nordmarj) that the shelves are land, drawn lighter; only Natural Earth draws it, and it fails extent (961,709 km2, +114% against the published 450,000 km2, which counts the land without its shelves) (read 2026-10-13); Natural Earth fails extent (961,709 km2; no other dataset to measure its ground or position against)"
+reason = "no source passes: its land is two Natural Earth layers stitched together - the countries layer's grounded ice and the ice-shelves layer, joined under the ruling of 2026-10-13 that the shelves are land, drawn lighter; only Natural Earth draws it, and it fails extent (961,709 km2, +114% against the published 450,000 km2, which counts the land without its shelves) (read 2026-10-13); Natural Earth fails extent (961,709 km2; no other dataset to measure its ground or position against)"
 published_km2 = 450000.0
 published_from = "Wikidata Q203073 P2046 (unqualified)"
 areas_km2 = { ne = 961710.0 }
@@ -979,6 +967,18 @@ position_px = 1.18
 spacing_m = 439.4
 pixel_m = 251.2
 reason = "ruled 2026-09-27 by Jens Nordmark (@nordmarj): Hong Kong takes a source that draws its islands, and the World Bank draws the territory best. No source passes (all three fail ground, 1.1-1.6 px of edge apart), and Natural Earth, at 1,036 km2 against the published 1,105.69 km2 of land, lacks some 25 islands both other sources draw, Chek Lap Kok among them (20.7 km2, 35 px across on the card). Of the two that draw them, Overture is closer in area (1,104.8 km2) but its land polygon is a set of straight facets: 81% of its perimeter lies in segments longer than 4 card pixels (the longest 11.3 km), against 6% of the World Bank's (the longest 2.8 km), so Tolo Harbour is a sliver cut through the New Territories and Lantau a polygon - its 18 m median vertex spacing is dense noding along those facets. The World Bank draws a plausible coast, 1,089.9 km2 (-1.4%) at 1.75 px between vertices, within the 4 px cap; renders compared side by side on 2026-09-27; Natural Earth fails ground (1,036 km2, 1.2 px of edge, 0.7 px off); passing (km2): none; drawn also by Overture, World Bank"
+
+[ruled.KNA]
+source = "gb"
+key = "KNA"
+area_km2 = 262.716
+published_km2 = 269.35876
+published_from = "Wikidata Q763 P2046 (unqualified)"
+ground_px = 0.5
+position_px = 0.96
+spacing_m = 151.7
+pixel_m = 167.3
+reason = "ruled 2027-01-01 by Jens Nordmark (@nordmarj): Saint Kitts and Nevis's outline is taken from geoBoundaries, not from GADM, which the closest-area rule picks. The 14 parishes are drawn from Overture Maps 2026-09-23.1, and inside GADM's outline a second coast stood beside theirs: 5.3 km2 of it lies in no parish and 0.4 km2 of the parishes outside it, against 1.3 and 0.8 for geoBoundaries, 2.1 and 2.8 for the World Bank and 9.2 and 6.2 for Overture's own country outline, whose vertices lie 18 card pixels apart, over the cap of 4. geoBoundaries passes the three outline tests, 262.7 km2 at 0.9 px between vertices; the parishes together are 262.2 km2, and the country's published area is 261 km2 by English Wikipedia (wiki:en:27198@1375751122) and 269.4 by Wikidata (Q763 P2046). The choice follows Fiji's of 2026-12-28, an outline that is its units' own coast (measured 2027-01-01).; Natural Earth fails ground+position (264.1 km2, 2.5 px of edge, 5.7 px off); passing (km2): gadm 267.1, gb 262.7, ovt 265.2, wb 261.5; drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture, World Bank"
 
 [ruled.TKM]
 reason = "ruled 2026-09-27 by Jens Nordmark (@nordmarj): Turkmenistan keeps Natural Earth. GADM, geoBoundaries and Overture Maps pass the three tests, and all three draw the Garabogazkol lagoon as land (Natural Earth 470,850 km2 against geoBoundaries 491,430); the published 491,210 km2 is land and water together, so the closest-area rule is misled by the lagoon and took geoBoundaries, and the card drew the lagoon red. Natural Earth is the source that leaves the lagoon out as water, which the internal-waters rule (2026-09-25: internal waters are tinted like the sea zone) then tints as Turkmenistan's; the World Bank leaves it out too, and the two are the ones that fail ground and position (Natural Earth 1.6 px of edge, 6.0 px off). Found on the rendered card on 2026-09-27; the subdivision card drawing the same lagoon as land (GADM's Balkan, TKM.3_1) is cut in subdivision_water.tsv under the same ruling. Drawn also by CGAZ (a vote only), GADM, geoBoundaries, Overture, World Bank"

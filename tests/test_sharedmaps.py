@@ -551,3 +551,31 @@ def test_only_a_base_the_painted_over_rule_lists_takes_its_version(monkeypatch):
     monkeypatch.setattr(sharedmaps, "PAINTED_OVER_VERSION", sharedmaps.PAINTED_OVER_VERSION + 1)
     assert sharedmaps.base_key(frame, "k", q) == plain                      # an unlisted base keeps its key
     assert sharedmaps.base_key(frame, "k", q, painted_rule=True) != listed   # a listed one is redrawn
+
+
+# --- a tap card without a locator borrows its country's (ruled 2027-01-01 by Jens Nordmark (@nordmarj)) ------------
+
+
+def test_a_tap_card_borrows_the_base_most_of_its_country_takes_the_locator_from(monkeypatch):
+    from src import cli
+
+    monkeypatch.setattr(sharedmaps, "base_locator", lambda text: text or None)
+    questions = {"RU-A": "RUS-q.svg", "RU-B": "RUS-q3-1-2.svg", "RU-C": "RUS-q.svg", "RU-KDA": "RUS-q4-5-8.svg",
+                 "CN-11": "CHN-q.svg", "CN-3209": "CHN-l2-q.svg", "FRA": "M49-155-q.svg", "AQ-1": "ATF-q.svg"}
+    shared = {"RU-A": "RUS-b1.svg", "RU-B": "RUS-b2.svg", "RU-C": "RUS-b2.svg", "CN-11": "CHN-b1.svg",
+              "FRA": "FRA-b1.svg", "AQ-1": "ATF-b1.svg"}
+    lent = cli._lent_bases(questions, shared, {"RUS-b1.svg": "one", "RUS-b2.svg": "two", "CHN-b1.svg": "china",
+                                               "ATF-b1.svg": ""}.__getitem__)
+    assert lent == {"RUS": ("RUS-b2.svg", "two"), "CHN": ("CHN-b1.svg", "china")}   # a base with no locator lends none
+    assert [cli._question_stem(q) for q in ("NPL-q.svg", "ESP-l2-q3-1-2.svg", "PSE-a-q.svg", "M49-155-q.svg")] == [
+        "NPL", "ESP-l2", "PSE", None]                       # the second level asks on a map of its own
+
+
+def test_the_borrowed_base_is_the_one_with_a_locator(monkeypatch):
+    from src import cli
+
+    monkeypatch.setattr(sharedmaps, "base_locator", lambda text: text or None)
+    lent = cli._lent_bases({"A": "XXX-q.svg", "B": "XXX-q.svg", "C": "XXX-q.svg"},
+                           {"A": "XXX-b1.svg", "B": "XXX-b1.svg", "C": "XXX-b2.svg"},
+                           {"XXX-b1.svg": "", "XXX-b2.svg": "box"}.__getitem__)
+    assert lent == {"XXX": ("XXX-b2.svg", "box")}

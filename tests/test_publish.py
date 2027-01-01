@@ -83,8 +83,8 @@ def test_a_reason_keeps_its_quotations_and_turns_its_cites_into_links():
 
 def test_a_cite_that_should_have_a_link_and_has_none_stays_as_written():
     r = resolver()
-    assert publish.why_tokens("from web:ffffffffffffffff alone, wikidata:Q1", r) == [
-        "from web:ffffffffffffffff alone, wikidata:Q1"]
+    assert publish.why_tokens("from web:ffffffffffffffff alone, hotw:1@2", r) == [
+        "from web:ffffffffffffffff alone, hotw:1@2"]
     assert r.unresolved == {"web": 1}
 
 
@@ -129,13 +129,40 @@ FEATURE = "overture:0123abcd-0123-4567-89ab-0123456789ab"
     ("confirmed against data:0123456789abcdef (the source: Wikidata Q1)",
      "confirmed against the stored datasets (the source: Wikidata Q1)"),
     ("the cell (data:regions.tsv)", "the cell (data:regions.tsv)"),
+    ('12.9, -0.1 from Natural Earth, naturalearth:ne_10m_populated_places 5.1.2 "Bogandé"',
+     '12.9, -0.1 from Natural Earth, ne_10m_populated_places 5.1.2 "Bogandé"'),
 ])
 def test_a_cite_no_page_answers_to_is_named_in_words(text, shown):
     assert publish.why_tokens(text, resolver()) == [shown]
 
 
+def test_a_wikidata_item_is_a_link_to_its_page():
+    assert publish.why_tokens("the label | wikidata:Q45604 P1705 (ps)", resolver()) == [
+        "the label | ", ["Wikidata Q45604", "https://www.wikidata.org/wiki/Q45604"], " P1705 (ps)"]
+
+
+def test_a_sources_site_never_takes_the_bracket_after_its_address():
+    pages = {"A": {"note": "a drawing (https://a.example)", "why": {}}}
+    assert publish.sources_of(pages) == [["a.example", 1, 0]]
+
+
 def test_a_quotation_keeps_a_code_as_written():
     assert publish.why_tokens(f"`{FEATURE}`", resolver()) == [{"q": FEATURE}]
+
+
+def test_a_quotation_loses_its_page_s_markup_and_the_prose_around_it_does_not():
+    assert publish.why_tokens("the [[box]] says `a [[lake|salt lake]] of {{convert|53|km2|sqmi}}`", resolver()) == [
+        "the [[box]] says ", {"q": "a salt lake of 53 km2"}]
+
+
+@pytest.mark.parametrize("text, shown", [
+    ("from notes:AFG language; stored", ["from regions.tsv AFG language; stored"]),
+    ("from notes:AFG.11_1 capitalOri", ["from regions.tsv AFG.11_1 capitalOri"]),
+    ("the page notes: the name is old", ["the page notes: the name is old"]),
+    ("`notes:AFG language`", [{"q": "notes:AFG language"}]),
+])
+def test_another_cell_is_named_by_its_table_s_name(text, shown):
+    assert publish.why_tokens(text, resolver()) == shown
 
 
 LINK, WIKI = ["belgium.be", "https://www.belgium.be/flanders"], ["Vlaanderen (nl.wikipedia)",
@@ -179,6 +206,14 @@ def test_a_fotw_picture_names_the_site_and_its_terms():
     assert credit["author"] == "A. Vexillologist"
     assert credit["site"] == "FOTW Flags Of The World website at https://www.fotw.info/"
     assert "non-commercial" in credit["licence"]
+
+
+@pytest.mark.parametrize("tail, changes", [("", None), (" [changes: masked, keyline added]", "keyline added")])
+@pytest.mark.parametrize("part", ["", " (the emblem of the flag drawing)"])
+def test_a_fotw_credit_keeps_what_part_of_the_drawing_the_picture_is(part, tail, changes):
+    site = f"FOTW Flags Of The World website at https://www.fotw.info/{part}"
+    credit = publish.picture_credit(f"https://www.crwflags.com/fotw/images/b/bw-franc.gif (image by O. Touzeau (2012), {site}){tail}")
+    assert (credit["author"], credit["site"], credit.get("changes")) == ("O. Touzeau (2012)", site, changes)
 
 
 def test_a_source_group_not_known_here_stops_the_run():
