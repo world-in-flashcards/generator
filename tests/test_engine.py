@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dis
 import json
+import os
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -196,7 +197,11 @@ def test_an_entrys_contents_are_read_once_and_written_beside_it(tmp_path):
     assert set(found) == {"own"}
     meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     assert meta["content"] == found and meta["key"] == "k" and meta["content_version"] == worldreads.CONTENT_VERSION
+    # Saved anew within the same tick of the clock: the file's time is the one already read, its contents are not.
+    beside = path.with_suffix(".json")
+    time = beside.stat().st_mtime_ns
     prepared.save({"own": [1, 3]}, path, {"key": "k2"})
+    os.utime(beside, ns=(time, time))
     assert prepared.contents(tmp_path, "country", "AAA") != found
 
 

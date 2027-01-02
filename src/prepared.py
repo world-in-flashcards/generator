@@ -982,15 +982,22 @@ def _contents_at(path: Path) -> dict:
     from . import worldreads
 
     meta_path = path.with_suffix(".json")
-    stamp = meta_path.stat().st_mtime_ns
+    stamp = _file_stamp(meta_path)
     if _CONTENTS.get(str(path), (None,))[0] != stamp:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         if meta.get("content_version") != worldreads.CONTENT_VERSION:
             meta |= {"content_version": worldreads.CONTENT_VERSION, "content": worldreads.entry_content(load(path))}
             _write_meta(meta_path, meta)
-            stamp = meta_path.stat().st_mtime_ns
+            stamp = _file_stamp(meta_path)
         _CONTENTS[str(path)] = (stamp, meta["content"])
     return _CONTENTS[str(path)][1]
+
+
+def _file_stamp(path: Path) -> tuple[int, int, int]:
+    """What tells a file from the one it replaced. Its time alone does not: two writes within one tick of the clock bear the
+    same. An entry saved anew has no contents beside it yet, so its file is the shorter one."""
+    st = path.stat()
+    return st.st_mtime_ns, st.st_size, st.st_ino
 
 
 def _write_meta(path: Path, meta: dict) -> None:
