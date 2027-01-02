@@ -340,12 +340,14 @@ def test_the_committed_tables_build_157_notes_with_the_measured_cards():
     # IRR, KMF, PKR) leave slot 1's fraction cards at 140. The rulings of 2026-12-25 take nine sign cards (signs
     # compared folded and against other articles' lists) and the eyrir's two, and give Guinea's centime one.
     # 2026-12-27: `SSP` is the South Sudanese pound's code and no sign, so one sign card fewer.
-    assert sum(counts.values()) == 575 and counts["subunit1 -> currency"] == 29
-    assert counts["symbol -> currency"] == 81
+    # 2027-01-02: five subunits that are history in their articles are left out (ALL, LBP, CDF, VND, MNT), and the Comorian
+    # franc and the Somaliland shilling have theirs: 137 fractions. Four signs a second article lists too ask for no card.
+    assert sum(counts.values()) == 564 and counts["subunit1 -> currency"] == 26
+    assert counts["symbol -> currency"] == 77
     assert by_code["TRY"].fields["symbolOwn"] == "₺" and not by_code["SSP"].fields.get("symbol")
-    assert counts["fraction -> subunit1"] == 140
+    assert counts["fraction -> subunit1"] == 137
     assert not any(by_code[c].fields.get("subunit1Own") for c in ("OMR", "BDT", "KPW", "KRW"))
-    assert sum(1 for n in notes for i in (1, 2, 3) if n.fields.get(f"subunit{i}Audio")) == 46
+    assert sum(1 for n in notes for i in (1, 2, 3) if n.fields.get(f"subunit{i}Audio")) == 45
     assert not by_code["PAB"].fields.get("subunit1Audio") and not by_code["UYU"].fields.get("subunit1Audio")
     assert [n.fields["code"] for n in notes[:2]] == ["EUR", "USD"]                # most places first
     rub = by_code["RUB"]

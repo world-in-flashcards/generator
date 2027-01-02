@@ -67,6 +67,7 @@ def card_level(code: RegionCode) -> str:
 TYPE_TAG = "region-type"
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_APOSTROPHE_RE = re.compile("['’ʻ`]")      # `fold_marks` drops these, which would join the letters beside them
 _TAG_NAME_RE = re.compile(r"[^A-Za-z0-9-]+")
 
 
@@ -213,7 +214,9 @@ def compose_caption(picture_field: str, caption: str, level: str | bool) -> str:
 
 
 def slug(text: str) -> str:
-    return _SLUG_RE.sub("-", text.strip().lower()).strip("-")
+    """A tag's own form of a name: lower case, an accented letter as its base letter (`Mälaren` -> `malaren`), and
+    every run of other characters, an apostrophe among them, a hyphen (`M'Clure Strait` -> `m-clure-strait`)."""
+    return _SLUG_RE.sub("-", fold_marks(_APOSTROPHE_RE.sub("-", text)).lower()).strip("-")
 
 
 def continent_tag(country: str, code: str | None = None) -> str:
@@ -251,20 +254,28 @@ def region_tag(country_name: str, region_name: str) -> str:
 # Dropped from both names before comparing, beside the card's own category words: `Emirate of Dubai`
 # / `Dubai`, `Kuwait` / `Kuwait City`.
 _EPONYMOUS_IGNORED = frozenset({"of", "the", "city"})
+# The plain words for a kind of unit, dropped from the place's name whatever its category says (ruled 2027-01-02 by
+# Jens Nordmark (@nordmarj)): the Province of Ragusa is a free municipal consortium, the Region of Murcia an autonomous
+# community. Not from the capital's, where the word is part of a town's name (`Corozal Town`).
+_PLAIN_TYPE_WORDS = frozenset({
+    "borough", "canton", "commune", "county", "department", "district", "division", "emirate", "governorate", "krai",
+    "municipality", "oblast", "parish", "prefecture", "province", "region", "republic", "state", "territory",
+})
 _QUALIFIER_RE = re.compile(r"\s*\([^)]*\)\s*$")
 
 
 def is_eponymous(place: str, capital: str, category: str = "") -> bool:
     """Whether the capital is named like the place (ruled 2026-11-09 by Jens Nordmark (@nordmarj)):
     the English names equal once a trailing qualifier, the card's own category words, `of`, `the` and
-    `city` are dropped - `Kabul Province` / `Kabul`, `Canillo (parish)` / `Canillo`. One half of a
+    `city` are dropped - `Kabul Province` / `Kabul`, `Canillo (parish)` / `Canillo` - and from the place's
+    a plain type word (`_PLAIN_TYPE_WORDS`) - `Province of Ragusa` / `Ragusa`. One half of a
     split capital is enough; a name only containing the other is not (`Andorra` / `Andorra la Vella`)."""
     ignored = _EPONYMOUS_IGNORED | set(fold_words(category))
 
-    def words(name: str) -> list[str]:
-        return [w for w in fold_words(_QUALIFIER_RE.sub("", name)) if w not in ignored]
+    def words(name: str, dropped: frozenset[str] = frozenset()) -> list[str]:
+        return [w for w in fold_words(_QUALIFIER_RE.sub("", name)) if w not in ignored and w not in dropped]
 
-    own = words(place)
+    own = words(place, _PLAIN_TYPE_WORDS)
     return bool(own) and any(words(half) == own for half in capital.split(" / ") if half.strip() not in ("", "-"))
 
 

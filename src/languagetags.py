@@ -152,6 +152,7 @@ Ndebele | nd | LATIN
 Nepali | ne | DEVANAGARI
 Niuean | niu | LATIN
 Norfuk | pih | LATIN
+Northern Ndebele | nd | LATIN
 Northern Sotho | nso | LATIN
 Northern Sámi | se | LATIN
 Norwegian | no | LATIN

@@ -127,6 +127,22 @@ def test_the_tags(built):
     assert not any("::level::" in t for tags in by_key.values() for t in tags)
 
 
+def test_a_seas_tag_keeps_the_base_letter_of_an_accented_one():
+    from src.notes import slug
+
+    assert slug("Río de la Plata") == "rio-de-la-plata" and slug("La Pérouse Strait") == "la-perouse-strait"
+    assert slug("Øresund") == "oresund" and slug("Päijänne") == "paijanne"
+    assert slug("M'Clure Strait") == "m-clure-strait" and slug("O'Higgins/San Martín Lake") == "o-higgins-san-martin-lake"
+    assert slug("Northern Asia") == "northern-asia"
+
+
+@pytest.mark.parametrize("cell, shown", [
+    ("20.5", "21"), ("19.5", "20"), ("20.4", "20"), ("-28.4", "28"), ("2.6", "2.6"), ("0.5", "0.5"), ("10911", "10\u202f911"),
+])
+def test_a_number_is_shown_rounded_a_half_upwards(cell, shown):
+    assert physical.number(cell) == shown
+
+
 def test_the_study_order_is_oceans_seas_lakes_each_the_largest_first(built):
     assert [n.key for n in built()] == ["P000001", "P000002", "P000003", "P000005", "P000004", "P000006"]
 

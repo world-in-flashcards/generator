@@ -153,7 +153,7 @@ LANGUAGE_ALIASES = {
     "punjabi": {"pa", "pan"}, "kyrgyz": {"ky", "kir"}, "cantonese": {"yue", "zh"}, "avar": {"av", "ava"},
     "buryat": {"bua", "bxr"}, "slovene": {"sl", "slv"}, "seychellois creole": {"crs"}, "nauruan": {"na", "nau"},
     "sesotho": {"st", "sot"}, "sotho": {"st", "sot"}, "ndebele": {"nr", "nd", "nbl", "nde"},
-    "southern ndebele": {"nr", "nbl"}, "tuvaluan": {"tvl"}, "swazi": {"ss", "ssw"}, "cook islands maori": {"rar"},
+    "northern ndebele": {"nd", "nde"}, "southern ndebele": {"nr", "nbl"}, "tuvaluan": {"tvl"}, "swazi": {"ss", "ssw"}, "cook islands maori": {"rar"},
     "acehnese": {"ace"}, "meitei": {"mni"}, "mizo": {"lus"}, "norfuk": {"pih"}, "fula": {"ff", "ful"},
     "west frisian": {"fy", "fry"}, "tongan": {"to", "ton"}, "karakalpak": {"kaa"}, "moore": {"mos"},
     "sercquiais": {"nrf"}, "auregnais": {"nrf"}, "pitkern": {"pih"}, "tokelauan": {"tkl"},

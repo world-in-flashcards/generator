@@ -213,11 +213,12 @@ def chain(row: dict[str, str], by_code: dict[str, dict[str, str]]) -> list[str]:
 
 
 def number(v: str) -> str:
-    """``389000`` -> ``389 000``, a thin space between the thousands; a decimal only under ten."""
+    """``389000`` -> ``389 000``, a thin space between the thousands; a decimal only under ten, a half rounded up
+    (``20.5`` -> ``21``)."""
     x = abs(float(v))
     if x < 10 and x != int(x):
         return f"{x:g}"
-    return f"{round(x):,}".replace(",", THIN)
+    return f"{math.floor(x + 0.5):,}".replace(",", THIN)
 
 
 def surface(v: str) -> str:

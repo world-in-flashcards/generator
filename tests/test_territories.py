@@ -765,3 +765,16 @@ def test_a_capital_named_like_its_place_is_eponymous():
     assert not is_eponymous("Andorra", "Andorra la Vella", "sovereign state")
     assert not is_eponymous("Split-Dalmatia County", "Split", "county")
     assert not is_eponymous("Tierra del Fuego", "-", "province")
+
+
+def test_a_plain_type_word_in_the_name_is_dropped_whatever_the_category():
+    # Ruled 2027-01-02 by Jens Nordmark (@nordmarj). The word is dropped from the place's name only.
+    from src.notes import is_eponymous
+
+    assert is_eponymous("Province of Ragusa", "Ragusa", "free municipal consortium")
+    assert is_eponymous("Region of Murcia", "Murcia", "autonomous community")
+    assert is_eponymous("Gambela Region", "Gambela", "regional state")
+    assert is_eponymous("Vientiane Prefecture", "Vientiane", "capital city")
+    assert not is_eponymous("Corozal District", "Corozal Town", "district")
+    assert not is_eponymous("Brussels-Capital Region", "Brussels", "region")
+    assert not is_eponymous("Eastern Region", "Koforidua", "region")

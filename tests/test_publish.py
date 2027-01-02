@@ -454,6 +454,9 @@ def test_the_index_holds_a_currencys_signs_as_text(world, fields, signs):
     ("香港", "Cantonese / English", "HKG", ["zh-Hant-HK"]),
     ("Nzwani / Anjouan", "Comorian / French", "COM", ["", "fr"]),
     ("Val d'Aran / Vall d'Aran", "Occitan / Catalan", "ESP", ["oc", "ca"]),
+    # Two languages of one name, kept apart by their articles' titles.
+    ("Bulawayo", "Northern Ndebele / Shona / English", "ZWE", ["nd"]),
+    ("UMasipala wesiYingi weNkangala", "Southern Ndebele", "ZAF", ["nr"]),
 ])
 def test_each_part_of_a_native_name_has_the_tag_of_its_own_language(name, language, territory, tags):
     assert languagetags.tags(name, language, territory) == tags
