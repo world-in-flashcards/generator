@@ -503,8 +503,9 @@ def render_one(job: RenderJob) -> tuple[str, dict]:
     (`prepared.ensure`); the stats are ``width``, ``height``, `FrameInfo`'s fields and the canvases under
     `CANVASES_KEY`. **A run without the maritime zones is refused** (`prepared.applies`: no `--eez`, or the zone
     borders off): the engine is built on them, and it draws every map (ruled 2026-11-02 by Jens Nordmark
-    (@nordmarj): "port the 34 to the engine")."""
-    from . import engine, media, prepared
+    (@nordmarj): "port the 34 to the engine"). What the map read of the other countries is under
+    `worldreads.READS_KEY`."""
+    from . import media, prepared
 
     if not prepared.applies(job.config):
         raise RuntimeError(NO_ZONES)
@@ -513,13 +514,23 @@ def render_one(job: RenderJob) -> tuple[str, dict]:
         # `[output] map_format = "svg"`: the whole map, and a card framed on its country its overlay from the same
         # plan (`src/sharedmaps.py`); a card that is not removes an older overlay.
         overlay = out.with_name(media.overlay_basename(job.code))
-        return job.code, engine.engine_for(job.config).render(job.region, out, overlay=overlay)
+        return job.code, _recorded(job, out, overlay=overlay)
     # The map's SVG beside it (`[output] svg_maps`), from the same figure; without it an older SVG goes, so a
     # twin on disk is always the PNG's own render.
     svg = out.with_name(media.svg_twin(out.name))
     if not job.config.svg_maps:
         svg.unlink(missing_ok=True)
-    return job.code, engine.engine_for(job.config).render(job.region, out, svg if job.config.svg_maps else None)
+    return job.code, _recorded(job, out, svg=svg if job.config.svg_maps else None)
+
+
+def _recorded(job: RenderJob, out: Path, **kwargs) -> dict:
+    """`engine.Engine.render`'s stats and, under `worldreads.READS_KEY`, what the map read of the other countries."""
+    from . import engine, worldreads
+
+    eng = engine.engine_for(job.config)
+    with worldreads.recording() as ledger:
+        stats = eng.render(job.region, out, **kwargs)
+    return {**stats, worldreads.READS_KEY: ledger.as_stats()}
 
 
 # What a render without the zones is told (`render_one`, `geo-deck`).

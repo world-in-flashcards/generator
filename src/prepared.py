@@ -719,6 +719,7 @@ class Plan:
     countries: dict                # entry name (iso3, or the code of a card drawn apart) -> CountryPlan
     card_parts: dict               # code -> [(name, component)]
     defunct: dict = field(default_factory=dict)   # a card drawn apart's code (`apart_entries`) -> its entry name
+    rest: str = ""                 # the world component without the countries' outlines (`narrow_key`)
 
     @property
     def stale(self) -> list[str]:
@@ -818,7 +819,8 @@ def plan(store, cfg, countries, stamp=None, root: Path | None = None, parts: dic
         for whole, own in zip((out, card_parts, defunct), made):
             whole.update(own)
     return Plan(root, wk, sk, built_digest(entry_path(root, "world")) != wk["digest"],
-                built_digest(entry_path(root, "sea")) != sk["digest"], out, card_parts, defunct)
+                built_digest(entry_path(root, "sea")) != sk["digest"], out, card_parts, defunct,
+                datastamp.world_component(store, cfg, outlines=False))
 
 
 def plan_country(store, cfg, iso3: str, stamp, root: Path) -> tuple[dict, dict, dict]:
@@ -894,16 +896,163 @@ def map_key(plan_: Plan, code, base: bool = False) -> str:
     components of what the engine reads outside the store - less those its panel entry holds (`PANEL_PARTS`), and
     with ``base`` less those only the card's own overlay draws (`OVERLAY_ONLY_PARTS`): the key of the frame's base
     the card draws first. A card listed for none of them has the same key either way."""
+    versions = _map_versions()
+    return _digest({"engine": versions["engine"], "svg": versions["svg"],
+                    "store": plan_.digests(code), "card": _direct_parts(plan_, code, base)})
+
+
+def _map_versions() -> dict:
+    """The engine's version and the SVG writer's: without the writer's a change to `svgmap` would leave every cached SVG
+    in place."""
     from . import engine
     from wif_map import svgmap
 
+    return {"engine": engine.ENGINE_ALGORITHM_VERSION, "svg": svgmap.LEAN_SVG_VERSION}
+
+
+def _direct_parts(plan_: Plan, code, base: bool) -> list:
+    """The card's components of what the engine reads outside the store (`map_key`)."""
     held = {"disputed"} | (PANEL_PARTS if code.value in plan_.countries[plan_.entry_of(code)].panels else set())
     if base:
         held |= OVERLAY_ONLY_PARTS
-    direct = [(n, v) for n, v in plan_.card_parts[code.value] if n in MAP_PARTS and n not in held]
-    # The SVG writer's version too: without it a change to `svgmap` would leave every cached SVG in place.
-    return _digest({"engine": engine.ENGINE_ALGORITHM_VERSION, "svg": svgmap.LEAN_SVG_VERSION,
-                    "store": plan_.digests(code), "card": direct})
+    return [(n, v) for n, v in plan_.card_parts[code.value] if n in MAP_PARTS and n not in held]
+
+
+def narrow_digests(plan_: Plan, code) -> dict:
+    """`Plan.digests` with the countries' outlines left out of the world component each key holds, in turn: everything a
+    card's entries are built from but those outlines."""
+    cp, rest = plan_.countries[plan_.entry_of(code)], plan_.rest
+    if not rest:
+        raise ValueError("prepared: a plan without its world component less the outlines (`plan`) gives no narrow key")
+    world = _digest({**plan_.world["parts"], "world": rest})
+    out = {"world": world, "sea": _digest({**plan_.sea["parts"], "world_entry": world, "world": rest})}
+    country = out["country"] = _digest({**cp.country["parts"], "world": rest})
+    supply = out["supply"] = _digest({**cp.supply["parts"], "country_entry": country, "world": rest})
+    if cp.disputed is not None and "disputed" in dict(plan_.card_parts[code.value]):
+        out["disputed"] = _digest({**cp.disputed["parts"], "country_entry": country})
+    if code.value in cp.panels:
+        parts = cp.panels[code.value]["parts"]
+        now = {"country": country, "supply": supply, "disputed": out.get("disputed")}
+        out["panel"] = _digest({**parts, "entries": {k: now[k] for k in parts["entries"]}})
+    return out
+
+
+def narrow_contents(plan_: Plan, code) -> dict:
+    """What the entries a card is drawn from hold, as built (`contents`): the countries' outlines reach a card through
+    them too, where its country's entry drops or cuts a row. The world layer's own are left to the card's reads
+    (`src/worldreads.py`). Of its country's cards, the supply entry's share is its own."""
+    cp = plan_.countries[plan_.entry_of(code)]
+    world, sea = contents(plan_.root, "world"), contents(plan_.root, "sea")
+    out = {"world": {k: v for k, v in world.items() if k != "countries"},
+           "sea": {k: v for k, v in sea.items() if k != "world_crossings"},
+           "country": contents(plan_.root, "country", cp.entry)}
+    derived = derived_contents(plan_.root, [n for n, _ in plan_.card_parts[code.value]])
+    if derived:
+        out["derived"] = derived
+    supply = contents(plan_.root, "supply", cp.entry)
+    out["supply"] = {**supply, "cards": supply["cards"][code.value]}
+    if cp.disputed is not None and "disputed" in dict(plan_.card_parts[code.value]):
+        out["disputed"] = contents(plan_.root, "disputed", cp.entry)
+    if code.value in cp.panels:
+        out["panel"] = contents(plan_.root, "panel", code.value)
+    return out
+
+
+def narrow_key(plan_: Plan, code, base: bool = False) -> str:
+    """`map_key` without the countries' outlines: what those its map reads are compared beside (`worldreads.Book.key`).
+    Every part of `map_key` stands, each entry's key with the outlines left out (`narrow_digests`), and beside them what
+    the entries hold (`narrow_contents`), so an outline that moves a card's own entries moves its key. Only once the
+    card's entries are built (`build_stale`). Every card of its country is in it at full detail (`country_key`'s
+    ``geometry``), as its frame's base and its tap maps ring and tap them."""
+    return _digest({"versions": _map_versions(), "store": narrow_digests(plan_, code),
+                    "contents": narrow_contents(plan_, code), "card": _direct_parts(plan_, code, base)})
+
+
+_CONTENTS: dict = {}
+
+
+def contents(root: Path, kind: str, name: str | None = None) -> dict:
+    """``field -> digest`` of an entry on disk (`worldreads.entry_content`), from the file beside it. They are
+    worked out once, from the entry as it is read back, and written there: in the process that builds it an entry also
+    carries what it was built with."""
+    return _contents_at(entry_path(Path(root), kind) if name is None else entry_path(Path(root), kind, name))
+
+
+def _contents_at(path: Path) -> dict:
+    from . import worldreads
+
+    meta_path = path.with_suffix(".json")
+    stamp = meta_path.stat().st_mtime_ns
+    if _CONTENTS.get(str(path), (None,))[0] != stamp:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if meta.get("content_version") != worldreads.CONTENT_VERSION:
+            meta |= {"content_version": worldreads.CONTENT_VERSION, "content": worldreads.entry_content(load(path))}
+            _write_meta(meta_path, meta)
+            stamp = meta_path.stat().st_mtime_ns
+        _CONTENTS[str(path)] = (stamp, meta["content"])
+    return _CONTENTS[str(path)][1]
+
+
+def _write_meta(path: Path, meta: dict) -> None:
+    import os
+
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# The entries built from the sea entry on a listed map's need (`engine.Engine.unheld_zones`, `zone_coast`), named as the key
+# part that says a card is listed (`own_card_parts`).
+DERIVED = ("zone_borders", "zone_coast")
+
+
+def derived_contents(root: Path, names) -> dict:
+    """`contents` of those of `DERIVED` that ``names`` has, as `build_derived` built them."""
+    return {name: _contents_at(Path(root) / f"{name}.pkl") for name in DERIVED if name in names}
+
+
+def build_derived(cfg, names) -> None:
+    """Those of `DERIVED` that ``names`` has, built once here where they are stale, before a key reads what they hold."""
+    from . import engine
+
+    eng = engine.engine_for(cfg)
+    if "zone_borders" in names:
+        eng.unheld_zones()
+    if "zone_coast" in names:
+        eng.zone_coast()
+
+
+def fill_contents(p: Plan, jobs: int | None = None, log=print, countries=None) -> None:
+    """`contents` of every entry of a plan (of ``countries``, default every one planned) that has none yet, in a pool."""
+    from concurrent.futures import ProcessPoolExecutor
+
+    from . import worldreads
+
+    missing = []
+    for name, cp in p.countries.items():
+        if countries is not None and cp.iso3 not in countries:
+            continue
+        wanted = [("country", name), ("supply", name), *([("disputed", name)] if cp.disputed is not None else []),
+                  *(("panel", code) for code in cp.panels)]
+        for kind, of in wanted:
+            path = entry_path(p.root, kind, of)
+            if not path.exists():
+                continue
+            meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+            if meta.get("content_version") != worldreads.CONTENT_VERSION:
+                missing.append((path.stat().st_size, kind, of))
+    if not missing:
+        return
+    t = time.perf_counter()
+    missing.sort(reverse=True)
+    jobs = max(1, min(jobs or 1, len(missing)))
+    if jobs == 1:
+        for _, kind, of in missing:
+            contents(p.root, kind, of)
+    else:
+        with ProcessPoolExecutor(max_workers=jobs) as pool:
+            list(pool.map(contents, [p.root] * len(missing), [k for _, k, _ in missing], [o for *_, o in missing]))
+    log(f"store: the contents of {len(missing)} entries digested in {time.perf_counter() - t:.0f} s")
 
 
 def _build_world_entries(cfg, root: Path, world: dict | None, sea: dict | None) -> dict:

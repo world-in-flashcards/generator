@@ -44,6 +44,7 @@ from pathlib import Path
 from wif_deck.markup import FINGERTIP_PX as MARKUP_FINGERTIP_PX
 
 from . import media, sharedmaps
+from . import worldreads
 from .codes import Level, RegionCode
 from . import judgements as _judgements
 from . import datasets
@@ -1157,6 +1158,7 @@ def plan_question(job: QuestionJob, eng=None, card=None, measure: dict | None = 
     out_dir = Path(job.out_dir)
     level = Level(job.level)
     if job.members is not None and level == Level.COUNTRY:
+        worldreads.note("checks", sorted(job.members))
         under = sharedmaps.under_other_rows(store, job.members)
         unlisted = sorted(set(under) - sharedmaps.moved_land_codes())
         if unlisted:
@@ -1258,6 +1260,13 @@ def plan_question(job: QuestionJob, eng=None, card=None, measure: dict | None = 
 
 
 def render_question(job: QuestionJob) -> dict:
+    """`question_drawn`, with what the whole map and its tiles read of the other countries under `worldreads.READS_KEY`."""
+    with worldreads.recording() as ledger:
+        result = question_drawn(job)
+    return {**result, worldreads.READS_KEY: ledger.as_stats()}
+
+
+def question_drawn(job: QuestionJob) -> dict:
     """Draw ``job``'s whole map where it is a region's (`draw_whole`), then the tiles its small cards need. Returns
     ``{"how": {code: how on the whole map}, "tiles": {code: tile basename}, "files": [every file drawn or kept],
     "view": the whole map's main view, "classes": the odd-one-out classes (`plan_tiles`), "specks": [cards asked on
@@ -1432,7 +1441,8 @@ def add_insets(eng, job: QuestionJob, plan: dict, drawn: str, fragment: str, reg
     views, sizes, bearings = [], [], []
     for code in job.insets:
         rc = RegionCode(value=code, level=Level.ADM1, country=job.host_country)
-        geom = store.drawn_geometry(rc, store.record(rc).geometry)
+        with worldreads.excused():          # a card of the host's country: its land is in the map's narrow key
+            geom = store.drawn_geometry(rc, store.record(rc).geometry)
         view = inset_view(geom, eng.spec)
         f = min(INSET_SHARE * w / view[2], INSET_SHARE * h / view[3])
         views.append((code, view, f))

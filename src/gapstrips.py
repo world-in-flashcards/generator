@@ -100,23 +100,60 @@ def grey_rows(card) -> frozenset:
     return memo[card.entry]
 
 
-def _other_land(card) -> list:
+def _gap_box(card) -> tuple:
+    """The box round a tier's gap within which `_other_land` looks, in degrees."""
+    import numpy as np
+    import shapely
+
+    x0, y0, x1, y1 = shapely.total_bounds(np.asarray(card.sc.gap_full, dtype=object))
+    return x0 - 0.1, y0 - 0.1, x1 + 0.1, y1 + 0.1
+
+
+def _world_near(card) -> tuple:
+    """``(level, rows left out, indices)`` of the world layer's finest parts about the gap (`_gap_box`): all that can meet
+    it, and a few beside. Asked for by every map that tells its strips by them, so its record holds the read
+    (`src/worldreads.py`), the land itself being kept for the process."""
+    import numpy as np
+    from wif_map import store
+
+    from . import worldreads
+
+    world, cut = card.eng.entries.world.countries, card.pc.world_cut
+    replaced = set(card.pc.world_drop) | (set(cut.labels) if cut is not None else set())
+    out = np.asarray([i for i, label in enumerate(world.labels) if label in replaced], dtype=np.int64)
+    x0, y0, x1, y1 = _gap_box(card)
+    lon, lat = (x0 + x1) / 2, (y0 + y1) / 2
+    edge = np.linspace(0.0, 1.0, 41)
+    ring = np.concatenate([np.column_stack([x0 + edge * (x1 - x0), np.full(41, y)]) for y in (y0, y1)]
+                          + [np.column_stack([np.full(41, x), y0 + edge * (y1 - y0)]) for x in (x0, x1)])
+    # The farthest the box reaches from its centre, and a margin over what its edge's sampling misses.
+    reach = float(store.bbox_distance_km(np.column_stack([ring, ring]), lon, lat).max()) * 1.05 + 20.0
+    parts = world.levels[0]
+    with worldreads.dropping(world, out, canvas=False):
+        idx = store.cull(parts, lon, lat, reach)
+    return parts, out, idx[~np.isin(parts.part_row[idx], out)]
+
+
+def _other_land(card, near_world: tuple) -> list:
     """The polygons of the land round a tier of joined cards that is no card's: the rest of its country and the other
-    countries, from the prepared entries at their finest level, in longitude and latitude, near the gap only."""
+    countries, from the prepared entries at their finest level, in longitude and latitude, near the gap only.
+    ``near_world``: `_world_near`."""
     import numpy as np
     import shapely
 
     from .boundaries import UNION_REST_SUFFIX
 
-    siblings, world, cut = card.pc.siblings, card.eng.entries.world.countries, card.pc.world_cut
-    replaced = set(card.pc.world_drop) | (set(cut.labels) if cut is not None else set())
-    layers = [(siblings, [label == card.iso3 + UNION_REST_SUFFIX for label in siblings.labels]),
-              (world, [label not in replaced for label in world.labels])]
+    from wif_map import store
+
+    siblings, cut = card.pc.siblings, card.pc.world_cut
+    layers = [(siblings, [label == card.iso3 + UNION_REST_SUFFIX for label in siblings.labels])]
     if cut is not None:
         layers.append((cut, [True] * len(cut.labels)))
-    x0, y0, x1, y1 = shapely.total_bounds(np.asarray(card.sc.gap_full, dtype=object))
-    near = shapely.box(x0 - 0.1, y0 - 0.1, x1 + 0.1, y1 + 0.1)
-    out = []
+    near = shapely.box(*_gap_box(card))
+    coords, rings, parts_at = store.gather(near_world[0], near_world[2])
+    polys = shapely.from_ragged_array(shapely.GeometryType.POLYGON, coords, (rings, parts_at)) if len(coords) else \
+        np.zeros(0, dtype=object)
+    out = list(polys[shapely.intersects(polys, near)])
     for layer, wanted in layers:
         parts = layer.levels[0]
         polys = shapely.from_ragged_array(shapely.GeometryType.POLYGON, parts.coords,
@@ -134,10 +171,11 @@ def beside_land(card, rows) -> frozenset:
     from wif_map import store
 
     memo = card.eng.__dict__.setdefault("_gap_beside_land", {}).setdefault(card.entry, {"land": None, "rows": {}})
+    near_world = _world_near(card)
     new = sorted({int(row) for row in rows} - set(memo["rows"]))
     if new:
         if memo["land"] is None:
-            memo["land"] = _other_land(card)
+            memo["land"] = _other_land(card, near_world)
         tree = shapely.STRtree(np.asarray([card.sc.gap_full[row] for row in new], dtype=object))
         reach = 2 * store.tolerance_deg(0) + TOUCH_DEG       # both outlines may be simplified to the finest level
         beside = {int(k) for land in memo["land"] for k in tree.query(land, predicate="dwithin", distance=reach)}

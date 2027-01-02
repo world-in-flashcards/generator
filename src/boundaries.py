@@ -3504,7 +3504,12 @@ class BoundaryStore:
 
         Natural Earth's rows, those `neighbour_outlines.tsv` lists drawn from their own card's outline
         (`src/neighbouroutlines.py`), and Antarctica's with its ice shelves (`NE_ICE_SHELVES`, ruled 2026-10-13): the
-        land every card draws for it. The layer before the shelves is `countries_as_published`."""
+        land every card draws for it. The layer before the shelves is `countries_as_published`.
+
+        A map being drawn that asks for it reads the whole of it (`worldreads.whole`), unless the read is written down."""
+        from . import worldreads
+
+        worldreads.whole("countries")
         if self._countries is None:
             published = self._with_neighbour_outlines(self.natural_earth_rows())
             self._countries_published = published
@@ -3661,8 +3666,11 @@ class BoundaryStore:
     def alpha2_to_alpha3(self) -> dict[str, str]:
         """Built from the dataset, so the accepted set is what we can actually render. Memoised per store on the
         countries frame it was built from (a copy returned each time): a world plan asked for it 1,236 times, about
-        0.1 s each (measured 2026-11-03)."""
-        gdf = self.countries()
+        0.1 s each (measured 2026-11-03). Of the countries it reads the codes, no outline (`worldreads.excused`)."""
+        from . import worldreads
+
+        with worldreads.excused():
+            gdf = self.countries()
         memo = self.__dict__.get("_alpha2_table")
         if memo is not None and memo[0] is gdf:
             return dict(memo[1])

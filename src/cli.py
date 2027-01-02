@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import dataclasses
+import functools
 import os
 import re
 import sys
@@ -69,6 +71,7 @@ from .media import MediaCache, geometry_bytes, geometry_key, overlay_basename, s
 from .notes import FULL_SUFFIX, NoteData, admin_label, build_note, resolve_name
 from . import unittypes as unittypes_mod
 from .text import fold_tight
+from .worldreads import READS_KEY
 from .workers import (CANVASES_KEY, RenderJob, claim_frame, tinted_waters as _tinted_waters, plan_batches, render_batch,
                       render_one)
 
@@ -522,6 +525,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--maps-only", action="store_true",
                    help="render the maps the cache holds stale for the given codes, then stop: "
                         "no flags or emblems, no deck")
+    p.add_argument("--record-reads", action="store_true",
+                   help="with the maps rendered as --maps-only does, draw every cached map without a record of what it "
+                        "reads of the other countries into a scratch folder and keep that record, so that a country's "
+                        "outline that moves redraws only the maps that read it (src/worldreads.py)")
     p.add_argument("--map-format", choices=("svg", "png"), default=None,
                    help="the maps' format in the deck (`[output] map_format`, svg by default): svg shares a "
                         "country's subdivision maps (src/sharedmaps.py); png draws each map whole, as before")
@@ -872,18 +879,45 @@ def _run(argv: list[str] | None) -> int:
     store_plan = None
     if prepared.applies(cfg):
         store_plan = prepared.plan(store, cfg, sorted({c.country for c in parsed}), stamp, parts=made.plans)
-    data_keys = {code.value: (prepared.map_key(store_plan, code) if store_plan is not None else stamp.key(code))
+    full_keys = {code.value: (prepared.map_key(store_plan, code) if store_plan is not None else stamp.key(code))
                  for code in parsed}
     # A frame's base and a question map are keyed on their cards' keys less what only a card's own overlay draws
     # (`prepared.OVERLAY_ONLY_PARTS`): listing a card for an overlay rule moves no base. The same key wherever a
     # card is listed for none.
-    base_data_keys = {code.value: (prepared.map_key(store_plan, code, base=True) if store_plan is not None
-                                   else data_keys[code.value]) for code in parsed}
+    base_full_keys = {code.value: (prepared.map_key(store_plan, code, base=True) if store_plan is not None
+                                   else full_keys[code.value]) for code in parsed}
 
     def build_store(codes) -> None:
         """The store's stale entries for these cards' countries, built before anything renders them."""
         if store_plan is not None:
             prepared.build_stale(store_plan, cfg, args.jobs, countries={c.country for c in codes})
+
+    # A map drawn from data of which only other countries' outlines moved keeps the key it was drawn under while none of
+    # what it read of them moved (`src/worldreads.py`), so an outline redraws the maps that draw it and no other.
+    reads = None
+    if store_plan is not None:
+        from . import worldreads, zoneborders, zonecoast
+
+        def narrow_ready(codes) -> None:
+            countries = {c.country for c in codes}
+            build_store(codes)
+            listed = {name for c in codes for name, _ in store_plan.card_parts[c.value]}
+            if svg_deck:
+                listed |= ({"zone_borders"} if zoneborders.questions(cfg) else set()) | (
+                    {"zone_coast"} if zonecoast.questions(cfg) else set())
+            prepared.build_derived(cfg, listed)
+            prepared.fill_contents(store_plan, args.jobs, countries=countries)
+
+        book = worldreads.Book(cache.dir, lambda: worldreads.Now(
+            store_plan.root, store, [c.value for c in parsed if c.is_country and c.value not in gone]))
+        reads = worldreads.Keys(book, lambda code, base=False: (base_full_keys if base else full_keys)[code.value],
+                                lambda code, base=False: prepared.narrow_key(store_plan, code, base), narrow_ready,
+                                recording=args.record_reads)
+        if not args.force_render:
+            reads.ready([c for c in parsed if book.asks(basenames[c.value], full_keys[c.value])])
+    data_keys = {code.value: (full_keys[code.value] if reads is None or args.force_render else
+                              reads.key(basenames[code.value], full_keys[code.value],
+                                        functools.partial(reads.narrow, code))) for code in parsed}
 
     _report_framing(store, cfg, parsed, stamp._framing)
     jobs: list[RenderJob] = []
@@ -895,6 +929,7 @@ def _run(argv: list[str] | None) -> int:
                 and (not svg_deck or _overlay_ready(cache_of(code), code, basename)):
             reused += 1
             continue
+        data_keys[code.value] = full_keys[code.value]           # what it is drawn from now
         jobs.append(
             RenderJob(
                 code=code.value,
@@ -933,8 +968,19 @@ def _run(argv: list[str] | None) -> int:
         return capitaldot.render_key(cache_of(code).fingerprint, geometry_keys[code.value], data_keys[code.value])
 
     def base_render_key_of(code: RegionCode) -> str:
-        return capitaldot.render_key(cache_of(code).fingerprint, geometry_keys[code.value], base_data_keys[code.value])
+        return capitaldot.render_key(cache_of(code).fingerprint, geometry_keys[code.value], base_full_keys[code.value])
 
+    def base_narrow_key_of(code: RegionCode) -> str:
+        return capitaldot.render_key(cache_of(code).fingerprint, geometry_keys[code.value], reads.narrow(code, base=True))
+
+    if reads is not None:
+        reads.ready([c for c in parsed if c.value in fresh_stats])
+        for code in parsed:
+            if code.value in fresh_stats:
+                reads.put(basenames[code.value], full_keys[code.value], reads.narrow(code), fresh_stats[code.value])
+        if args.record_reads:
+            _record_map_reads(cfg, args, [c for c in parsed if c.value not in fresh_stats], reads, cache_of, basenames,
+                              full_keys, data_keys)
     for code in parsed:
         canvases = (fresh_stats.get(code.value) or {}).pop(CANVASES_KEY, None)
         if canvases is not None:
@@ -951,6 +997,8 @@ def _run(argv: list[str] | None) -> int:
             store_.flush()
         cache.flush()
         defunct_cache.flush()
+    if reads is not None:
+        reads.book.flush()
     if render_error is not None:
         raise render_error.error
 
@@ -968,12 +1016,13 @@ def _run(argv: list[str] | None) -> int:
 
         live = [c for c in parsed if c.value not in gone]
         shared = _share_maps(cfg, args, live, cache, basenames, stats_of, render_key_of, build_store, names,
-                             base_render_key_of, mapparts.tier_stems(store, live))
+                             base_render_key_of, mapparts.tier_stems(store, live), reads, base_narrow_key_of)
         # The click card's question maps (src/questionmaps.py): the bases' zoomed tiles and the M49 region maps.
         question_maps = _question_maps(cfg, args, [c for c in parsed if c.value not in gone], cache,
-                                       base_render_key_of, build_store, names, geometry_keys)
+                                       base_render_key_of, build_store, names, geometry_keys, reads,
+                                       base_narrow_key_of)
 
-    if args.maps_only:
+    if args.maps_only or args.record_reads:
         for store_ in canvas_stores.values():
             store_.flush()
         # The render cache brought up to date, and nothing else: no flags, no notes, no package.
@@ -1582,13 +1631,15 @@ def _overlay_ready(cache: MediaCache, code: RegionCode, basename: str) -> bool:
 
 def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames: dict, stats_of: dict,
                 render_key_of, build_store, names: dict, base_render_key_of=None,
-                tier_stems: dict | None = None) -> dict[str, str]:
+                tier_stems: dict | None = None, reads=None, base_narrow_key_of=None) -> dict[str, str]:
     """``code -> base basename`` for every card that shares its frame's base (`src/sharedmaps.py`): the frames found
     among ``codes``' stats, each stale base drawn and each unchecked member checked against its whole map, in a pool;
     the rest read from `SHARED_MAPS_STATE`. A card absent from the result shows its whole map. Each country's
     question base (`sharedmaps.question_frames`) carries the click card's layer, naming every subdivision card by
     ``names``; how each card shows on it is kept in the state's ``questions``, and the other-area cards that ask on
-    their part's own map (``tier_stems``: `mapparts.tier_stems`) in its ``stems``."""
+    their part's own map (``tier_stems``: `mapparts.tier_stems`) in its ``stems``. With ``reads`` (`worldreads.Keys`) a
+    base, and a whole country's frame, keeps its key while nothing it read of the other countries moved;
+    ``base_narrow_key_of`` is ``base_render_key_of`` without their outlines."""
     import json
 
     from . import mapparts, sharedmaps
@@ -1609,10 +1660,17 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
     wholes = state.setdefault("country_frames", {})
 
     def country_signatures(host: str) -> dict:
-        of = base_render_key_of(by_code[host])
-        if (wholes.get(host) or {}).get("of") != of:
-            build_store([by_code[host]])
-            wholes[host] = {"of": of, **mapparts.country_signatures(cfg, by_code[host])}
+        code, name = by_code[host], f"frame:{host}"
+        full = of = base_render_key_of(code)
+        if reads is not None:
+            of = reads.key(name, full, lambda: base_narrow_key_of(code), [code])
+        if (wholes.get(host) or {}).get("of") != of or (reads is not None and reads.unrecorded(name)):
+            build_store([code])
+            found = mapparts.country_signatures(cfg, code)
+            if reads is not None:
+                reads.put(name, full, base_narrow_key_of(code), found)
+            found.pop(READS_KEY, None)
+            wholes[host] = {"of": full, **found}
         return wholes[host]
 
     frames, on_country = mapparts.with_country_bases(
@@ -1642,19 +1700,28 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
     jobs, base_keys, check_keys = [], {}, {}
     of_country = {f.name for f in on_country.values()}
     for frame in frames:
-        card_key = base_render_key_of(by_code[frame.base_code])
-        if frame.name in of_country:
-            # It draws the lakes and border lines listed for the whole country's map, not its card's.
-            lines = mapparts.country_lines(cfg, frame.iso3)
-            card_key = json.dumps([card_key, mapparts.country_lakes(cfg, frame.iso3), *([lines] if lines else [])],
-                                  sort_keys=True)
-        key = base_keys[frame.name] = sharedmaps.base_key(frame, card_key,
-                                                          question_of.get(frame.name), no_ring_of.get(frame.name, ()),
-                                                          answered_of.get(frame.name, False),
-                                                          dash_of.get(frame.name, False), edge_of.get(frame.name, False),
-                                                          painted_of.get(frame.name, False))
+        host = by_code[frame.base_code]
+
+        def keyed(key_of, frame=frame, host=host) -> str:
+            card_key = key_of(host)
+            if frame.name in of_country:
+                # It draws the lakes and border lines listed for the whole country's map, not its card's.
+                lines = mapparts.country_lines(cfg, frame.iso3)
+                card_key = json.dumps([card_key, mapparts.country_lakes(cfg, frame.iso3), *([lines] if lines else [])],
+                                      sort_keys=True)
+            return sharedmaps.base_key(frame, card_key, question_of.get(frame.name), no_ring_of.get(frame.name, ()),
+                                       answered_of.get(frame.name, False), dash_of.get(frame.name, False),
+                                       edge_of.get(frame.name, False), painted_of.get(frame.name, False))
+
+        full = key = keyed(base_render_key_of)
+        if reads is not None:
+            reads.bases[frame.name] = (full, functools.partial(keyed, base_narrow_key_of), [host])
+            key = reads.key(frame.name, full, functools.partial(keyed, base_narrow_key_of), [host])
         draw = (args.force_render or (bases.get(frame.name) or {}).get("key") != key
                 or not cache.path(frame.name).exists())
+        if draw:
+            key = full                      # what it is drawn from now
+        base_keys[frame.name] = key
         todo = {}
         for code in frame.members:
             check_keys[code] = sharedmaps.check_key(render_key_of(by_code[code]), key)
@@ -1666,6 +1733,10 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
                                             cfg, question_of.get(frame.name), no_ring_of.get(frame.name, ()),
                                             answered_of.get(frame.name, False), dash_of.get(frame.name, False),
                                             edge_of.get(frame.name, False), painted_of.get(frame.name, False)))
+    if reads is not None and reads.recording:
+        drawn = {Path(job.base_out).name for job in jobs if job.draw}
+        _record_base_reads(cfg, args, [f for f in frames if f.name not in drawn and reads.unrecorded(f.name)], reads, cache,
+                           question_of, no_ring_of, (answered_of, dash_of, edge_of, painted_of))
     if jobs:
         build_store([by_code[job.base_code] for job in jobs if job.draw])
         by_out = {job.base_out: job for job in jobs}
@@ -1673,6 +1744,9 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
             job = by_out[out]
             name = Path(out).name
             if job.draw:
+                if reads is not None:
+                    reads.put(name, base_keys[name], reads.bases[name][1](), result["stats"])
+                (result["stats"] or {}).pop(READS_KEY, None)
                 bases[name] = {"key": base_keys[name], "base": job.base_code}
                 # A card the redrawn base no longer asks about (a second tier moved to a base of its own) leaves it.
                 for code in [c for c, q in questions.items() if q.get("base") == name]:
@@ -1688,6 +1762,8 @@ def _share_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, basenames
                                       "checks": dict(sorted(checks.items())),
                                       "questions": dict(sorted(questions.items()))},
                                      indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    if reads is not None:
+        reads.book.flush()
     members = sum(len(f.members) for f in frames)
     print(f"shared maps: {len(frames)} base(s), {len(shared)} of {members} card(s) on one; "
           f"{sum(j.draw for j in jobs)} base(s) drawn, {sum(len(j.checks) for j in jobs)} card(s) checked")
@@ -1837,25 +1913,48 @@ def _lent_bases(question_maps: dict[str, str], shared: dict[str, str], read) -> 
 
 
 def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render_key_of, build_store,
-                   names: dict, outlines: dict[str, str] | None = None) -> dict[str, str]:
+                   names: dict, outlines: dict[str, str] | None = None, reads=None,
+                   narrow_key_of=None) -> dict[str, str]:
     """``code -> question map basename`` for every card a click card asks about (src/questionmaps.py): a
     subdivision on its country's question base (`_share_maps`' state) or a zoomed tile of it, a country
     card on its M49 region's map or a tile of that. Stale maps drawn in a pool; the rest read from the state's
     ``qmaps``. A card on no question map - off its country's base, or in a country with none - gets no click card.
     Each build writes the odd-one-out report (`questionmaps.write_odd_report`), never a gate. ``outlines``: each card's
-    `media.geometry_key` (`_question_jobs`)."""
+    `media.geometry_key` (`_question_jobs`). With ``reads`` (`worldreads.Keys`) a set keeps its key while nothing its whole
+    map and its tiles read of the other countries moved; ``narrow_key_of`` is ``render_key_of`` without their outlines."""
     import json
 
-    from . import questionmaps
+    from . import questionmaps, sharedmaps
 
     state_path = cache.dir / SHARED_MAPS_STATE
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     qmaps = state.setdefault("qmaps", {})
     by_code = {c.value: c for c in codes}
-    jobs, keys = _question_jobs(cfg, codes, cache, render_key_of, names, state, outlines)
+    jobs, keys = _question_jobs(cfg, codes, cache, render_key_of, names,
+                                state if reads is None else _bases_keyed(state, reads, False), outlines)
+    full_keys, narrow_keys = dict(keys), {}
+
+    def narrow_of(stem: str) -> str:
+        """A set's key without the other countries' outlines: each region map's own record holds those of the cards in view."""
+        if not narrow_keys:
+            reads.ready(codes)
+            narrow_keys.update(_question_jobs(cfg, codes, cache, narrow_key_of, names, _bases_keyed(state, reads, True))[1])
+        from . import prepared, zoneborders, zonecoast
+
+        listed = [name for name, module in (("zone_borders", zoneborders), ("zone_coast", zonecoast))
+                  if stem in module.questions(cfg)]
+        return sharedmaps._digest([narrow_keys[stem], prepared.derived_contents(prepared.store_dir(cfg), listed)])
+
+    if reads is not None:
+        keys = {stem: reads.key(f"tap:{stem}", full, functools.partial(narrow_of, stem)) for stem, full in keys.items()}
     stale = [job for job, _ in jobs
              if args.force_render or (qmaps.get(job.stem) or {}).get("key") != keys[job.stem]
              or not all(cache.path(f).exists() for f in (qmaps.get(job.stem) or {}).get("files", ["-"]))]
+    keys |= {job.stem: full_keys[job.stem] for job in stale}            # what they are drawn from now
+    if reads is not None and reads.recording:
+        drawn = {job.stem for job in stale}
+        _record_tap_reads(args, [job for job, _ in jobs if job.stem not in drawn and reads.unrecorded(f"tap:{job.stem}")],
+                          reads, cache, full_keys, narrow_of, qmaps)
     if stale:
         build_store([by_code[job.host] for job in stale])
         print(f"drawing {len(stale)} question map set(s) for the click cards...")
@@ -1865,12 +1964,19 @@ def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render
         except RenderFailed as exc:
             drawn, failure = exc.finished, exc
         for stem, result in drawn:
+            if reads is not None:
+                reads.put(f"tap:{stem}", full_keys[stem], narrow_of(stem), result)
+            result.pop(READS_KEY, None)
             qmaps[stem] = {"key": keys[stem], **result}
         # Every set drawn is recorded, a failure in another included, so a rerun draws only what failed.
         state_path.write_text(json.dumps({**state, "qmaps": dict(sorted(qmaps.items()))}, indent=1, sort_keys=True)
                               + "\n", encoding="utf-8")
+        if reads is not None:
+            reads.book.flush()
         if failure is not None:
             raise failure.error
+    if reads is not None:
+        reads.book.flush()
     out: dict[str, str] = {}
     tally: collections.Counter = collections.Counter()
     for job, whole in jobs:
@@ -1904,6 +2010,119 @@ def _question_maps(cfg, args, codes: list[RegionCode], cache: MediaCache, render
         print(f"  no click card: {' '.join(missing[:40])}" + (f" ... and {len(missing) - 40} more"
                                                               if len(missing) > 40 else ""))
     return out
+
+
+def _bases_keyed(state: dict, reads, narrow: bool) -> dict:
+    """The shared maps' state, each base's key as everything stands, or its narrow key: what a base's tap maps are keyed
+    on. The key a base is cached under may be an earlier day's (`worldreads.Book.key`), and says nothing of what its tiles,
+    which reach deeper, read."""
+    bases = {name: ({**entry, "key": reads.bases[name][1]() if narrow else reads.bases[name][0]}
+                    if name in reads.bases else entry) for name, entry in state.get("bases", {}).items()}
+    return {**state, "bases": bases}
+
+
+# --- the reads of the maps already drawn (`--record-reads`; src/worldreads.py) ------------------------------------------
+
+RECORD_AT_ONCE = 1500           # how many maps are drawn between two writes of what was recorded
+
+
+def _record_map_reads(cfg, args, codes: list[RegionCode], reads, cache_of, basenames: dict, full_keys: dict,
+                      data_keys: dict) -> None:
+    """What each of these cached maps reads, where nothing says: the map drawn again into a scratch folder and, where it
+    comes out as the cached file, its reads kept. Nothing in the cache is written but the record."""
+    import tempfile
+
+    from .worldreads import same_files
+
+    todo = [c for c in codes if reads.unrecorded(basenames[c.value]) and data_keys[c.value] == full_keys[c.value]]
+    print(f"recording what {len(todo)} cached map(s) read of the other countries (the cache is not touched)...")
+    differ: list[str] = []
+    todo.sort(key=lambda c: (c.country, c.value))
+    for at in range(0, len(todo), RECORD_AT_ONCE):
+        part = todo[at:at + RECORD_AT_ONCE]
+        reads.ready(part)
+        with tempfile.TemporaryDirectory(dir=cfg.build_dir.parent) as scratch:
+            jobs = [RenderJob(code=c.value, level=c.level.value, country=c.country,
+                              out_path=str(Path(scratch) / basenames[c.value]), config=cfg) for c in part]
+            error = None
+            try:
+                stats = _render_all(jobs, workers=args.jobs)
+            except RenderFailed as exc:
+                stats, error = exc.finished, exc
+            for c in part:
+                if c.value not in stats:
+                    continue
+                name = basenames[c.value]
+                files = [name, *([overlay_basename(c)] if (Path(scratch) / overlay_basename(c)).exists() else [])]
+                if all(same_files(Path(scratch) / f, cache_of(c).path(f)) for f in files):
+                    reads.put(name, full_keys[c.value], reads.narrow(c), stats[c.value])
+                else:
+                    differ.append(c.value)
+        reads.book.flush()
+        if error is not None:
+            raise error.error
+    _say_differ(differ)
+
+
+def _say_differ(names: list) -> None:
+    if names:
+        print(f"  drawn otherwise than cached, so not recorded: {' '.join(names[:40])}"
+              + (f" ... and {len(names) - 40} more" if len(names) > 40 else ""))
+
+
+def _record_base_reads(cfg, args, frames: list, reads, cache: MediaCache, question_of: dict, no_ring_of: dict,
+                       rules: tuple) -> None:
+    """`_record_map_reads` for the shared bases."""
+    import tempfile
+
+    from . import sharedmaps
+    from .worldreads import same_files
+
+    print(f"recording what {len(frames)} shared base(s) read...")
+    differ = []
+    for frame in frames:
+        reads.ready(reads.bases[frame.name][2])
+    with tempfile.TemporaryDirectory(dir=cfg.build_dir.parent) as scratch:
+        jobs = [sharedmaps.FrameJob(f.iso3, f.base_code, str(Path(scratch) / f.name), True, {}, cfg,
+                                    question_of.get(f.name), no_ring_of.get(f.name, ()),
+                                    *(rule.get(f.name, False) for rule in rules)) for f in frames]
+        for out, result in (_render_frames(jobs, args.jobs) if jobs else ()):
+            name = Path(out).name
+            full, narrow, _codes = reads.bases[name]
+            if same_files(Path(out), cache.path(name)):
+                reads.put(name, full, narrow(), result["stats"])
+            else:
+                differ.append(name)
+    reads.book.flush()
+    _say_differ(differ)
+
+
+def _record_tap_reads(args, jobs: list, reads, cache: MediaCache, full_keys: dict, narrow_of, qmaps: dict) -> None:
+    """`_record_map_reads` for the question maps, each set with its tiles."""
+    import tempfile
+
+    from .worldreads import same_files
+
+    print(f"recording what {len(jobs)} question map set(s) read...")
+    differ = []
+    with tempfile.TemporaryDirectory(dir=Path(cache.dir).parent) as scratch:
+        failure = None
+        try:
+            drawn = _render_questions([dataclasses.replace(job, out_dir=scratch, reuse={}) for job in jobs],
+                                      args.jobs) if jobs else []
+        except RenderFailed as exc:
+            drawn, failure = exc.finished, exc
+        for stem, result in drawn:
+            kept = qmaps.get(stem) or {}
+            if result["files"] == kept.get("files") and all(same_files(Path(scratch) / f, cache.path(f))
+                                                            for f in result["files"]):
+                reads.put(f"tap:{stem}", full_keys[stem], narrow_of(stem), result)
+            else:
+                differ.append(stem)
+    reads.book.flush()
+    _say_differ(differ)
+    if failure is not None:
+        raise failure.error
 
 
 def _question_cost(job) -> tuple[float, int]:

@@ -144,6 +144,62 @@ def test_a_maps_key_moves_with_its_store_and_its_own_parts_only():
     assert engine.ENGINE_ALGORITHM_VERSION >= 1
 
 
+def _narrow_plan(tmp_path, monkeypatch, outlines="o", rest="r", contents=None, **parts) -> prepared.Plan:
+    """A plan whose entries' keys hold the world component ``outlines``, and the contents its entries were built with."""
+    def keyed(**values):
+        return {"parts": values, "digest": prepared._digest(values)}
+
+    world = keyed(world=outlines, spec=parts.get("spec", "s"))
+    country = keyed(world=outlines, geometry=parts.get("geometry", "g"))
+    supply = keyed(world=outlines, country_entry=country["digest"], cards=parts.get("supply", "u"))
+    disputed = keyed(country_entry=country["digest"])
+    panel = keyed(entries={"country": country["digest"], "supply": supply["digest"]}, card=parts.get("panel", "p"))
+    held = {"world": {"countries": outlines, "lakes": "l"}, "sea": {"zones": "z", "world_crossings": outlines},
+            "country": {"own": "a"}, "supply": {"cards": {"AA-1": "mine", "AA-2": "its"}}, "disputed": {"lines": "d"},
+            "panel": {"rows": "q"}}
+    for (kind, name), value in (contents or {}).items():
+        held[kind] = {**held[kind], name: value}
+    monkeypatch.setattr(prepared, "contents", lambda root, kind, name=None: held[kind])
+    cp = prepared.CountryPlan("AAA", [], country, supply, disputed, [], panels={"AA-1": panel})
+    return prepared.Plan(tmp_path, world, keyed(world_entry=world["digest"], world=outlines), False, False, {"AAA": cp},
+                         {"AA-1": [("disputed", "d"), ("frame_span", parts.get("span", "f"))]}, rest=rest)
+
+
+def test_a_narrow_key_moves_with_everything_but_the_countries_outlines(tmp_path, monkeypatch):
+    def key(**changed):
+        return prepared.narrow_key(_narrow_plan(tmp_path, monkeypatch, **changed), CODE)
+
+    def full(**changed):
+        return prepared.map_key(_narrow_plan(tmp_path, monkeypatch, **changed), CODE)
+
+    plain = key()
+    assert full(outlines="moved") != full() and key(outlines="moved") == plain
+    for changed in ({"rest": "moved"}, {"spec": "moved"}, {"geometry": "moved"}, {"supply": "moved"}, {"panel": "moved"},
+                    {"span": "moved"}):
+        assert key(**changed) != plain, changed
+    # An outline that moved what one of the card's entries holds: the entry's own contents say so.
+    for where in (("world", "lakes"), ("sea", "zones"), ("country", "own"), ("disputed", "lines"), ("panel", "rows")):
+        assert key(contents={where: "moved"}) != plain, where
+    # Of the supply entry, the card's own share.
+    assert key(contents={("supply", "cards"): {"AA-1": "mine", "AA-2": "moved"}}) == plain
+    assert key(contents={("supply", "cards"): {"AA-1": "moved", "AA-2": "its"}}) != plain
+    with pytest.raises(ValueError):
+        key(rest="")
+
+
+def test_an_entrys_contents_are_read_once_and_written_beside_it(tmp_path):
+    from src import worldreads
+
+    path = prepared.entry_path(tmp_path, "country", "AAA")
+    prepared.save({"own": [1, 2], "key": {"k": 1}, "seconds": 9.0}, path, {"key": "k"})
+    found = prepared.contents(tmp_path, "country", "AAA")
+    assert set(found) == {"own"}
+    meta = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+    assert meta["content"] == found and meta["key"] == "k" and meta["content_version"] == worldreads.CONTENT_VERSION
+    prepared.save({"own": [1, 3]}, path, {"key": "k2"})
+    assert prepared.contents(tmp_path, "country", "AAA") != found
+
+
 def test_a_supply_entry_holds_its_cards_supply_parts_only():
     cfg = SimpleNamespace(fingerprint=lambda: "f")
     base = {"AA-1": [("base", "b"), ("added_lakes", "a"), ("frame_span", "s")]}
@@ -198,7 +254,7 @@ def test_an_entry_is_rebuilt_only_when_its_key_moves(tmp_path, monkeypatch):
     monkeypatch.setattr(prepared, "card_codes", lambda store, iso3: codes[iso3])
     monkeypatch.setattr(prepared, "country_key",
                         lambda store, cfg, iso3, cs, g, source=None, kind="defunct": prepared._keyed({"c": state[iso3]}))
-    monkeypatch.setattr(datastamp, "world_component", lambda store, cfg: "wc")
+    monkeypatch.setattr(datastamp, "world_component", lambda store, cfg, outlines=True: "wc")
     stamp = SimpleNamespace(parts=lambda code: [("base", "b")])
     cfg = SimpleNamespace(fingerprint=lambda: "f")
     built = []

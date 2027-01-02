@@ -198,3 +198,84 @@ def test_the_committed_table_loads_and_every_row_has_its_guid():
     assert len(physical.guids(rows, keys.load_entities(every=True))) == len(rows)
     placed = {r["key"]: r for r in physical.read_tsv(physical.MAPS_TABLE)}
     assert set(placed) == {r["key"] for r in rows}
+
+
+def test_a_water_map_is_drawn_again_only_where_the_land_it_read_moved(tmp_path, monkeypatch):
+    """The store's outlines moving redraws the maps that read them; anything else of the store moving redraws every map."""
+    import concurrent.futures
+    from types import SimpleNamespace
+
+    from src import prepared, worldreads
+
+    held = {"world": {"countries": "c1", "lakes": "l1"}, "sea": {"zones": "z1", "world_crossings": "x1"}}
+    answers = {"near": "n1", "far": "f1"}
+    monkeypatch.setattr(prepared, "contents", lambda root, kind, name=None: held[kind])
+
+    class Now:
+        def __init__(self, root):
+            self.at = {"world": held["world"]["countries"]}
+
+    class Book:
+        """The record, its reads stood in for by one named outline a map."""
+        kept: dict = {}
+
+        def __init__(self, folder, now):
+            pass
+
+        def key(self, name, inputs, narrow):
+            e = self.kept.get(name)
+            same = e and (e[0] == inputs or (e[1] == narrow() and e[2] == answers[e[3]]))
+            return e[0] if same else inputs
+
+        def put(self, name, inputs, narrow, stats):
+            self.kept[name] = (inputs, narrow, answers[stats], stats)
+
+        def flush(self):
+            pass
+
+    class Pool:
+        def __init__(self, max_workers):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def submit(self, f, task):
+            done = concurrent.futures.Future()
+            done.set_result(f(task))
+            return done
+
+    drawn = []
+
+    def draw(task):
+        _kind, name, _given, _view, _store, out = task
+        drawn.append(name)
+        (physical.Path(out) / name).write_text("<svg/>", encoding="utf-8")
+        return name, {worldreads.READS_KEY: "near" if name.startswith("PHL") else "far"}
+
+    monkeypatch.setattr(worldreads, "Now", Now)
+    monkeypatch.setattr(worldreads, "Book", Book)
+    monkeypatch.setattr(concurrent.futures, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(physical, "_draw", draw)
+    sea = SimpleNamespace(key="PHL-sea", geom=shapely.box(0, 0, 1, 1), old=None, code="a", name="A", inside=())
+    far = SimpleNamespace(key="XXX-sea", geom=shapely.box(5, 0, 6, 1), old=None, code="b", name="B", inside=())
+    monkeypatch.setattr(physical, "waters", lambda rows, outlines: [sea, far])
+    rows = [{"kind": "sea"}, {"kind": "sea"}]
+    placed = {w.key: {"tapMap": "M49-011-w.svg"} for w in (sea, far)}
+
+    def run():
+        drawn.clear()
+        physical.draw(rows, placed, {}, {"M49-011": [1]}, tmp_path, tmp_path / "maps", log=lambda *_: None)
+        return sorted(drawn)
+
+    everything = ["M49-011-w.svg", "PHL-sea-m.svg", "XXX-sea-m.svg"]
+    assert run() == everything and run() == []
+    held["world"]["countries"], answers["near"] = "c2", "n2"
+    assert run() == ["PHL-sea-m.svg"] and run() == []
+    held["world"]["lakes"] = "l2"
+    assert run() == everything
+    held["sea"]["zones"] = "z2"
+    assert run() == everything and run() == []

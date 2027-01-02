@@ -283,11 +283,13 @@ def _renamed_for(alpha2: str) -> dict[str, str]:
             if code.startswith(prefix)}
 
 
-def world_component(store, cfg) -> str:
-    """What every map draws, whichever region it highlights."""
+def world_component(store, cfg, outlines: bool = True) -> str:
+    """What every map draws, whichever region it highlights. Without ``outlines``, all of it but the countries' outlines,
+    whose codes alone it then holds, in order: what a map's narrow key carries (`prepared.narrow_key`), the outlines it
+    draws being compared as it read them (`src/worldreads.py`)."""
     payload: dict[str, object] = {
         "algorithm": boundaries.BOUNDARY_ALGORITHM_VERSION,
-        "countries": countries_digest(store),
+        "countries": countries_digest(store) if outlines else {"codes": [str(k) for k in store.countries().index]},
         # Read as published; *which* lakes are drawn is a render constant and is already in
         # `RunConfig.fingerprint()`. The parent never reads this layer - only the workers do -
         # so hashing the zip is strictly cheaper than materialising it.

@@ -386,13 +386,15 @@ def country_canvases(cfg) -> dict:
 
 def country_signatures(cfg, code) -> dict:
     """`wif_map.engine.signatures` of a card's plan on its whole country: the frame and locator its country's base is
-    drawn on. Decides one plan and draws nothing."""
-    from . import engine
+    drawn on. Decides one plan and draws nothing; what it read of the other countries is under `worldreads.READS_KEY`."""
+    from . import engine, worldreads
 
-    card = engine.Card(engine.engine_for(cfg), code)
-    card.on_country = True
-    with engine._centroid_memo():
-        return engine.signatures(card.decide(), code.is_country)
+    with worldreads.recording() as ledger:
+        card = engine.Card(engine.engine_for(cfg), code)
+        card.on_country = True
+        with engine._centroid_memo():
+            found = engine.signatures(card.decide(), code.is_country)
+    return {**found, worldreads.READS_KEY: ledger.as_stats()}
 
 
 def with_country_bases(frames: list, own_layer: frozenset, signatures_of) -> tuple[list, dict]:

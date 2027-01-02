@@ -37,6 +37,7 @@ from pathlib import Path
 
 from . import judgements as _judgements
 from . import media
+from . import worldreads
 from .codes import Level, RegionCode
 
 # The version of the split itself: what a base and an overlay hold, and the check. Part of every base's key.
@@ -182,9 +183,16 @@ class HostGroundUnlisted(ValueError):
     `questionmaps.HOST_GROUND_MAPS` does not list it."""
 
 
-def canvas_px(plan: dict):
-    """A geometry in lon/lat to the plan's main canvas px, as `question_layer` projects one: only the parts within
-    `QUESTION_CONTEXT_REACH_DEG` of the map's centre, clipped a little beyond the canvas."""
+def canvas_of(plan: dict) -> list:
+    """What a plan's main canvas is to the question layer: ``[crs, extent, width px, height px]``."""
+    main = plan["main"]
+    return [str(main.crs), [float(v) for v in main.extent], float(plan["width_px"]), float(plan["height_px"])]
+
+
+def canvas_projector(canvas: list) -> tuple:
+    """``(within_reach, projected, clipped)`` of a canvas (`canvas_of`): whether a geometry's own point lies within
+    `QUESTION_CONTEXT_REACH_DEG` of the map's centre; a geometry in canvas px, unclipped; and one clipped a little beyond
+    the canvas."""
     import math
 
     import numpy as np
@@ -192,12 +200,10 @@ def canvas_px(plan: dict):
 
     from . import prepared as P
 
-    main = plan["main"]
-    e0, e1, e2, e3 = main.extent
-    w, h = float(plan["width_px"]), float(plan["height_px"])
+    crs, (e0, e1, e2, e3), w, h = canvas
     sx, sy = w / (e2 - e0), h / (e3 - e1)
     pad = 0.05 * max(w, h)
-    lon0, lat0 = P.centre_of(main.crs)
+    lon0, lat0 = P.centre_of(crs)
 
     def within_reach(g) -> bool:
         q = g.representative_point()
@@ -205,17 +211,42 @@ def canvas_px(plan: dict):
         c = math.sin(la1) * math.sin(la2) + math.cos(la1) * math.cos(la2) * math.cos(lo2 - lo1)
         return math.degrees(math.acos(max(-1.0, min(1.0, c)))) < QUESTION_CONTEXT_REACH_DEG
 
-    def to_px(geom):
+    def projected(geom):
+        """In canvas px, unclipped: only the parts within reach of the map's centre (2026-11-12): a part near the
+        projection's antipode blows up to cover the whole canvas, as Argentina's did on Eastern Asia's map and took
+        every tap there."""
         if geom is None or geom.is_empty:
             return shapely.GeometryCollection()
         near = [p for p in shapely.get_parts(geom) if not p.is_empty and within_reach(p)]
         if not near:
             return shapely.GeometryCollection()
-        g = shapely.make_valid(P.project_geoms([P.heal(shapely.union_all(near))[0]], main.crs)[0])
-        g = shapely.transform(g, lambda xy: np.column_stack([(xy[:, 0] - e0) * sx, (e3 - xy[:, 1]) * sy]))
+        g = shapely.make_valid(P.project_geoms([P.heal(shapely.union_all(near))[0]], crs)[0])
+        return shapely.transform(g, lambda xy: np.column_stack([(xy[:, 0] - e0) * sx, (e3 - xy[:, 1]) * sy]))
+
+    def clipped(g):
+        if g.is_empty:
+            return g
         return P.areal(shapely.make_valid(shapely.clip_by_rect(g, -pad, -pad, w + pad, h + pad)))
 
-    return to_px
+    return within_reach, projected, clipped
+
+
+def on_canvas(canvas: list, geom, source: str):
+    """A country's ground on a canvas as `question_layer` takes it, in canvas px: a row of the countries layer
+    (``"rows"``) only where its own point lies within reach, a card's own land (``"cards"``) part by part."""
+    import shapely
+
+    within_reach, projected, clipped = canvas_projector(canvas)
+    if source == "rows" and (geom is None or geom.is_empty or not within_reach(geom)):
+        return shapely.GeometryCollection()
+    return clipped(projected(geom))
+
+
+def canvas_px(plan: dict):
+    """A geometry in lon/lat to the plan's main canvas px, as `question_layer` projects one: only the parts within
+    `QUESTION_CONTEXT_REACH_DEG` of the map's centre, clipped a little beyond the canvas."""
+    _within_reach, projected, clipped = canvas_projector(canvas_of(plan))
+    return lambda geom: clipped(projected(geom))
 
 
 def host_ground(store, plan: dict, drawn_svg: str, names: dict, asked) -> dict:
@@ -781,6 +812,7 @@ def moved_land_codes() -> frozenset:
             | LUMPED_LEVEL0)
 
 
+@worldreads.excusing
 def lumped_rows(store, codes) -> dict:
     """``code -> share`` for each country card among ``codes`` with no row of its own in Natural Earth's countries
     layer whose own land lies at least `LUMPED_SHARE` inside one row of its own state (`store.state_of`): the cards a
@@ -811,6 +843,7 @@ def lumped_rows(store, codes) -> dict:
     return out
 
 
+@worldreads.excusing
 def under_other_rows(store, codes) -> dict:
     """``code -> share`` of each country card's own land that Natural Earth's countries layer paints as other rows, for
     the cards among ``codes`` with a row of their own there and at least `UNDER_OTHER_SHARE` so painted (shares of
@@ -836,6 +869,7 @@ def under_other_rows(store, codes) -> dict:
     return out
 
 
+@worldreads.excusing
 def moved_land(store, codes) -> dict:
     """``code -> (Natural Earth's copy, the card's own land)``, lon/lat, for the country cards among ``codes`` whose land
     is not Natural Earth's (`boundaries.ANTARCTIC_OVERTURE_LAND`, `OVERTURE_CARD_LAND`, `FOLDED_LEVEL0`). A region map
@@ -855,6 +889,8 @@ def moved_land(store, codes) -> dict:
     out = {}
     moved = moved_land_codes()
     listed = set(getattr(store, "outline_island_countries", None) or {}) - moved
+    if set(codes) & (listed | moved):
+        worldreads.note("copies", sorted(set(codes) & (listed | moved)))
     for code in sorted(set(codes) & listed):
         added = outlineislands.islands([store.country_geometry(code)], store.natural_earth_geometry(code))
         if added:
@@ -865,6 +901,7 @@ def moved_land(store, codes) -> dict:
     return out
 
 
+@worldreads.excusing
 def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset = frozenset(),
                    level: Level = Level.ADM1, collect: dict | None = None,
                    phone_scale: float | None = None, ring_always: frozenset = frozenset(),
@@ -935,36 +972,9 @@ def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset 
 
     from . import prepared as P
 
-    main = plan["main"]
-    e0, e1, e2, e3 = main.extent
     w, h = float(plan["width_px"]), float(plan["height_px"])
-    sx, sy = w / (e2 - e0), h / (e3 - e1)
-    pad = 0.05 * max(w, h)
-
-    lon0, lat0 = P.centre_of(main.crs)
-
-    def within_reach(g) -> bool:
-        q = g.representative_point()
-        la1, lo1, la2, lo2 = map(math.radians, (lat0, lon0, q.y, q.x))
-        c = math.sin(la1) * math.sin(la2) + math.cos(la1) * math.cos(la2) * math.cos(lo2 - lo1)
-        return math.degrees(math.acos(max(-1.0, min(1.0, c)))) < QUESTION_CONTEXT_REACH_DEG
-
-    def projected(geom):
-        """In canvas px, unclipped: only the parts within reach of the map's centre (2026-11-12): a part near the
-        projection's antipode blows up to cover the whole canvas, as Argentina's did on Eastern Asia's map and took
-        every tap there."""
-        if geom is None or geom.is_empty:
-            return shapely.GeometryCollection()
-        near = [p for p in shapely.get_parts(geom) if not p.is_empty and within_reach(p)]
-        if not near:
-            return shapely.GeometryCollection()
-        g = shapely.make_valid(P.project_geoms([P.heal(shapely.union_all(near))[0]], main.crs)[0])
-        return shapely.transform(g, lambda xy: np.column_stack([(xy[:, 0] - e0) * sx, (e3 - xy[:, 1]) * sy]))
-
-    def clipped(g):
-        if g.is_empty:
-            return g
-        return P.areal(shapely.make_valid(shapely.clip_by_rect(g, -pad, -pad, w + pad, h + pad)))
+    canvas = canvas_of(plan)
+    within_reach, projected, clipped = canvas_projector(canvas)
 
     def to_px(geom):
         return clipped(projected(geom))
@@ -979,6 +989,9 @@ def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset 
             regions[code] = clipped(whole)
             if not whole.is_empty and whole.area > 0:
                 on_map[code] = whole.intersection(box(0, 0, w, h)).area / whole.area
+    if level == Level.COUNTRY:
+        # What the map reads of every country card's own land, before any is cut (`src/worldreads.py`).
+        worldreads.note_ground("cards", canvas, regions)
     moved = moved_land(store, names) if level == Level.COUNTRY else {}
     if level == Level.COUNTRY:
         # A country card the world layer does not draw owns its ground on a region map (2026-11-12): the row it sits
@@ -1010,6 +1023,7 @@ def question_layer(store, plan: dict, iso3: str, names: dict, tagged: frozenset 
     ne_labels = list(getattr(ne, "index", [None] * len(ne_geoms)))
     labelled = [(lab, to_px(g)) for lab, g in zip(ne_labels, ne_geoms)
                 if g is not None and not g.is_empty and within_reach(g)]
+    worldreads.note_ground("rows", canvas, {str(lab): g for lab, g in labelled})
     context = [g for _, g in labelled]
     # The land of each state the map draws, as the dash rule reads it (`DASH_OTHER_SHARE`): Natural Earth's rows before
     # the moved cards' copies are cut, and each moved card's own land.
@@ -1304,6 +1318,15 @@ class FrameJob:
 
 
 def render_frame(job: FrameJob) -> tuple:
+    """`frame_drawn`, and in a drawn base's stats, under `worldreads.READS_KEY`, what it read of the other countries."""
+    with worldreads.recording() as ledger:
+        out, result = frame_drawn(job)
+    if result["stats"] is not None:
+        result["stats"][worldreads.READS_KEY] = ledger.as_stats()
+    return out, result
+
+
+def frame_drawn(job: FrameJob) -> tuple:
     """Draw the base where stale (the base card's plan, `Card.draw(part="base")`), then check each member listed.
     Returns ``(base path, {"stats": the base's draw stats or None, "checks": {code: compare}})``."""
     from . import engine

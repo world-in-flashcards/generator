@@ -58,6 +58,7 @@ from wif_map.engine import (  # noqa: F401  (re-exported: callers and tests name
 
 from . import judgements as _judgements
 from . import prepared as P
+from . import worldreads
 from wif_map import render
 
 # The detail panels that draw only the polygon parts of their own water, and only the line parts of their lake
@@ -187,7 +188,7 @@ class Engine(_engine.Engine):
 
     def __init__(self, cfg, root: Path | None = None):
         self.cfg = cfg
-        super().__init__(cfg.spec, P.Entries(root if root is not None else P.store_dir(cfg)), Lists(cfg))
+        super().__init__(cfg.spec, worldreads.Entries(root if root is not None else P.store_dir(cfg)), Lists(cfg))
         self._today = None
         self._today_inputs: dict = {}
         self._unheld: dict | None = None
@@ -198,7 +199,8 @@ class Engine(_engine.Engine):
         """Today's `BoundaryStore` (`workers.store_for`), built on first need: only the hooks below read it."""
         if self._today is None:
             from . import workers
-            self._today = workers.store_for(self.cfg)
+            with worldreads.excused():           # making it is no read: what a map asks of it is
+                self._today = workers.store_for(self.cfg)
         return self._today
 
     def entry_of(self, code: str, country: str) -> str:
@@ -276,20 +278,28 @@ class Engine(_engine.Engine):
         map (`prepared.locator_floor_main_m`)."""
         return P.locator_floor_main_m(self.cfg, code, extent)
 
+    # Each of these may read the countries, and a later card the answer kept: the map then depends on the whole layer
+    # (`src/worldreads.py`).
+
     def outlying_zones(self, code: str):
+        worldreads.whole("outlying_zones")
         return self.today().outlying_zones(self._rc[code])
 
     def reefs_for(self, code: str):
+        worldreads.whole("reefs_for")
         return self.today().reefs_for(self._rc[code])
 
     def disputed_overlays(self, code: str):
+        worldreads.whole("disputed_overlays")
         return self.today().disputed_overlays(self._rc[code])
 
     def disputed_lines(self):
+        worldreads.whole("disputed_lines")
         return self.today().disputed_lines()
 
     def added_lake(self, name: str):
         """One `added_lakes.tsv` lake the table gained since the store's entry was built, from today's store."""
+        worldreads.whole("added_lake")
         return self.today().added_lake(name)
 
     def gap_units(self, iso3: str) -> dict:
@@ -330,6 +340,7 @@ class Engine(_engine.Engine):
                     overlays = [disputed.Overlay(*o) for o in stored[unit]]
                 else:
                     rc = RegionCode(value=unit, level=Level.ADM1, country=card.iso3)
+                    worldreads.whole("claimed_ground")
                     overlays = list(self.today().disputed_overlays(rc))
                 parts = claimedground.painted(overlays)
                 if parts:
@@ -426,6 +437,12 @@ class Card(_engine.Card):
         finally:
             self.card["frame"] = country
 
+    def _layer_polys(self, layer, view, drop_rows=None, *args, **kwargs):
+        """`wif_map.engine.Card._layer_polys`, the rows it leaves out told to the record of what the map reads
+        (`src/worldreads.py`)."""
+        with worldreads.dropping(layer, drop_rows):
+            return super()._layer_polys(layer, view, drop_rows, *args, **kwargs)
+
     def _pieces_of(self, kind: str, row: int) -> list:
         """`wif_map.engine.Card._pieces_of`, except where it refuses: a world, cut or gap row that holds a replaced
         Natural Earth lake only in part, and stores no share of it. There each such lake is split by the row's own
@@ -443,7 +460,9 @@ class Card(_engine.Card):
         if kind == "gap":
             geom = self.sc.gap_full[int(row)]
         else:
-            geom = self.eng.today().countries().geometry[layer.labels[int(row)]]
+            with worldreads.excused():
+                geom = self.eng.today().countries().geometry[layer.labels[int(row)]]
+            worldreads.note("full", str(layer.labels[int(row)]))
         ground = shapely.make_valid(P.heal(geom)[0])
         replaced, full, out = self.replaced(), self.eng.entries.world.lakes.full, []
         for li, a, ai in layer.lakes[int(row)]:

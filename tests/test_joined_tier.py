@@ -189,10 +189,11 @@ def _tier_card():
 
     import numpy as np
     import shapely
+    from wif_map import store
 
     def layer(labels, grounds):
         _kind, coords, (rings, parts) = shapely.to_ragged_array(np.array(grounds, dtype=object))
-        held = SimpleNamespace(coords=coords, ring_offsets=rings, part_offsets=parts, part_row=np.arange(len(grounds)))
+        held = store.Parts(coords, rings, parts, np.arange(len(grounds)), np.zeros((len(grounds), 4)))
         return SimpleNamespace(labels=labels, levels={0: held})
 
     siblings = layer(["XX-A", "XX-B", "XXX-rest"], [box(0, 0, 1, 1), box(1.1, 0, 2, 1), box(2.1, 0, 3, 1)])

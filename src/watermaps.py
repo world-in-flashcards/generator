@@ -81,7 +81,9 @@ class _NoCountry:
 
 def host(store: Path) -> E.Engine:
     """The engine on the prepared store ``store`` (`build/store`), of which only the world's entry is read."""
-    return E.Engine(R.DEFAULT_SPEC, P.Entries(store), _Lists())
+    from .worldreads import Entries
+
+    return E.Engine(R.DEFAULT_SPEC, Entries(store), _Lists())
 
 
 class WaterCard(E.Card):

@@ -575,19 +575,21 @@ def measure(rows, outlines, views, store: Path, live: set[str], log=print) -> li
     return out
 
 
-def _draw(job: tuple) -> str:
-    """One map, in a worker: ``(kind, name, waters, view, store, out)``."""
-    from . import watermaps
+def _draw(job: tuple) -> tuple[str, dict]:
+    """One map, in a worker: ``(kind, name, waters, view, store, out)``; with its name, what it read of the countries
+    (`src/worldreads.py`)."""
+    from . import watermaps, worldreads
 
     kind, name, given, view, store, out = job
     eng = _HOSTS.setdefault(store, None) or _HOSTS.__setitem__(store, watermaps.host(Path(store))) or _HOSTS[store]
     path = Path(out) / name
-    if kind == "own":
-        watermaps.WaterCard(eng, given).draw_map(path)
-    else:
-        svg = watermaps.world_tap_map(eng, given) if kind == "world" else watermaps.region_tap_map(eng, given, view)
-        path.write_text(svg, encoding="utf-8", newline="")
-    return name
+    with worldreads.recording() as ledger:
+        if kind == "own":
+            watermaps.WaterCard(eng, given).draw_map(path)
+        else:
+            svg = watermaps.world_tap_map(eng, given) if kind == "world" else watermaps.region_tap_map(eng, given, view)
+            path.write_text(svg, encoding="utf-8", newline="")
+    return name, {worldreads.READS_KEY: ledger.as_stats()}
 
 
 _HOSTS: dict = {}
@@ -595,40 +597,54 @@ _HOSTS: dict = {}
 
 def draw(rows, placed, outlines, views, store: Path, out: Path, only=None, jobs: int = 4, log=print) -> int:
     """The maps of ``only``'s features (every one, where not given) and the tap maps they are asked on; one drawn from the
-    same outline, land and code before is kept (``index.json`` beside them)."""
+    same outline, land and code before is kept (``index.json`` beside them). The land is the store's world entry; a map none
+    of whose reads of it moved is kept too (`worldreads.Book`, beside them)."""
     import shapely
     from concurrent.futures import ProcessPoolExecutor, as_completed
 
-    from . import watermaps
+    from . import prepared, watermaps, worldreads
 
     out.mkdir(parents=True, exist_ok=True)
     index_path = out / media.INDEX_FILENAME
     index = json.loads(index_path.read_text(encoding="utf-8")) if index_path.exists() else {}
-    world = watermaps.P.entry_path(Path(store), "world")
-    land = watermaps.digest(world.stat().st_size, world.stat().st_mtime_ns)
+    held = {"world": prepared.contents(Path(store), "world"), "sea": prepared.contents(Path(store), "sea")}
+    # The land whole, and without the countries' outlines and crossings, which a map's record holds as it read them.
+    land, rest = watermaps.digest(held), watermaps.digest(
+        {kind: {k: v for k, v in of.items() if k not in ("countries", "world_crossings")} for kind, of in held.items()})
+    book = worldreads.Book(out, lambda: worldreads.Now(Path(store)))
     every = waters(rows, outlines)
     ident = {w.key: watermaps.digest(shapely.to_wkb(w.geom), shapely.to_wkb(w.old) if w.old is not None else b"", w.code, w.name,
                                      list(w.inside)) for w in every}
     want = [w for w in every if only is None or w.key in only]
-    tasks = {f"{w.key}-m.svg": (watermaps.digest(land, ident[w.key]), ("own", w, None)) for w in want}
+
+    def keyed(*parts) -> tuple[str, str]:
+        """A map's keys as everything stands and without the countries' outlines."""
+        return watermaps.digest(land, *parts), watermaps.digest(rest, *parts)
+
+    keys = {f"{w.key}-m.svg": keyed(ident[w.key]) for w in want}
+    tasks = {f"{w.key}-m.svg": ("own", w, None) for w in want}
     for name in sorted({placed[w.key]["tapMap"] for w in want}):
         stem = name[:-len("-w.svg")]
         if stem == watermaps.WORLD_STEM:
             oceans = [w for w, r in zip(every, rows) if r["kind"] == "ocean"]
-            tasks[name] = (watermaps.digest(land, [ident[w.key] for w in oceans]), ("world", oceans, None))
+            keys[name], tasks[name] = keyed([ident[w.key] for w in oceans]), ("world", oceans, None)
         else:
-            tasks[name] = (watermaps.digest(land, [ident[w.key] for w in every], views[stem]), ("region", every, views[stem]))
-    todo = {n: t for n, t in tasks.items() if index.get(n) != t[0] or not (out / n).exists()}
+            keys[name] = keyed([ident[w.key] for w in every], views[stem])
+            tasks[name] = ("region", every, views[stem])
+    todo = {n: t for n, t in tasks.items()
+            if index.get(n) != book.key(n, keys[n][0], lambda n=n: keys[n][1]) or not (out / n).exists()}
     log(f"{len(tasks)} maps, {len(todo)} to draw")
     with ProcessPoolExecutor(max_workers=jobs) as pool:
-        running = [pool.submit(_draw, (t[1][0], n, t[1][1], t[1][2], str(store), str(out)))
-                   for n, t in sorted(todo.items(), key=lambda i: i[1][1][0] == "own")]
+        running = [pool.submit(_draw, (t[0], n, t[1], t[2], str(store), str(out)))
+                   for n, t in sorted(todo.items(), key=lambda i: i[1][0] == "own")]
         for k, done in enumerate(as_completed(running), start=1):
-            name = done.result()
-            index[name] = todo[name][0]
+            name, stats = done.result()
+            index[name] = keys[name][0]
+            book.put(name, *keys[name], stats[worldreads.READS_KEY])
             index_path.write_text(json.dumps(index, indent=1, sort_keys=True) + "\n", encoding="utf-8")
             if k % 10 == 0 or k == len(running):
                 log(f"{k}/{len(running)}")
+    book.flush()
     return len(todo)
 
 

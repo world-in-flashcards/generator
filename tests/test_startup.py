@@ -119,6 +119,7 @@ def test_a_plan_takes_the_parts_it_is_given_and_makes_the_rest(monkeypatch, tmp_
     made = []
     monkeypatch.setattr(prepared, "world_key", lambda store, cfg: {"digest": "w"})
     monkeypatch.setattr(prepared, "sea_key", lambda store, cfg, w: {"digest": "s"})
+    monkeypatch.setattr(datastamp, "world_component", lambda store, cfg, outlines: f"outlines {outlines}")
     monkeypatch.setattr(prepared, "plan_country",
                         lambda store, cfg, iso3, stamp, root: made.append(iso3) or ({iso3: "here"}, {iso3: []}, {}))
     plan = prepared.plan(None, None, ["CCC", "AAA", "BBB"], stamp=object(), root=tmp_path,
@@ -126,6 +127,7 @@ def test_a_plan_takes_the_parts_it_is_given_and_makes_the_rest(monkeypatch, tmp_
     assert made == ["AAA", "CCC"]
     assert list(plan.countries.items()) == [("AAA", "here"), ("BBB", "there"), ("CCC", "here")]
     assert plan.defunct == {"B-1": "BBB"}
+    assert plan.rest == "outlines False"
 
 
 def test_a_key_takes_a_shape_or_what_it_hashes_of_it():
